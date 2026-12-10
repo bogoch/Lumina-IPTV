@@ -95,17 +95,17 @@ import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.ui.theme.SubtleDivider
 
-private val PitchDark = Color(0xFF173A26)
-private val PitchLight = Color(0xFF1B4330)
+internal val PitchDark = Color(0xFF173A26)
+internal val PitchLight = Color(0xFF1B4330)
 private val CardYellow = Color(0xFFFACC15)
 private val CardRed = Color(0xFFEF4444)
 private val SubIn = Color(0xFF34D399)
 
 /** Tabular figures so scores and minutes don't jump around as they change. */
-private val NumberStyle = TextStyle(fontFamily = OutfitFontFamily, fontFeatureSettings = "tnum")
+internal val NumberStyle = TextStyle(fontFamily = OutfitFontFamily, fontFeatureSettings = "tnum")
 
 /** The two clubs' colours, made readable on the dark panel and kept apart from each other. */
-private data class TeamPalette(val home: Color, val away: Color)
+internal data class TeamPalette(val home: Color, val away: Color)
 
 private fun parseHex(hex: String): Color? {
     val clean = hex.trim().removePrefix("#")
@@ -138,9 +138,9 @@ private fun paletteFor(fx: FootballFixture?): TeamPalette {
     return TeamPalette(home, away)
 }
 
-private fun onColor(bg: Color): Color = if (bg.luminance() > 0.45f) Color(0xFF0B1020) else Color.White
+internal fun onColor(bg: Color): Color = if (bg.luminance() > 0.45f) Color(0xFF0B1020) else Color.White
 
-private fun formatKickoff(kickoffMs: Long): String =
+internal fun formatKickoff(kickoffMs: Long): String =
     java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(kickoffMs))
 
 private fun statusLabel(fx: FootballFixture): String = when {
@@ -150,7 +150,7 @@ private fun statusLabel(fx: FootballFixture): String = when {
 }
 
 /** Keeps Latin names and minutes like 81' in left-to-right order inside the RTL layout. */
-private fun ltr(text: String): String = "\u2066$text\u2069"
+internal fun ltr(text: String): String = "\u2066$text\u2069"
 
 /** "Jeff Ekhator" -> "Ekhator", for compact scorer lines and pitch labels. */
 private fun surname(name: String): String {
@@ -179,7 +179,7 @@ fun PlayerMatchStatsDrawer(
     suggestedFixtureIds: List<String> = emptyList(),
     initialTab: Int = 0
 ) {
-    // 0 = stats, 1 = events, 2 = lineups, 3 = other matches
+    // 0 = stats, 1 = events, 2 = lineups, 3 = table, 4 = other matches
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var lineupHomeSide by remember { mutableStateOf(true) }
     var showPicker by remember { mutableStateOf(false) }
@@ -234,7 +234,7 @@ fun PlayerMatchStatsDrawer(
             )
             DrawerTabs(
                 selected = selectedTab,
-                labels = listOf("נתונים", "אירועים", "הרכבים", if (otherLive.isEmpty()) "משחקים" else "משחקים ${otherLive.size}"),
+                labels = listOf("נתונים", "אירועים", "הרכבים", "טבלה", if (otherLive.isEmpty()) "משחקים" else "משחקים ${otherLive.size}"),
                 onSelect = { selectedTab = it }
             )
         }
@@ -257,7 +257,7 @@ fun PlayerMatchStatsDrawer(
                     }
                 )
 
-                selectedTab == 0 -> statsTab(matchDetails, loading, palette)
+                selectedTab == 0 -> statsTab(fixture, matchDetails, loading, palette, revealed)
                 selectedTab == 1 -> eventsTab(fixture, matchDetails, palette, revealed) { revealed = true }
                 selectedTab == 2 -> lineupsTab(
                     fixture = fixture,
@@ -267,6 +267,7 @@ fun PlayerMatchStatsDrawer(
                     revealed = revealed,
                     onSide = { lineupHomeSide = it }
                 )
+                selectedTab == 3 -> tableTab(fixture, matchDetails, palette, loading, revealed)
                 else -> otherMatchesTab(
                     fixtures = otherLive,
                     hideScores = !revealed,
@@ -522,7 +523,7 @@ private fun TeamBadgeColumn(name: String, logoUrl: String, color: Color, modifie
 }
 
 @Composable
-private fun Crest(name: String, logoUrl: String, color: Color, size: Dp, abbr: String = "") {
+internal fun Crest(name: String, logoUrl: String, color: Color, size: Dp, abbr: String = "") {
     Box(
         modifier = Modifier
             .size(size)
@@ -618,8 +619,12 @@ private fun DrawerTabs(selected: Int, labels: List<String>, onSelect: (Int) -> U
 // ---------------------------------------------------------------------------------------------
 // Stats
 
-private fun LazyListScope.statsTab(details: FootballMatchDetails?, loading: Boolean, palette: TeamPalette) {
+private fun LazyListScope.statsTab(fixture: FootballFixture, details: FootballMatchDetails?, loading: Boolean, palette: TeamPalette, revealed: Boolean) {
     val stats = details?.stats.orEmpty()
+    val extras = details?.extras
+    if (revealed && extras != null && extras.pressure.isNotEmpty()) {
+        item(key = "momentum") { MomentumBlock(extras.pressure, palette) }
+    }
     if (stats.isEmpty()) {
         item {
             if (loading) LoadingBlock()
@@ -630,6 +635,9 @@ private fun LazyListScope.statsTab(details: FootballMatchDetails?, loading: Bool
     val possession = stats.firstOrNull { it.labelHe == FootballApiClient.STAT_POSSESSION }
     if (possession != null) {
         item(key = "possession") { PossessionBlock(possession, palette) }
+    }
+    if (revealed && extras != null && extras.shots.isNotEmpty()) {
+        item(key = "shotmap") { ShotMapBlock(extras.shots, palette, fixture.homeNameHe, fixture.awayNameHe) }
     }
     items(stats.filter { it !== possession }, key = { "stat_${it.labelHe}" }) { row ->
         StatRow(row, palette)
@@ -1284,7 +1292,7 @@ private fun LazyListScope.matchPicker(
 }
 
 @Composable
-private fun GroupTitle(title: String) {
+internal fun GroupTitle(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,
@@ -1376,7 +1384,7 @@ private fun SmallAction(icon: ImageVector, description: String, onClick: () -> U
 // Empty and loading states
 
 @Composable
-private fun HintBlock(title: String, subtitle: String) {
+internal fun HintBlock(title: String, subtitle: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1390,7 +1398,7 @@ private fun HintBlock(title: String, subtitle: String) {
 }
 
 @Composable
-private fun LoadingBlock() {
+internal fun LoadingBlock() {
     Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(color = SlateMutedText, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
     }
