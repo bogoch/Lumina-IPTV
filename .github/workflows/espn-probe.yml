@@ -5,13 +5,23 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
+    env:
+      KEY: ${{ secrets.API_FOOTBALL_KEY }}
     steps:
       - run: |
           set +e
-          mkdir out
-          curl -s -m 30 -o out/robots.txt "https://www.football.org.il/robots.txt"
-          curl -s -m 30 -o out/league.html "https://www.football.org.il/leagues/league/?league_id=40&season_id=28"
-          curl -s -m 30 -o out/game_old.html "https://www.football.org.il/leagues/games/game/?game_id=1061270"
-          ls -la out
-          echo "=====ROBOTS"; cat out/robots.txt | head -40
-          for f in league game_old; do echo "=====B64 $f"; gzip -c out/$f.html | base64 -w0; echo; done
+          B=https://v3.football.api-sports.io
+          g() { curl -s -m 30 -H "x-apisports-key: $KEY" "$B/$1"; }
+          echo "== keylen ${#KEY}"
+          echo "== status $(g status | jq -c '{plan:.response.subscription.plan, active:.response.subscription.active, req:.response.requests, err:.errors}')"
+          echo "== leagues $(g 'leagues?country=Israel&type=league' | jq -c '[.response[]?|{id:.league.id,n:.league.name,seasons:[.seasons[]|select(.year>=2023)|{y:.year,cur:.current,cov:.coverage.fixtures}]}], .errors')"
+          for s in 2026 2025 2024; do
+            echo "== fixtures 383 $s $(g "fixtures?league=383&season=$s&from=2026-12-01&to=2026-12-15" | jq -c '{err:.errors, n:(.response|length), first:[.response[0:3][]?|{id:.fixture.id,d:.fixture.date,st:.fixture.status.short,h:.teams.home.name,a:.teams.away.name,g:.goals}]}')"
+          done
+          g "fixtures?league=383&season=2026&last=2" > last.json
+          echo "== last $(jq -c '{err:.errors, n:(.response|length), f:[.response[]?|{id:.fixture.id,d:.fixture.date,h:.teams.home.name,a:.teams.away.name,g:.goals}]}' last.json)"
+          ID=$(jq -r '.response[0].fixture.id // empty' last.json)
+          if [ -n "$ID" ]; then
+            echo "== detail $(g "fixtures?id=$ID" | jq -c '{err:.errors, ev:(.response[0].events|length), lu:[.response[0].lineups[]?|{t:.team.name,f:.formation,xi:(.startXI|length),sub:(.substitutes|length)}], st:[.response[0].statistics[]?|{t:.team.name,n:(.statistics|length),poss:(.statistics[]|select(.type=="Ball Possession")|.value)}]}')"
+          fi
+          echo "== status-after $(g status | jq -c '.response.requests')"
