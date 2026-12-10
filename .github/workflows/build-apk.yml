@@ -34,19 +34,49 @@ jobs:
             yes | "$SDK_MANAGER" --licenses >/dev/null || true
           fi
 
+      - name: Restore Firebase config (google-services.json)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          TARGET=app/google-services.json
+          if [ -f "$TARGET" ]; then
+            echo "Using committed $TARGET"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            # Accept either the raw JSON file contents or a base64-encoded copy.
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | head -c 50 | grep -q '{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > "$TARGET"
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 --decode > "$TARGET"
+            fi
+            echo "Restored $TARGET from GitHub Secret GOOGLE_SERVICES_JSON"
+          else
+            echo "::error title=Missing google-services.json::Add the Firebase config file as GitHub Secret GOOGLE_SERVICES_JSON (Settings > Secrets and variables > Actions). Without it Google Sign-In and cloud sync cannot be built."
+            exit 1
+          fi
+          if ! grep -q '"package_name": *"com.aistudio.luminatv.xqpkzm"' "$TARGET"; then
+            echo "::error title=Wrong google-services.json::The file does not contain the Android app com.aistudio.luminatv.xqpkzm. Download it from Firebase project settings for that app."
+            exit 1
+          fi
+          if ! grep -q '"client_type": *3' "$TARGET"; then
+            echo "::error title=No Web client in google-services.json::Enable Google as a sign-in provider in Firebase Authentication, then download google-services.json again."
+            exit 1
+          fi
+
       - name: Restore or generate debug keystore
+        id: keystore
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_B64" ]; then
             echo "Restoring debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64"
-            printf '%s' "$DEBUG_KEYSTORE_B64" | tr -d '\r\n' | base64 --decode > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > debug.keystore
+            echo "permanent=true" >> "$GITHUB_OUTPUT"
           elif [ -f debug.keystore.base64 ]; then
             echo "Restoring debug.keystore from debug.keystore.base64"
-            tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            echo "permanent=true" >> "$GITHUB_OUTPUT"
           else
-            echo "WARNING: debug.keystore.base64 not found. Generating temporary debug.keystore."
-            echo "For Google Sign-In and seamless updates, add DEBUG_KEYSTORE_BASE64 in GitHub Repo Secrets."
+            echo "::warning title=Temporary signing key::DEBUG_KEYSTORE_BASE64 is not set. This APK is signed with a throwaway key: Google Sign-In will fail and it will not publish a Release. Run the 'Create permanent signing key' workflow once."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -56,6 +86,7 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+            echo "permanent=false" >> "$GITHUB_OUTPUT"
           fi
           echo "Signing certificate fingerprints:"
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
@@ -86,6 +117,8 @@ jobs:
           path: ${{ steps.meta.outputs.apk_name }}
 
       - name: Publish APK to GitHub Releases
+        # Only publish APKs signed with the permanent key, so installs can always update in place.
+        if: steps.keystore.outputs.permanent == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
