@@ -16,8 +16,15 @@ android {
     applicationId = "com.aistudio.luminatv.xqpkzm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
-    versionName = "4.0"
+    // CI passes the GitHub Actions run number so every published build has a higher
+    // versionCode than the last one, which the in-app updater relies on.
+    val ciBuildNumber = System.getenv("LUMINA_BUILD_NUMBER")?.toIntOrNull()
+    versionCode = if (ciBuildNumber != null) 100 + ciBuildNumber else 10
+    versionName = if (ciBuildNumber != null) "4.1.$ciBuildNumber" else "4.0"
+
+    // GitHub repository whose Releases the in-app updater reads (owner/name). Empty disables it.
+    val updateRepo = System.getenv("LUMINA_UPDATE_REPO") ?: "bogoch/Lumina-IPTV"
+    buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

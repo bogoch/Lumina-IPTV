@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.ui.update.AppUpdateSettingsContent
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.PlaylistType
 import com.example.data.iptv.ChannelNameCleaner
@@ -184,6 +185,15 @@ fun SettingsScreen(
                     color = SlateMutedText,
                     modifier = Modifier.testTag("settings_app_version_text")
                 )
+            }
+        }
+
+        item(key = "settings_app_update") {
+            SettingsSectionCard(
+                title = "עדכוני אפליקציה",
+                subtitle = "גרסה ${BuildConfig.VERSION_NAME} (בנייה ${BuildConfig.VERSION_CODE})"
+            ) {
+                AppUpdateSettingsContent()
             }
         }
 
