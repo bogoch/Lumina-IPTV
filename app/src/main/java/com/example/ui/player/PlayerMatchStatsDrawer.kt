@@ -80,7 +80,7 @@ import com.example.data.football.MatchStreamMatcher
 import com.example.data.football.MatchTimelineEvent
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.CachedChannelEntity
-import com.example.ui.components.LiveBadge
+import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.luminaInteractive
 import com.example.ui.theme.CinemaGold
@@ -119,11 +119,13 @@ fun PlayerMatchStatsDrawer(
     // 0 = Stats, 1 = Events, 2 = Lineups, 3 = Parallel Live Matches
     var selectedTab by remember { mutableIntStateOf(0) }
     var lineupHomeSide by remember { mutableStateOf(true) }
+    var showPicker by remember { mutableStateOf(false) }
+    val isTv = LocalIsTvMode.current
     var revealedLocal by remember(activeFixture?.eventId, antiSpoilerMode) {
         mutableStateOf(!antiSpoilerMode)
     }
 
-    val displayedFixture = details?.fixture ?: activeFixture ?: liveFixtures.firstOrNull()
+    val displayedFixture = activeFixture?.let { fx -> details?.fixture?.takeIf { it.eventId == fx.eventId } ?: fx }
     val parallelMatches = remember(liveFixtures, displayedFixture?.eventId) {
         liveFixtures.filter { it.isLive && it.eventId != displayedFixture?.eventId }
     }
@@ -131,11 +133,11 @@ fun PlayerMatchStatsDrawer(
     val panelModifier = if (isPortrait) {
         Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.60f)
+            .fillMaxHeight(0.55f)
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
     } else {
         Modifier
-            .width(380.dp)
+            .width(if (isTv) 440.dp else 380.dp)
             .fillMaxHeight()
             .clip(RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp))
     }
@@ -153,7 +155,7 @@ fun PlayerMatchStatsDrawer(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Header Row
+        // Header: league + status, then icon-only actions (switch match, spoilers, refresh, close)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -163,98 +165,52 @@ fun PlayerMatchStatsDrawer(
                 imageVector = Icons.Filled.SportsSoccer,
                 contentDescription = null,
                 tint = HudEmerald,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(if (isTv) 22.dp else 18.dp)
             )
             Text(
-                text = "סטטיסטיקה והרכבים",
-                style = MaterialTheme.typography.titleMedium,
+                text = displayedFixture?.leagueNameHe?.takeIf { it.isNotBlank() } ?: "סטטיסטיקה ונתוני משחק",
+                style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                 color = PlatinumText,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-
-            Surface(
-                color = if (antiSpoilerMode) CinemaGold.copy(alpha = 0.2f) else ObsidianSurfaceHighest,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (antiSpoilerMode) CinemaGold.copy(alpha = 0.65f) else ObsidianGlassBorder
-                ),
-                modifier = Modifier
-                    .testTag("player_drawer_toggle_anti_spoiler")
-                    .luminaInteractive(
-                        shape = RoundedCornerShape(10.dp),
-                        onClick = { onToggleAntiSpoilerMode(!antiSpoilerMode) }
-                    )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (antiSpoilerMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                        contentDescription = if (antiSpoilerMode) "כבה מניעת ספוילרים" else "הפעל מניעת ספוילרים",
-                        tint = if (antiSpoilerMode) CinemaGold else SlateMutedText,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = if (antiSpoilerMode) "ספוילר: מוגן" else "ספוילר: כבוי",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (antiSpoilerMode) CinemaGold else SlateMutedText,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+            if (liveFixtures.size > 1 && displayedFixture != null) {
+                DrawerIconButton(
+                    icon = Icons.Filled.SwapHoriz,
+                    description = "החלף משחק",
+                    tint = if (showPicker) HudEmerald else SlateMutedText,
+                    selected = showPicker,
+                    onClick = { showPicker = !showPicker }
+                )
             }
-
-            Surface(
-                color = ObsidianSurfaceHighest,
-                shape = CircleShape,
-                modifier = Modifier
-                    .size(34.dp)
-                    .luminaInteractive(shape = CircleShape, onClick = onRefresh)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = HudEmerald
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "רענן נתוני משחק",
-                            tint = HudEmerald,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                color = ObsidianSurfaceHighest,
-                shape = CircleShape,
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("player_stats_drawer_close")
-                    .luminaInteractive(shape = CircleShape, onClick = onClose)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "סגור מגירת סטטיסטיקה",
-                        tint = PlatinumText,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+            DrawerIconButton(
+                icon = if (antiSpoilerMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                description = if (antiSpoilerMode) "כבה מניעת ספוילרים" else "הפעל מניעת ספוילרים",
+                tint = if (antiSpoilerMode) CinemaGold else SlateMutedText,
+                selected = antiSpoilerMode,
+                modifier = Modifier.testTag("player_drawer_toggle_anti_spoiler"),
+                onClick = { onToggleAntiSpoilerMode(!antiSpoilerMode) }
+            )
+            DrawerIconButton(
+                icon = Icons.Filled.Refresh,
+                description = "רענן נתוני משחק",
+                tint = HudEmerald,
+                loading = loading,
+                onClick = onRefresh
+            )
+            DrawerIconButton(
+                icon = Icons.Filled.Close,
+                description = "סגור מגירת סטטיסטיקה",
+                tint = PlatinumText,
+                modifier = Modifier.testTag("player_stats_drawer_close"),
+                onClick = onClose
+            )
         }
 
-        // Quick match switcher strip if multiple fixtures exist today
-        if (liveFixtures.size > 1) {
+        // Match picker: shown when the match wasn't detected, or on demand from the header
+        if (liveFixtures.isNotEmpty() && (displayedFixture == null || showPicker)) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -267,37 +223,41 @@ fun PlayerMatchStatsDrawer(
                         border = BorderStroke(1.dp, if (isSelected) HudEmerald else ObsidianGlassBorder),
                         modifier = Modifier.luminaInteractive(
                             shape = RoundedCornerShape(10.dp),
-                            onClick = { onSelectFixture(fx) }
+                            onClick = {
+                                showPicker = false
+                                onSelectFixture(fx)
+                            }
                         )
                     ) {
                         Text(
                             text = "${fx.homeTeam} - ${fx.awayTeam}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = if (isSelected) PlatinumText else SlateMutedText,
                             maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                         )
                     }
                 }
             }
         }
 
-        // Scoreboard Banner
+        // Scoreboard: the score is the most important thing on this panel
         if (displayedFixture != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(ObsidianCanvas)
-                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 10.dp, vertical = if (isTv) 14.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                CompactTeamColumn(displayedFixture.homeTeam, displayedFixture.homeLogo, Modifier.weight(1f))
+                CompactTeamColumn(displayedFixture.homeTeam, displayedFixture.homeLogo, isTv, Modifier.weight(1f))
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .let { mod ->
@@ -308,72 +268,74 @@ fun PlayerMatchStatsDrawer(
                                 )
                             } else mod
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    if (displayedFixture.isLive) {
-                        LiveBadge()
-                    }
                     Text(
                         text = when {
-                            displayedFixture.isUpcoming -> "VS"
-                            !revealedLocal -> "• - •"
-                            else -> "${displayedFixture.homeScore} - ${displayedFixture.awayScore}"
+                            displayedFixture.isUpcoming -> formatKickoff(displayedFixture.kickoffMs)
+                            !revealedLocal -> "• : •"
+                            // Score in visual order: home team sits on the right in RTL.
+                            else -> "\u2066${displayedFixture.awayScore} : ${displayedFixture.homeScore}\u2069"
                         },
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (displayedFixture.isLive) HudEmerald else PlatinumText,
-                        fontWeight = FontWeight.ExtraBold
+                        style = if (isTv) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
+                        color = PlatinumText,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
                     )
                     if (!revealedLocal && !displayedFixture.isUpcoming) {
                         Text(
-                            text = "הקש לחשיפה",
+                            text = "לחץ לחשיפה",
                             style = MaterialTheme.typography.labelSmall,
                             color = CinemaGold
                         )
-                    } else if (displayedFixture.statusDetail.isNotBlank()) {
-                        Text(
-                            text = displayedFixture.statusDetail,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SlateMutedText
-                        )
+                    } else {
+                        MatchStatusChip(displayedFixture)
                     }
                 }
 
-                CompactTeamColumn(displayedFixture.awayTeam, displayedFixture.awayLogo, Modifier.weight(1f))
+                CompactTeamColumn(displayedFixture.awayTeam, displayedFixture.awayLogo, isTv, Modifier.weight(1f))
             }
-        }
 
-        // 4 Scrollable Tabs
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            item {
-                LuminaFilterPill(
-                    label = "סטטיסטיקה",
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 }
+            // Tabs: one compact segmented control that always fits the panel width
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianCanvas)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                val tabs = listOf(
+                    "נתונים",
+                    "אירועים" + (details?.events?.size?.takeIf { it > 0 && revealedLocal }?.let { " $it" } ?: ""),
+                    "הרכבים",
+                    "במקביל" + (parallelMatches.size.takeIf { it > 0 }?.let { " $it" } ?: "")
                 )
-            }
-            item {
-                LuminaFilterPill(
-                    label = "אירועים (${details?.events?.size ?: 0})",
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 }
-                )
-            }
-            item {
-                LuminaFilterPill(
-                    label = "הרכבים",
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 }
-                )
-            }
-            item {
-                LuminaFilterPill(
-                    label = "במקביל (${parallelMatches.size})",
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 }
-                )
+                tabs.forEachIndexed { index, label ->
+                    val selected = selectedTab == index
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(if (isTv) 38.dp else 34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) ObsidianSurfaceHighest else Color.Transparent)
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(9.dp),
+                                tvScale = 1.02f,
+                                onClick = { selectedTab = index }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) PlatinumText else SlateMutedText,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
@@ -386,8 +348,12 @@ fun PlayerMatchStatsDrawer(
             if (displayedFixture == null) {
                 item {
                     DrawerHintBox(
-                        title = "אין משחק פעיל משויך כרגע",
-                        subtitle = "היכנס דרך \"מרכז כדורגל חי\" במסך הבית או רענן את רשימת המשחקים."
+                        title = "לא זיהינו איזה משחק משודר בערוץ הזה",
+                        subtitle = if (liveFixtures.isNotEmpty()) {
+                            "בחר את המשחק מהרשימה למעלה, והוא יישמר כל עוד תישאר בערוץ."
+                        } else {
+                            "אין כרגע משחקים חיים. אפשר לרענן או להיכנס דרך \"מרכז כדורגל חי\"."
+                        }
                     )
                 }
             } else {
@@ -545,23 +511,39 @@ fun PlayerMatchStatsDrawer(
 }
 
 @Composable
-private fun CompactTeamColumn(name: String, logoUrl: String, modifier: Modifier = Modifier) {
+private fun CompactTeamColumn(name: String, logoUrl: String, isTv: Boolean, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (logoUrl.isNotBlank()) {
-            AsyncImage(
-                model = logoUrl,
-                contentDescription = name,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(30.dp)
-            )
+        val logoSize = if (isTv) 48.dp else 40.dp
+        Box(
+            modifier = Modifier
+                .size(logoSize)
+                .clip(CircleShape)
+                .background(ObsidianSurfaceElevated),
+            contentAlignment = Alignment.Center
+        ) {
+            if (logoUrl.isNotBlank()) {
+                AsyncImage(
+                    model = logoUrl,
+                    contentDescription = name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(logoSize - 10.dp)
+                )
+            } else {
+                Text(
+                    text = name.trim().take(1),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SlateMutedText,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
         Text(
             text = name,
-            style = MaterialTheme.typography.labelSmall,
+            style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge,
             color = PlatinumText,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
@@ -572,14 +554,80 @@ private fun CompactTeamColumn(name: String, logoUrl: String, modifier: Modifier 
 }
 
 @Composable
+private fun MatchStatusChip(fixture: FootballFixture) {
+    val (label, color) = when {
+        fixture.isLive -> (fixture.statusDetail.ifBlank { "חי" }) to LiveCrimson
+        fixture.isFinished -> "הסתיים" to SlateMutedText
+        else -> fixture.statusDetail.ifBlank { "טרם החל" } to SlateMutedText
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (fixture.isLive) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(LiveCrimson)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = color,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+private fun formatKickoff(kickoffMs: Long): String =
+    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(kickoffMs))
+
+@Composable
+private fun DrawerIconButton(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    loading: Boolean = false
+) {
+    val isTv = LocalIsTvMode.current
+    Surface(
+        color = if (selected) tint.copy(alpha = 0.18f) else ObsidianSurfaceHighest,
+        shape = CircleShape,
+        modifier = modifier
+            .size(if (isTv) 38.dp else 34.dp)
+            .luminaInteractive(shape = CircleShape, onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = tint
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = description,
+                    tint = tint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatComparisonRow(row: MatchStatRow) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(ObsidianSurfaceElevated)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -595,7 +643,7 @@ private fun StatComparisonRow(row: MatchStatRow) {
             Text(
                 text = row.labelHe,
                 style = MaterialTheme.typography.labelMedium,
-                color = PlatinumText
+                color = SlateMutedText
             )
             Text(
                 text = row.awayValue,
