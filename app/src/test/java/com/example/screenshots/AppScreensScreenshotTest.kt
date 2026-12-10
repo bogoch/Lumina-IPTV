@@ -1,0 +1,337 @@
+package com.example.screenshots
+
+import android.graphics.drawable.GradientDrawable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.test.core.app.ApplicationProvider
+import coil.Coil
+import coil.ImageLoader
+import coil.intercept.Interceptor
+import coil.request.ImageResult
+import coil.request.SuccessResult
+import coil.decode.DataSource
+import com.example.data.cloud.MediaContentType
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.cloud.WatchProgress
+import com.example.data.iptv.SportsHubData
+import com.example.data.iptv.SportsMatchItem
+import com.example.data.iptv.SyncProgress
+import com.example.data.iptv.VodDetails
+import com.example.data.iptv.XtreamAccountInfo
+import com.example.data.local.AutoSyncInterval
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.data.local.CachedSeriesEntity
+import com.example.data.local.CachedVodEntity
+import com.example.data.local.DisplayModePreference
+import com.example.ui.LuminaBottomNavigationBar
+import com.example.ui.LuminaSideNavigationRail
+import com.example.ui.LuminaTab
+import com.example.ui.PhoneTopBrandBar
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.forChannel
+import com.example.ui.player.LuminaPlayerScreen
+import com.example.ui.player.MultiViewPlayerScreen
+import com.example.ui.screens.DetailOverlayScreen
+import com.example.ui.screens.FootballCenterDialog
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LiveTvScreen
+import com.example.ui.screens.MoviesScreen
+import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SeriesScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.LuminaTheme
+import com.example.ui.theme.ObsidianCanvas
+import com.example.viewmodel.DetailOverlayState
+import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.EpgSearchHit
+import com.example.viewmodel.PlaybackRequest
+import com.example.viewmodel.favoriteCompositeKey
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import kotlinx.coroutines.Dispatchers
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+
+/**
+ * Renders the app's main screens with sample data (phone and TV sizes) for a design review.
+ * Images are replaced by coloured placeholders so no network is needed.
+ */
+@OptIn(ExperimentalRoborazziApi::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35])
+class AppScreensScreenshotTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Before
+    fun fakeImages() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val palette = intArrayOf(
+            0xFF3B2A5C.toInt(), 0xFF1F4E79.toInt(), 0xFF7A2E2E.toInt(), 0xFF2E6B4F.toInt(),
+            0xFF8A5A1C.toInt(), 0xFF4A4A6A.toInt(), 0xFF6B2E5C.toInt(), 0xFF235A6B.toInt()
+        )
+        val loader = ImageLoader.Builder(ctx)
+            .dispatcher(Dispatchers.Unconfined)
+            .components {
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                        val key = chain.request.data.toString()
+                        val c = palette[abs(key.hashCode()) % palette.size]
+                        val d = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(c, 0xFF111118.toInt())
+                        ).apply { setSize(300, 450) }
+                        return SuccessResult(d, chain.request, DataSource.MEMORY)
+                    }
+                })
+            }
+            .build()
+        Coil.setImageLoader(loader)
+    }
+
+    private fun capture(name: String, content: @Composable () -> Unit) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            LuminaTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    content()
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(1200)
+        captureScreenRoboImage("build/screenshots/$name.png")
+    }
+
+    // ---------- sample data ----------
+    private val now = System.currentTimeMillis()
+    private val pl = PlaylistProfile(id = "p1", name = "הספק שלי", active = true, lastSyncedAtMs = now - 3_600_000)
+
+    private val channelNames = listOf(
+        "כאן 11" to "ישראלי", "קשת 12" to "ישראלי", "רשת 13" to "ישראלי", "i24 News" to "חדשות",
+        "ספורט 1" to "ספורט", "ספורט 2" to "ספורט", "ספורט 5" to "ספורט", "ספורט 5 פלוס" to "ספורט",
+        "ONE" to "ספורט", "הוט 3" to "ישראלי", "ערוץ הילדים" to "ילדים", "ניקלודיאון" to "ילדים",
+        "BBC News" to "חדשות", "Sky Sports Main Event" to "ספורט", "Nat Geo" to "תיעודי", "Discovery" to "תיעודי"
+    )
+    private val channels = channelNames.mapIndexed { i, (n, c) ->
+        CachedChannelEntity("c$i", "p1", "$i", i + 1, n, c, "http://logo/$i", "http://s/$i", "e$i", tvArchive = i % 3 == 0, tvArchiveDurationDays = 7)
+    }
+    private val showTitles = listOf(
+        "חדשות הערב", "האח הגדול", "גב האומה", "World News", "שידור חי: מכבי תל אביב - הפועל באר שבע",
+        "ליגת האלופות: ריאל מדריד - ליברפול", "הליגה האירופית: הפועל באר שבע - יובנטוס", "תקציר המחזור",
+        "פרמייר ליג: ארסנל - צ'לסי", "סדרת דרמה", "בלי סודות", "ספוג בוב", "BBC World News", "Premier League Live",
+        "חיות הבר של אפריקה", "Gold Rush"
+    )
+    private val epg: Map<String, List<CachedEpgEntity>> = channels.mapIndexed { i, ch ->
+        val start = now - (10 + i * 4) * 60_000L
+        // Half the channels keep their EPG under the stream id and half under the EPG id, as in real data.
+        val key = if (i % 2 == 0) ch.streamId else ch.epgChannelId
+        key to List(8) { k ->
+            val s = start + k * 50 * 60_000L
+            CachedEpgEntity(id = (i * 100 + k).toLong(), playlistId = "p1", channelEpgId = key,
+                title = if (k == 0) showTitles[i] else showTitles[(i + k) % showTitles.size],
+                description = "תיאור התוכנית לדוגמה", startTimeMs = s, endTimeMs = s + 50 * 60_000L)
+        }
+    }.toMap()
+    private val findNowNext: (String) -> EpgNowNext = { id ->
+        val list = epg[id].orEmpty()
+        val cur = list.firstOrNull { it.startTimeMs <= now && it.endTimeMs > now }
+        EpgNowNext(cur, list.firstOrNull { it.startTimeMs >= (cur?.endTimeMs ?: now) })
+    }
+    private val movieNames = listOf("אופנהיימר", "דיון: חלק שני", "האיש מאחורי הכסא", "Inside Out 2", "גלדיאטור 2",
+        "מבצע סבתא", "Top Gun: Maverick", "הסנדק", "אוואטר", "פסטיבל", "ג'וקר", "Interstellar")
+    private val movies = movieNames.mapIndexed { i, n ->
+        CachedVodEntity("m$i", "p1", "$i", n, if (i % 2 == 0) "סרטים חדשים" else "סרטים ישראליים",
+            "http://poster/m$i", "http://s/m$i", "mp4", "${6 + i % 4}.${i % 10}", now - i * 86_400_000L)
+    }
+    private val seriesNames = listOf("פאודה", "שטיסל", "האח הגדול", "The Bear", "Severance", "טהרן", "Shogun", "בית הנייר")
+    private val series = seriesNames.mapIndexed { i, n ->
+        CachedSeriesEntity("s$i", "p1", "$i", n, if (i % 2 == 0) "סדרות ישראליות" else "סדרות זרות",
+            "http://poster/s$i", "http://bd/s$i", "תקציר לדוגמה", "דרמה", "8.${i}", "2024", "")
+    }
+    private val favKeys = setOf(0, 1, 4, 6).map { favoriteCompositeKey(MediaContentType.LIVE, "$it") }.toSet()
+    private val history = listOf(
+        WatchProgress(id = "w1", playlistId = "p1", itemKey = "0", contentType = "MOVIE", title = "אופנהיימר",
+            posterUrl = "http://poster/m0", positionMs = 3_200_000, durationMs = 10_800_000),
+        WatchProgress(id = "w2", playlistId = "p1", itemKey = "s0e3", contentType = "EPISODE", title = "פאודה",
+            subtitle = "עונה 4 פרק 3", posterUrl = "http://poster/s0", positionMs = 1_200_000, durationMs = 2_700_000, seriesId = "0", seasonNumber = 4, episodeNumber = 3),
+        WatchProgress(id = "w3", playlistId = "p1", itemKey = "4", contentType = "LIVE", title = "ספורט 1", posterUrl = "http://logo/4")
+    )
+    private val sportsHub by lazy {
+        fun item(i: Int, live: Boolean) = SportsMatchItem(channels[i], epg.getValue(if (i % 2 == 0) channels[i].streamId else channels[i].epgChannelId)[if (live) 0 else 1], live, true, "r$i")
+        SportsHubData(
+            liveMatches = listOf(item(4, true), item(5, true), item(6, true)),
+            upcomingMatches = listOf(item(8, false), item(13, false)),
+            sportsChannels = channels.filter { it.categoryName == "ספורט" }
+        )
+    }
+
+    // ---------- app shell ----------
+    @Composable
+    private fun Shell(isTv: Boolean, tab: LuminaTab, content: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalIsTvMode provides isTv) {
+            Scaffold(
+                containerColor = ObsidianCanvas,
+                bottomBar = { if (!isTv) LuminaBottomNavigationBar(currentTab = tab, onSelectTab = {}) }
+            ) { pad ->
+                Row(Modifier.fillMaxSize().background(ObsidianCanvas).then(Modifier.fillMaxSize())) {
+                    if (isTv) LuminaSideNavigationRail(currentTab = tab, isTvMode = true, onSelectTab = {})
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        if (!isTv && tab != LuminaTab.SEARCH && tab != LuminaTab.SETTINGS) {
+                            PhoneTopBrandBar("הספק שלי", 2, {}, {}, {})
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable private fun Home() = HomeScreen(
+        activePlaylist = pl, syncProgress = SyncProgress(), channels = channels, vodMovies = movies,
+        seriesList = series, favoriteKeys = favKeys, watchHistory = history, epgMap = epg, findNowNext = findNowNext,
+        onAddProvider = {}, onPlayChannel = {}, onOpenMovie = {}, onOpenSeries = {}, onResumeProgress = {},
+        onToggleFavorite = { _, _, _, _, _, _ -> }, onNavigateToLive = {}, onNavigateToMovies = {}, onNavigateToSeries = {},
+        sportsHub = sportsHub, footballFixtures = SampleFootball.fixtures, scheduledRemindersCount = 2
+    )
+
+    @Composable private fun Live(grid: Boolean) = LiveTvScreen(
+        activePlaylist = pl, channels = channels, categories = channelNames.map { it.second }.distinct(),
+        favoriteKeys = favKeys, epgMap = epg, isGridModePref = grid, findNowNext = findNowNext, onAddProvider = {},
+        onRefreshEpg = {}, onToggleGridMode = {}, onOpenMultiView = {}, onOpenCategoryManager = {},
+        onPlayChannel = { _, _ -> }, onPlayCatchup = { _, _ -> }, onOpenArchive = {}, onToggleFavorite = {},
+        sportsHub = sportsHub, scheduledRemindersCount = 2
+    )
+
+    @Composable private fun Movies() = MoviesScreen(pl, movies, movies.map { it.categoryName }.distinct(), emptySet(),
+        onAddProvider = {}, onOpenCategoryManager = {}, onOpenMovie = {})
+
+    @Composable private fun Series() = SeriesScreen(pl, series, series.map { it.categoryName }.distinct(), emptySet(),
+        onAddProvider = {}, onOpenCategoryManager = {}, onOpenSeries = {})
+
+    @Composable private fun Search() = SearchScreen(
+        query = "ספורט", channelResults = channels.filter { it.categoryName == "ספורט" },
+        epgResults = listOf(4, 5, 6).map { EpgSearchHit(channels[it], epg.getValue(if (it % 2 == 0) "$it" else "e$it")[0], true) },
+        vodResults = movies.take(3), seriesResults = series.take(2), favoriteKeys = favKeys, findNowNext = findNowNext,
+        onQueryChange = {}, onPlayChannel = {}, onToggleChannelFavorite = {}, onOpenMovie = {}, onOpenSeries = {}
+    )
+
+    @Composable private fun Settings(isTv: Boolean) = SettingsScreen(
+        userEmail = "user@example.com", userDisplayName = "יונתן", playlists = listOf(pl), activePlaylist = pl,
+        accountInfo = XtreamAccountInfo("Active", "01/06/2027", "1", "2", "Asia/Jerusalem"), syncProgress = SyncProgress(),
+        displayModePref = DisplayModePreference.AUTO, isHardwareTv = isTv, cleanChannelNames = true,
+        autoSyncInterval = AutoSyncInterval.DAILY, autoSyncWifiOnly = true, lastLocalSyncMs = now - 3_600_000,
+        pinnedCategoriesCount = 3, hiddenCategoriesCount = 12, channelCount = 4210, vodCount = 18342, seriesCount = 2210,
+        onAddProvider = {}, onEditProvider = {}, onSelectProvider = {}, onDeleteProvider = {}, onSyncNow = {},
+        onRefreshEpg = {}, onChangeDisplayMode = {}, onToggleCleanChannelNames = {}, onChangeAutoSyncInterval = {},
+        onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}
+    )
+
+    @Composable private fun Football(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+        FootballCenterDialog(
+            sportsHub = sportsHub, fixtures = SampleFootball.fixtures, fixturesLoading = false, dayOffset = 0,
+            followedLeagues = setOf("uefa.europa"), followedTeams = setOf("Juventus"), antiSpoilerMode = false,
+            preferIsraeliStreams = true, scheduledReminderKeys = emptySet(), onSelectDayOffset = {}, onRefreshFixtures = {},
+            onToggleLeague = {}, onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {},
+            onWatchFixture = {}, onToggleFixtureReminder = {}, onPlayChannel = { _, _ -> }, onOpenSportsMultiView = {},
+            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1")
+        )
+    }
+
+    @Composable private fun MovieDetail() = DetailOverlayScreen(
+        state = DetailOverlayState.Movie(movies[0], VodDetails("0", "אופנהיימר",
+            "סיפורו של ג'יי רוברט אופנהיימר, המדען שהוביל את פרויקט מנהטן ופיתוח פצצת האטום הראשונה.",
+            "קיליאן מרפי, אמילי בלאנט, מאט דיימון", "כריסטופר נולאן", "דרמה, היסטוריה", "2023", "180 דק'", "8.3",
+            "http://poster/m0", "http://bd/m0", "http://s/m0")),
+        watchHistory = history, favoriteKeys = emptySet(), onBack = {}, onPlayMovie = { _, _ -> },
+        onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
+    )
+
+    @Composable private fun Player(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+        val ch = channels[6]
+        LuminaPlayerScreen(
+            request = PlaybackRequest("p1", ch.streamId, MediaContentType.LIVE, ch.name, ch.categoryName, ch.logoUrl, "", epgChannelId = ch.epgChannelId),
+            contextChannels = channels, allLiveChannels = channels, favoriteKeys = favKeys,
+            aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
+            nowNext = findNowNext.forChannel(ch), findNowNext = findNowNext, onChangeAspectRatio = {},
+            onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
+            onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
+            onSaveProgress = { _, _, _ -> }, onClose = {}
+        )
+    }
+
+    // ---------- TV (960x540dp) ----------
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun home_tv() = capture("home_tv") { Shell(true, LuminaTab.HOME) { Home() } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun live_list_tv() = capture("live_list_tv") { Shell(true, LuminaTab.LIVE) { Live(grid = false) } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun live_grid_tv() = capture("live_grid_tv") { Shell(true, LuminaTab.LIVE) { Live(grid = true) } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun movies_tv() = capture("movies_tv") { Shell(true, LuminaTab.MOVIES) { Movies() } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun movie_detail_tv() = capture("movie_detail_tv") { CompositionLocalProvider(LocalIsTvMode provides true) { MovieDetail() } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun search_tv() = capture("search_tv") { Shell(true, LuminaTab.SEARCH) { Search() } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun settings_tv() = capture("settings_tv") { Shell(true, LuminaTab.SETTINGS) { Settings(true) } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun football_tv() = capture("football_tv") { Football(true) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_tv() = capture("player_tv") { Player(true) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun multiview_tv() = capture("multiview_tv") {
+        CompositionLocalProvider(LocalIsTvMode provides true) {
+            MultiViewPlayerScreen(channels = channels.subList(4, 8), allChannels = channels, onReplaceChannel = { _, _ -> },
+                onPromoteToFullscreen = {}, onClose = {})
+        }
+    }
+
+    // ---------- Phone portrait ----------
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun home_phone() = capture("home_phone") { Shell(false, LuminaTab.HOME) { Home() } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun live_phone() = capture("live_phone") { Shell(false, LuminaTab.LIVE) { Live(grid = false) } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun series_phone() = capture("series_phone") { Shell(false, LuminaTab.SERIES) { Series() } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun football_phone() = capture("football_phone") { Football(false) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun settings_phone() = capture("settings_phone") { Shell(false, LuminaTab.SETTINGS) { Settings(false) } }
+
+    @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
+    fun player_phone_land() = capture("player_phone_land") { Player(false) }
+}

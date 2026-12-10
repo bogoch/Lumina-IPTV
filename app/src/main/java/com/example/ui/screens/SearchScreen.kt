@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.ui.components.forChannel
 import com.example.data.cloud.MediaContentType
 import com.example.data.iptv.MatchReminderManager
 import com.example.data.local.CachedChannelEntity
@@ -161,7 +162,7 @@ fun SearchScreen(
                 items(channelResults, key = { "s_ch_${it.uid}" }) { ch ->
                     ChannelCard(
                         channel = ch,
-                        nowNext = findNowNext(ch.streamId),
+                        nowNext = findNowNext.forChannel(ch),
                         isFavorite = favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys,
                         onClick = { onPlayChannel(ch) },
                         onLongClick = { onOpenChannelQuickActions(ch) },

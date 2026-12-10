@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.ui.components.forChannel
 import com.example.data.cloud.FavoriteItem
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
@@ -230,7 +231,7 @@ fun HomeScreen(
                 }
             )
             firstChannel != null -> {
-                val now = findNowNext(firstChannel.streamId).current
+                val now = findNowNext.forChannel(firstChannel).current
                 HeroSpotlightModel(
                     contentType = MediaContentType.LIVE,
                     itemKey = firstChannel.streamId,
@@ -462,7 +463,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(recentLiveChannels, key = { "recent_ch_${it.uid}" }) { ch ->
-                        val nowTitle = findNowNext(ch.streamId).current?.title
+                        val nowTitle = findNowNext.forChannel(ch).current?.title
                         CompactChannelTile(
                             channel = ch,
                             nowTitle = nowTitle,
@@ -570,7 +571,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(favoriteChannels.take(20), key = { "fav_ch_${it.uid}" }) { ch ->
-                        val nowTitle = findNowNext(ch.streamId).current?.title
+                        val nowTitle = findNowNext.forChannel(ch).current?.title
                         CompactChannelTile(
                             channel = ch,
                             nowTitle = nowTitle,
@@ -784,7 +785,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(channels.take(24), key = { "live_strip_${it.uid}" }) { ch ->
-                        val nowTitle = findNowNext(ch.streamId).current?.title
+                        val nowTitle = findNowNext.forChannel(ch).current?.title
                         CompactChannelTile(
                             channel = ch,
                             nowTitle = nowTitle,

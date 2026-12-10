@@ -72,6 +72,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
+import com.example.ui.components.forChannel
 import com.example.data.cloud.MediaContentType
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LiveBadge
@@ -528,7 +529,7 @@ internal fun SmartQuickZapDrawer(
             ) {
                 items(displayedChannels, key = { "zap_${it.uid}" }) { ch ->
                     val isCurrent = ch.streamId == activeChannelId
-                    val nowTitle = findNowNext(ch.streamId).current?.title
+                    val nowTitle = findNowNext.forChannel(ch).current?.title
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
