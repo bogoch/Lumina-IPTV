@@ -1,0 +1,76 @@
+package com.example.ui.player
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.Player
+import androidx.media3.session.MediaSession
+import androidx.compose.ui.platform.LocalContext
+
+/**
+ * Pauses [players] when the app leaves the screen (Home on the TV remote, switching apps, screen
+ * off) and resumes them when it comes back. Without this a live channel keeps playing, with
+ * sound, behind the launcher.
+ *
+ * Picture-in-picture keeps the activity started, so playback in the PiP window is unaffected.
+ * [keepPlayingInBackground] is checked when the app is stopped: audio-only listening returns true.
+ * [isLive] rejoins live streams at the live edge on return instead of resuming minutes behind.
+ */
+@Composable
+fun PauseWhenBackgrounded(
+    players: List<Player>,
+    isLive: Boolean,
+    keepPlayingInBackground: () -> Boolean = { false }
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestIsLive by rememberUpdatedState(isLive)
+    val latestKeepPlaying by rememberUpdatedState(keepPlayingInBackground)
+
+    DisposableEffect(lifecycleOwner, players) {
+        val pausedByUs = mutableSetOf<Player>()
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (!latestKeepPlaying()) {
+                        players.forEach { player ->
+                            if (player.playWhenReady) {
+                                pausedByUs += player
+                                player.pause()
+                            }
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    pausedByUs.forEach { player ->
+                        if (latestIsLive && player.isCurrentMediaItemLive) player.seekToDefaultPosition()
+                        player.play()
+                    }
+                    pausedByUs.clear()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+}
+
+/**
+ * Publishes [player] as the app's media session while it is on screen, so the remote's
+ * play/pause and media keys, the voice assistant ("pause"), Bluetooth headsets and the system
+ * media controls reach the player.
+ */
+@Composable
+fun PlayerMediaSession(player: Player?, sessionId: String) {
+    val context = LocalContext.current
+    DisposableEffect(player, sessionId) {
+        val session = player?.let {
+            runCatching { MediaSession.Builder(context, it).setId(sessionId).build() }.getOrNull()
+        }
+        onDispose { session?.release() }
+    }
+}

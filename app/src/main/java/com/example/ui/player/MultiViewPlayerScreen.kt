@@ -192,6 +192,10 @@ fun MultiViewPlayerScreen(
         }
     }
 
+    PauseWhenBackgrounded(players = players, isLive = true)
+    // Media keys control the slot whose audio is on.
+    PlayerMediaSession(player = players.getOrNull(activeAudioSlot), sessionId = "lumina_multiview")
+
     // Bind active streams to players 0..(slotCount-1) and stop/clear unused slots so no extra bandwidth is used
     for (idx in 0 until 4) {
         val streamUrl = channels.getOrNull(idx)?.streamUrl
