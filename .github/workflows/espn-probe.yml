@@ -8,11 +8,13 @@ jobs:
     steps:
       - run: |
           set +e
-          p() { echo "== $1"; curl -s -m 20 -A "Mozilla/5.0" "$2" -o /tmp/o; echo "status bytes $(wc -c </tmp/o)"; head -c 1200 /tmp/o; echo; }
-          p espn-isr-2025season "https://sports.core.api.espn.com/v2/sports/soccer/leagues/isr.1/seasons/2025"
-          p espn-isr-sb-20261212 "https://site.api.espn.com/apis/site/v2/sports/soccer/isr.1/scoreboard?dates=20261212"
-          p tsdb-leagues "https://www.thesportsdb.com/api/v1/json/123/search_all_leagues.php?c=Israel&s=Soccer"
-          p tsdb-next4644 "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4644"
-          p tsdb-day "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=2026-12-12&s=Soccer&l=4644"
-          p sofascore "https://api.sofascore.com/api/v1/unique-tournament/266/seasons"
-          p fotmob "https://www.fotmob.com/api/leagues?id=127"
+          K=123
+          curl -s "https://www.thesportsdb.com/api/v1/json/$K/eventspastleague.php?id=4644" -o past.json
+          jq -c '[.events[]?|{id:.idEvent,e:.strEvent,t:.strTimestamp,s:"\(.intHomeScore)-\(.intAwayScore)",st:.strStatus}]' past.json
+          for id in $(jq -r '.events[0:3][]?.idEvent' past.json); do
+            echo "== $id lineup $(curl -s "https://www.thesportsdb.com/api/v1/json/$K/lookuplineup.php?id=$id" | jq -c '[.lineup|length, (.lineup[0:2]//[]|map({p:.strPlayer,pos:.strPosition,sub:.strSubstitute}))]')"
+            echo "== $id stats $(curl -s "https://www.thesportsdb.com/api/v1/json/$K/lookupeventstats.php?id=$id" | jq -c '[.eventstats|length, (.eventstats[0:3]//[]|map({s:.strStat,h:.intHome,a:.intAway}))]')"
+            echo "== $id timeline $(curl -s "https://www.thesportsdb.com/api/v1/json/$K/lookuptimeline.php?id=$id" | jq -c '[.timeline|length, (.timeline[0:3]//[]|map({t:.strTimeline,p:.strPlayer,m:.intTime}))]')"
+            sleep 13
+          done
+          echo "== apifootball status (no key) $(curl -s -o /dev/null -w '%{http_code}' https://v3.football.api-sports.io/status)"
