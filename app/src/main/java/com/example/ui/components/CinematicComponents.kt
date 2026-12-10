@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.widthIn
 import com.example.ui.theme.ObsidianSurfaceHighest
 import androidx.compose.material.icons.filled.MoreVert
@@ -533,7 +534,7 @@ fun ChannelCard(
                 onLongClick = onLongClick
             )
             .background(ObsidianSurface)
-            .padding(horizontal = 12.dp, vertical = if (isTv) 9.dp else 8.dp),
+            .padding(horizontal = 12.dp, vertical = if (isTv) 8.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -586,7 +587,7 @@ fun ChannelCard(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    modifier = Modifier.widthIn(max = if (isTv) 280.dp else 170.dp)
                 )
                 if (isFavorite) {
                     Icon(
@@ -604,6 +605,18 @@ fun ChannelCard(
                         modifier = Modifier.size(14.dp)
                     )
                 }
+                // Up next, on the far side of the first line to keep rows two lines tall.
+                Text(
+                    text = if (nextProg != null && currentProg != null) {
+                        "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${nextProg.title}"
+                    } else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             if (currentProg != null) {
@@ -642,16 +655,6 @@ fun ChannelCard(
                     gapSize = 0.dp,
                     drawStopIndicator = {}
                 )
-                if (nextProg != null) {
-                    // Line 3: up next
-                    Text(
-                        text = "\u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${nextProg.title}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SlateMutedText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             } else {
                 Text(
                     text = channel.categoryName.ifBlank { "אין מידע על התוכנית" },

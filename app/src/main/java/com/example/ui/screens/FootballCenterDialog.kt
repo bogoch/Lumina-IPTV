@@ -681,7 +681,8 @@ private fun FixtureMatchCard(
                 .background(ObsidianGlassBorder)
         )
 
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.weight(1f)) {
+        Column(Modifier.widthIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FixtureTeamLine(
                 name = fixture.homeNameHe,
                 logoUrl = fixture.homeLogo,
@@ -703,6 +704,7 @@ private fun FixtureMatchCard(
                 isTv = isTv
             )
         }
+        }
 
         if (hideScore && !fixture.isUpcoming) {
             RowAction(
@@ -715,7 +717,7 @@ private fun FixtureMatchCard(
 
         if (!broadcasterLabel.isNullOrBlank()) {
             Row(
-                modifier = Modifier.widthIn(max = if (isTv) 150.dp else 96.dp),
+                modifier = Modifier.widthIn(max = if (isTv) 150.dp else 76.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -782,7 +784,6 @@ private fun FixtureStatus(fixture: FootballFixture, modifier: Modifier = Modifie
                         maxLines = 1
                     )
                 }
-                Text("חי", style = MaterialTheme.typography.labelSmall, color = LiveCrimson.copy(alpha = 0.8f))
             }
             fixture.isFinished -> {
                 Text(
@@ -825,33 +826,39 @@ private fun FixtureTeamLine(
                 .background(color)
         )
         Crest(name = name, logoUrl = logoUrl, color = color, size = if (isTv) 22.dp else 20.dp, abbr = abbr)
-        Text(
-            text = name,
-            style = if (isTv) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
-            color = PlatinumText,
-            fontWeight = if (winning) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-        if (followed) {
-            Icon(
-                imageVector = Icons.Filled.Star,
-                contentDescription = "קבוצה שאתה עוקב אחריה",
-                tint = CinemaGold,
-                modifier = Modifier.size(14.dp)
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        if (score.isNotBlank()) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Text(
-                text = score,
-                style = NumberStyle,
-                fontSize = if (isTv) 18.sp else 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = PlatinumText
+                text = name,
+                style = if (isTv) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                color = PlatinumText,
+                fontWeight = if (winning) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
+            if (followed) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = "קבוצה שאתה עוקב אחריה",
+                    tint = CinemaGold,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
+        // Fixed-width score column so both scores line up under each other.
+        Text(
+            text = score,
+            style = NumberStyle,
+            fontSize = if (isTv) 18.sp else 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = PlatinumText,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(if (isTv) 28.dp else 24.dp)
+        )
     }
 }
 
