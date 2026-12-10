@@ -2,6 +2,13 @@ package com.example.screenshots
 
 import com.example.data.football.FootballFixture
 import com.example.data.football.FootballMatchDetails
+import com.example.data.football.HeadToHead
+import com.example.data.football.HeadToHeadMatch
+import com.example.data.football.MatchExtras
+import com.example.data.football.MatchShot
+import com.example.data.football.PressureEvent
+import com.example.data.football.ShotOutcome
+import com.example.data.football.StandingRow
 import com.example.data.football.LineupPlayer
 import com.example.data.football.MatchStatRow
 import com.example.data.football.MatchStatusState
@@ -15,7 +22,7 @@ object SampleFootball {
     private fun fixture(
         id: String, home: String, away: String, hs: String, aws: String, detail: String,
         homeColor: String = "", awayColor: String = "", state: MatchStatusState = MatchStatusState.IN,
-        league: String = "הליגה האירופית"
+        league: String = "הליגה האירופית", homeId: String = "", awayId: String = ""
     ) = FootballFixture(
         eventId = id,
         leagueSlug = "uefa.europa",
@@ -30,10 +37,12 @@ object SampleFootball {
         statusDetail = detail,
         kickoffMs = 1_765_300_000_000L,
         homeColor = homeColor,
-        awayColor = awayColor
+        awayColor = awayColor,
+        homeTeamId = homeId,
+        awayTeamId = awayId
     )
 
-    val main = fixture("1", "Hapoel Be'er", "Juventus", "0", "5", "82'", homeColor = "fd0000", awayColor = "000000")
+    val main = fixture("1", "Hapoel Be'er", "Juventus", "0", "5", "82'", homeColor = "fd0000", awayColor = "000000", homeId = "13083", awayId = "111")
 
     val fixtures = listOf(
         main,
@@ -65,6 +74,90 @@ object SampleFootball {
 
     private fun sub(name: String, jersey: String, minute: String = "") =
         LineupPlayer(name, jersey, "SUB", false, subbedIn = minute.isNotBlank(), subMinute = minute)
+
+
+    private fun shot(home: Boolean, x: Float, y: Float, o: ShotOutcome, min: String, who: String = "") =
+        MatchShot(home, x, y, o, min, who)
+
+    /** Illustrative extras (shot spots, table, past meetings); shot totals match the real match. */
+    private val shots = listOf(
+        shot(false, 91f, 46f, ShotOutcome.GOAL, "1'", "Jeff Ekhator"),
+        shot(false, 88f, 55f, ShotOutcome.GOAL, "32'", "Randal Kolo Muani"),
+        shot(false, 93f, 50f, ShotOutcome.GOAL, "53'", "Jeff Ekhator"),
+        shot(false, 86f, 40f, ShotOutcome.GOAL, "74'", "Nico González"),
+        shot(false, 90f, 58f, ShotOutcome.GOAL, "80'", "Randal Kolo Muani"),
+        shot(false, 80f, 35f, ShotOutcome.ON_TARGET, "12'"),
+        shot(false, 84f, 62f, ShotOutcome.ON_TARGET, "66'"),
+        shot(false, 72f, 48f, ShotOutcome.OFF_TARGET, "18'"),
+        shot(false, 76f, 70f, ShotOutcome.OFF_TARGET, "27'"),
+        shot(false, 70f, 30f, ShotOutcome.OFF_TARGET, "40'"),
+        shot(false, 82f, 52f, ShotOutcome.OFF_TARGET, "58'"),
+        shot(false, 74f, 44f, ShotOutcome.OFF_TARGET, "71'"),
+        shot(false, 85f, 47f, ShotOutcome.BLOCKED, "22'"),
+        shot(false, 79f, 56f, ShotOutcome.BLOCKED, "49'"),
+        shot(false, 83f, 38f, ShotOutcome.BLOCKED, "61'"),
+        shot(false, 78f, 60f, ShotOutcome.BLOCKED, "77'"),
+        shot(false, 88f, 66f, ShotOutcome.WOODWORK, "45'"),
+        shot(true, 75f, 42f, ShotOutcome.OFF_TARGET, "9'", "Zahi Ahmed"),
+        shot(true, 70f, 60f, ShotOutcome.OFF_TARGET, "24'"),
+        shot(true, 82f, 52f, ShotOutcome.OFF_TARGET, "38'"),
+        shot(true, 68f, 35f, ShotOutcome.OFF_TARGET, "55'"),
+        shot(true, 79f, 64f, ShotOutcome.BLOCKED, "62'"),
+        shot(true, 84f, 47f, ShotOutcome.BLOCKED, "69'"),
+        shot(true, 73f, 55f, ShotOutcome.OFF_TARGET, "75'"),
+        shot(true, 86f, 50f, ShotOutcome.BLOCKED, "79'")
+    )
+
+    private fun press(home: Boolean, minute: Int, weight: Float) =
+        PressureEvent(home, minute * 60, if (minute >= 45) 2 else 1, weight)
+
+    private val pressure = shots.map { s ->
+        val minute = s.minute.trimEnd('\'').toIntOrNull() ?: 0
+        val w = when (s.outcome) {
+            ShotOutcome.GOAL -> 6f
+            ShotOutcome.ON_TARGET, ShotOutcome.WOODWORK -> 3f
+            ShotOutcome.OFF_TARGET -> 2f
+            ShotOutcome.BLOCKED -> 1.5f
+        }
+        press(s.isHome, minute, w)
+    } + listOf(
+        press(true, 8, 1.5f), press(true, 25, 1.5f), press(true, 37, 1.5f), press(true, 56, 1.5f),
+        press(true, 63, 1.5f), press(true, 70, 1.5f), press(false, 15, 1.5f), press(false, 47, 1.5f), press(false, 68, 1.5f)
+    )
+
+    private fun row(rank: Int, id: String, name: String, w: Int, d: Int, l: Int, gd: String) =
+        StandingRow(rank, id, name, "", w + d + l, w, d, l, gd, w * 3 + d)
+
+    private val standings = listOf(
+        row(1, "167", "Lyon", 5, 1, 0, "+11"),
+        row(2, "111", "Juventus", 5, 0, 1, "+10"),
+        row(3, "103", "Aston Villa", 4, 2, 0, "+7"),
+        row(4, "184", "Real Betis", 4, 1, 1, "+6"),
+        row(5, "176", "Marseille", 4, 0, 2, "+4"),
+        row(6, "384", "Crystal Palace", 3, 2, 1, "+3"),
+        row(7, "103a", "Celta Vigo", 3, 1, 2, "+2"),
+        row(8, "105", "Fenerbahce", 3, 1, 2, "+1"),
+        row(19, "130", "Jagiellonia", 2, 1, 3, "-2"),
+        row(20, "13083", "Hapoel Be'er Sheva", 2, 1, 3, "-6"),
+        row(21, "2000", "Maccabi Tel Aviv", 1, 3, 2, "-3")
+    )
+
+    private val headToHead = HeadToHead(
+        homeWins = 0, draws = 1, awayWins = 2,
+        matches = listOf(
+            HeadToHeadMatch(1_765_390_000_000L, "13083", "Hapoel Be'er Sheva", "Juventus", "0", "5"),
+            HeadToHeadMatch(1_509_650_000_000L, "111", "Juventus", "Hapoel Be'er Sheva", "2", "0"),
+            HeadToHeadMatch(1_476_990_000_000L, "13083", "Hapoel Be'er Sheva", "Juventus", "1", "1")
+        )
+    )
+
+    val extras = MatchExtras(
+        shots = shots,
+        pressure = pressure,
+        standingsTitle = "Europa League",
+        standings = standings,
+        headToHead = headToHead
+    )
 
     val details = FootballMatchDetails(
         fixture = main,
@@ -113,6 +206,7 @@ object SampleFootball {
             p("Randal Kolo Muani", "R. Kolo Muani", "9", "CF-L", 11, goals = 2),
             p("Nico González", "N. González", "31", "CF-R", 10, goals = 1, out = true)
         ),
-        awaySubs = listOf(sub("Lloyd Kelly", "6", "63'"), sub("Jérémie Boga", "13", "63'"), sub("Stefano Turco", "52", "76'"))
+        awaySubs = listOf(sub("Lloyd Kelly", "6", "63'"), sub("Jérémie Boga", "13", "63'"), sub("Stefano Turco", "52", "76'")),
+        extras = extras
     )
 }

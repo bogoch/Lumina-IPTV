@@ -133,4 +133,16 @@ class MatchStatsScreenshotTest {
     fun lineupsDrawer_phonePortrait() = capture("lineups_drawer_phone_portrait") {
         Frame(isTv = false) { Drawer(isPortrait = true, tab = 2) }
     }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun tableDrawer_tv() = capture("table_drawer_tv") {
+        Frame(isTv = true) { Drawer(isPortrait = false, tab = 3) }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun tableDrawer_phonePortrait() = capture("table_drawer_phone_portrait") {
+        Frame(isTv = false) { Drawer(isPortrait = true, tab = 3) }
+    }
 }
