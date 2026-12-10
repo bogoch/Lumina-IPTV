@@ -41,6 +41,7 @@ import com.example.ui.LuminaSideNavigationRail
 import com.example.ui.LuminaTab
 import com.example.ui.PhoneTopBrandBar
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.forChannel
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.screens.DetailOverlayScreen
@@ -272,7 +273,7 @@ class AppScreensScreenshotTest {
             request = PlaybackRequest("p1", ch.streamId, MediaContentType.LIVE, ch.name, ch.categoryName, ch.logoUrl, "", epgChannelId = ch.epgChannelId),
             contextChannels = channels, allLiveChannels = channels, favoriteKeys = favKeys,
             aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
-            nowNext = findNowNext(ch.epgChannelId), findNowNext = findNowNext, onChangeAspectRatio = {},
+            nowNext = findNowNext.forChannel(ch), findNowNext = findNowNext, onChangeAspectRatio = {},
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
             onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
             onSaveProgress = { _, _, _ -> }, onClose = {}
