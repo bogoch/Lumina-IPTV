@@ -127,7 +127,7 @@ private fun colorDistance(a: Color, b: Color): Float {
     return dr * dr + dg * dg + db * db
 }
 
-private fun paletteFor(fx: FootballFixture?): TeamPalette {
+internal fun paletteFor(fx: FootballFixture?): TeamPalette {
     if (fx == null) return TeamPalette(Color(0xFF34D399), ElectricSapphire)
     val home = readable(fx.homeColor, fx.homeAltColor, Color(0xFF34D399))
     var away = readable(fx.awayColor, fx.awayAltColor, ElectricSapphire)

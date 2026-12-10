@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.ui.components.forChannel
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.iptv.SportsHubData
@@ -349,7 +350,7 @@ fun LiveTvScreen(
                     items(filteredChannels, key = { "grid_${it.uid}" }) { channel ->
                         ChannelLogoGridCard(
                             channel = channel,
-                            nowNext = findNowNext(channel.streamId),
+                            nowNext = findNowNext.forChannel(channel),
                             isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys,
                             onClick = { onPlayChannel(channel, filteredChannels) },
                             onLongClick = { onOpenChannelQuickActions(channel) },
@@ -370,12 +371,12 @@ fun LiveTvScreen(
                         top = 8.dp,
                         bottom = if (isTv) 48.dp else 96.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(filteredChannels, key = { _, ch -> ch.uid }) { idx, channel ->
                         ChannelCard(
                             channel = channel,
-                            nowNext = findNowNext(channel.streamId),
+                            nowNext = findNowNext.forChannel(channel),
                             isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys,
                             onClick = { onPlayChannel(channel, filteredChannels) },
                             onLongClick = { onOpenChannelQuickActions(channel) },

@@ -1,6 +1,18 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import com.example.ui.player.paletteFor
+import com.example.ui.player.ltr
+import com.example.ui.player.formatKickoff
+import com.example.ui.player.NumberStyle
+import com.example.ui.player.Crest
+import com.example.ui.components.LocalIsTvMode
+import com.example.data.football.awayNameHe
+import com.example.data.football.homeNameHe
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -339,7 +351,7 @@ fun FootballCenterDialog(
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (selectedTab <= 1) 6.dp else 10.dp)
                 ) {
                     when (selectedTab) {
                         0 -> {
@@ -375,22 +387,15 @@ fun FootballCenterDialog(
                                 val grouped = fixtures.groupBy { it.leagueNameHe }
                                 grouped.forEach { (leagueTitle, leagueMatches) ->
                                     item(key = "hdr_$leagueTitle") {
-                                        Text(
-                                            text = leagueTitle,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = PitchEmerald,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
-                                        )
+                                        LeagueHeader(leagueTitle, leagueMatches.size, leagueMatches.count { it.isLive })
                                     }
                                     items(leagueMatches, key = { "fix_${it.eventId}" }) { fx ->
-                                        val isMyTeam = FootballDirectory.matchesFollowedTeam(fx, followedTeams)
                                         val remKey = "fixture_${fx.eventId}_${fx.kickoffMs}"
                                         val isReminded = remKey in scheduledReminderKeys
                                         val hideScore = antiSpoilerMode && fx.eventId !in revealedScoreIds
                                         FixtureMatchCard(
                                             fixture = fx,
-                                            isFollowedTeam = isMyTeam,
+                                            followedTeams = followedTeams,
                                             hideScore = hideScore,
                                             isReminded = isReminded,
                                             broadcasterLabel = fixtureBroadcasters[fx.eventId],
@@ -452,7 +457,7 @@ fun FootballCenterDialog(
                                     val hideScore = antiSpoilerMode && fx.eventId !in revealedScoreIds
                                     FixtureMatchCard(
                                         fixture = fx,
-                                        isFollowedTeam = true,
+                                        followedTeams = followedTeams,
                                         hideScore = hideScore,
                                         isReminded = isReminded,
                                         broadcasterLabel = fixtureBroadcasters[fx.eventId],
@@ -627,10 +632,15 @@ fun FootballCenterDialog(
     }
 }
 
+/**
+ * One match as a compact score line, in the same style as the in-player match centre:
+ * status on one side, both clubs (Hebrew names, club colour bars, crests) with their scores,
+ * and the channel and actions on the other side. The whole row opens the stream.
+ */
 @Composable
 private fun FixtureMatchCard(
     fixture: FootballFixture,
-    isFollowedTeam: Boolean,
+    followedTeams: Set<String>,
     hideScore: Boolean,
     isReminded: Boolean,
     broadcasterLabel: String? = null,
@@ -638,221 +648,224 @@ private fun FixtureMatchCard(
     onWatch: () -> Unit,
     onToggleReminder: () -> Unit
 ) {
-    val borderColor = when {
-        fixture.isLive -> PitchEmerald.copy(alpha = 0.55f)
-        isFollowedTeam -> CinemaGold.copy(alpha = 0.5f)
-        else -> ObsidianGlassBorder
+    val isTv = LocalIsTvMode.current
+    val palette = remember(fixture.eventId, fixture.homeColor, fixture.awayColor) { paletteFor(fixture) }
+    val shape = RoundedCornerShape(14.dp)
+    val showScores = !fixture.isUpcoming && !hideScore
+    val canRemind = fixture.isUpcoming && fixture.kickoffMs > System.currentTimeMillis()
+    val homeFollowed = remember(fixture.eventId, followedTeams) {
+        FootballDirectory.matchesFollowedTeam(fixture.copy(awayTeam = ""), followedTeams)
+    }
+    val awayFollowed = remember(fixture.eventId, followedTeams) {
+        FootballDirectory.matchesFollowedTeam(fixture.copy(homeTeam = ""), followedTeams)
     }
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(ObsidianSurfaceElevated)
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .let { if (fixture.isLive) it.border(1.dp, LiveCrimson.copy(alpha = 0.35f), shape) else it }
+            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onWatch)
+            .testTag("fixture_watch_${fixture.eventId}")
+            .padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top status row: Live badge / Kickoff / League tag
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (fixture.isLive) {
-                    LiveBadge()
-                    if (fixture.statusDetail.isNotBlank()) {
-                        Text(
-                            text = fixture.statusDetail,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = PitchEmerald,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                } else if (fixture.isFinished) {
-                    Text(
-                        text = fixture.statusDetail.ifBlank { "סיום" },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SlateMutedText,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                } else {
-                    Text(
-                        text = if (fixture.kickoffMs > 0L) formatTimeHm(fixture.kickoffMs) else "בהמשך",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = CinemaGold,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (isFollowedTeam) {
-                    Text(
-                        text = "★ קבוצה שלי",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CinemaGold
-                    )
-                }
-            }
+        FixtureStatus(fixture, modifier = Modifier.width(if (isTv) 64.dp else 54.dp))
 
-            Text(
-                text = fixture.leagueNameHe,
-                style = MaterialTheme.typography.labelSmall,
-                color = SlateMutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Box(
+            Modifier
+                .width(1.dp)
+                .height(if (isTv) 44.dp else 40.dp)
+                .background(ObsidianGlassBorder)
+        )
+
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FixtureTeamLine(
+                name = fixture.homeNameHe,
+                logoUrl = fixture.homeLogo,
+                abbr = fixture.homeAbbr,
+                color = palette.home,
+                score = if (showScores) fixture.homeScore else "",
+                followed = homeFollowed,
+                winning = showScores && fixture.isFinished && (fixture.homeScore.toIntOrNull() ?: 0) > (fixture.awayScore.toIntOrNull() ?: 0),
+                isTv = isTv
+            )
+            FixtureTeamLine(
+                name = fixture.awayNameHe,
+                logoUrl = fixture.awayLogo,
+                abbr = fixture.awayAbbr,
+                color = palette.away,
+                score = if (showScores) fixture.awayScore else "",
+                followed = awayFollowed,
+                winning = showScores && fixture.isFinished && (fixture.awayScore.toIntOrNull() ?: 0) > (fixture.homeScore.toIntOrNull() ?: 0),
+                isTv = isTv
             )
         }
 
-        // Teams + Score center block
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TeamBadgeColumn(
-                name = fixture.homeTeam,
-                logoUrl = fixture.homeLogo,
-                modifier = Modifier.weight(1f)
-            )
-
-            // Center Score / VS box
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ObsidianCanvas)
-                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp))
-                    .let { base ->
-                        if (hideScore && !fixture.isUpcoming) {
-                            base.luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onRevealScore)
-                        } else base
-                    }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                if (fixture.isUpcoming) {
-                    Text(
-                        text = "VS",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = SlateMutedText,
-                        fontWeight = FontWeight.Bold
-                    )
-                } else if (hideScore) {
-                    Icon(
-                        imageVector = Icons.Filled.VisibilityOff,
-                        contentDescription = "חשוף תוצאה",
-                        tint = CinemaGold,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "לחץ לחשיפה",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CinemaGold
-                    )
-                } else {
-                    Text(
-                        text = "${fixture.homeScore} - ${fixture.awayScore}",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (fixture.isLive) PitchEmerald else PlatinumText,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
-
-            TeamBadgeColumn(
-                name = fixture.awayTeam,
-                logoUrl = fixture.awayLogo,
-                modifier = Modifier.weight(1f)
+        if (hideScore && !fixture.isUpcoming) {
+            RowAction(
+                icon = Icons.Filled.Visibility,
+                description = "הצג תוצאה",
+                tint = CinemaGold,
+                onClick = onRevealScore
             )
         }
 
         if (!broadcasterLabel.isNullOrBlank()) {
-            Surface(
-                color = PitchEmerald.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "📺 משודר ב: $broadcasterLabel",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PitchEmerald,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-        }
-
-        // Bottom actions row: Watch Stream + Reminder (if upcoming)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = onWatch,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (fixture.isLive) PitchEmerald else ElectricSapphire,
-                    contentColor = if (fixture.isLive) Color(0xFF04140D) else PlatinumText
-                ),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("fixture_watch_${fixture.eventId}")
+            Row(
+                modifier = Modifier.widthIn(max = if (isTv) 150.dp else 96.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.PlayArrow,
+                    imageVector = Icons.Filled.LiveTv,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    tint = SlateMutedText,
+                    modifier = Modifier.size(15.dp)
                 )
-                Spacer(Modifier.width(4.dp))
-                val watchLabel = when {
-                    !broadcasterLabel.isNullOrBlank() -> "צפה ב-$broadcasterLabel"
-                    fixture.isLive -> "צפה בשידור חי"
-                    else -> "מצא שידור למשחק"
-                }
                 Text(
-                    text = watchLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+                    text = broadcasterLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SlateMutedText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
 
-            if (fixture.isUpcoming && fixture.kickoffMs > System.currentTimeMillis()) {
-                Surface(
-                    color = if (isReminded) CinemaGold.copy(alpha = 0.2f) else ObsidianSurfaceHighest,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, if (isReminded) CinemaGold else ObsidianGlassBorder),
-                    modifier = Modifier
-                        .luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onToggleReminder)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isReminded) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
-                            contentDescription = "תזכורת למשחק",
-                            tint = if (isReminded) CinemaGold else PlatinumText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (isReminded) "מותאם" else "תזכורת",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isReminded) CinemaGold else PlatinumText
-                        )
-                    }
+        if (canRemind) {
+            RowAction(
+                icon = if (isReminded) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
+                description = if (isReminded) "בטל תזכורת" else "תזכורת למשחק",
+                tint = if (isReminded) CinemaGold else PlatinumText,
+                onClick = onToggleReminder
+            )
+        }
+
+        // Watch cue: filled for a live match, quiet otherwise. The row itself is the button.
+        Box(
+            modifier = Modifier
+                .size(if (isTv) 38.dp else 34.dp)
+                .clip(CircleShape)
+                .background(if (fixture.isLive) PitchEmerald else ObsidianSurfaceHighest),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = if (fixture.isLive) "צפה בשידור חי" else "מצא שידור למשחק",
+                tint = if (fixture.isLive) Color(0xFF04140D) else PlatinumText,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FixtureStatus(fixture: FootballFixture, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        when {
+            fixture.isLive -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(LiveCrimson))
+                    Text(
+                        text = ltr(fixture.statusDetail.ifBlank { "חי" }),
+                        style = NumberStyle,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LiveCrimson,
+                        maxLines = 1
+                    )
                 }
+                Text("חי", style = MaterialTheme.typography.labelSmall, color = LiveCrimson.copy(alpha = 0.8f))
+            }
+            fixture.isFinished -> {
+                Text(
+                    text = "סיום",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SlateMutedText
+                )
+            }
+            else -> {
+                Text(
+                    text = if (fixture.kickoffMs > 0L) ltr(formatKickoff(fixture.kickoffMs)) else "בהמשך",
+                    style = NumberStyle,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PlatinumText,
+                    maxLines = 1
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun FixtureTeamLine(
+    name: String,
+    logoUrl: String,
+    abbr: String,
+    color: Color,
+    score: String,
+    followed: Boolean,
+    winning: Boolean,
+    isTv: Boolean
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier
+                .size(width = 3.dp, height = if (isTv) 18.dp else 16.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(color)
+        )
+        Crest(name = name, logoUrl = logoUrl, color = color, size = if (isTv) 22.dp else 20.dp, abbr = abbr)
+        Text(
+            text = name,
+            style = if (isTv) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+            color = PlatinumText,
+            fontWeight = if (winning) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (followed) {
+            Icon(
+                imageVector = Icons.Filled.Star,
+                contentDescription = "קבוצה שאתה עוקב אחריה",
+                tint = CinemaGold,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        if (score.isNotBlank()) {
+            Text(
+                text = score,
+                style = NumberStyle,
+                fontSize = if (isTv) 18.sp else 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = PlatinumText
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowAction(icon: ImageVector, description: String, tint: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(ObsidianSurfaceHighest)
+            .luminaInteractive(shape = CircleShape, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -900,6 +913,35 @@ private fun TeamBadgeColumn(
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun LeagueHeader(title: String, count: Int, liveCount: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = PlatinumText,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = if (liveCount > 0) "$count משחקים • $liveCount בשידור חי" else "$count משחקים",
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMutedText
+        )
+        Box(
+            Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(ObsidianGlassBorder)
         )
     }
 }

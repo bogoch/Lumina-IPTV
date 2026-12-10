@@ -143,9 +143,11 @@ class AppScreensScreenshotTest {
     )
     private val epg: Map<String, List<CachedEpgEntity>> = channels.mapIndexed { i, ch ->
         val start = now - (10 + i * 4) * 60_000L
-        ch.epgChannelId to List(8) { k ->
+        // Half the channels keep their EPG under the stream id and half under the EPG id, as in real data.
+        val key = if (i % 2 == 0) ch.streamId else ch.epgChannelId
+        key to List(8) { k ->
             val s = start + k * 50 * 60_000L
-            CachedEpgEntity(id = (i * 100 + k).toLong(), playlistId = "p1", channelEpgId = ch.epgChannelId,
+            CachedEpgEntity(id = (i * 100 + k).toLong(), playlistId = "p1", channelEpgId = key,
                 title = if (k == 0) showTitles[i] else showTitles[(i + k) % showTitles.size],
                 description = "תיאור התוכנית לדוגמה", startTimeMs = s, endTimeMs = s + 50 * 60_000L)
         }
@@ -175,7 +177,7 @@ class AppScreensScreenshotTest {
         WatchProgress(id = "w3", playlistId = "p1", itemKey = "4", contentType = "LIVE", title = "ספורט 1", posterUrl = "http://logo/4")
     )
     private val sportsHub by lazy {
-        fun item(i: Int, live: Boolean) = SportsMatchItem(channels[i], epg.getValue(channels[i].epgChannelId)[if (live) 0 else 1], live, true, "r$i")
+        fun item(i: Int, live: Boolean) = SportsMatchItem(channels[i], epg.getValue(if (i % 2 == 0) channels[i].streamId else channels[i].epgChannelId)[if (live) 0 else 1], live, true, "r$i")
         SportsHubData(
             liveMatches = listOf(item(4, true), item(5, true), item(6, true)),
             upcomingMatches = listOf(item(8, false), item(13, false)),
@@ -228,7 +230,7 @@ class AppScreensScreenshotTest {
 
     @Composable private fun Search() = SearchScreen(
         query = "ספורט", channelResults = channels.filter { it.categoryName == "ספורט" },
-        epgResults = listOf(4, 5, 6).map { EpgSearchHit(channels[it], epg.getValue("e$it")[0], true) },
+        epgResults = listOf(4, 5, 6).map { EpgSearchHit(channels[it], epg.getValue(if (it % 2 == 0) "$it" else "e$it")[0], true) },
         vodResults = movies.take(3), seriesResults = series.take(2), favoriteKeys = favKeys, findNowNext = findNowNext,
         onQueryChange = {}, onPlayChannel = {}, onToggleChannelFavorite = {}, onOpenMovie = {}, onOpenSeries = {}
     )

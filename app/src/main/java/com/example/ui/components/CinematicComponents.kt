@@ -23,6 +23,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.widthIn
+import com.example.ui.theme.ObsidianSurfaceHighest
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
@@ -461,6 +464,38 @@ fun HeroSpotlightBanner(
     }
 }
 
+/** "עוד 23 דק'" / "עוד שעה ו-10 דק'" until [endMs]; empty when unknown or over. */
+internal fun formatTimeLeftHe(endMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    val mins = ((endMs - nowMs) / 60_000L).toInt()
+    if (endMs <= 0L || mins < 1) return ""
+    val h = mins / 60
+    val m = mins % 60
+    return when {
+        h == 0 -> "עוד $m דק'"
+        m == 0 -> if (h == 1) "עוד שעה" else "עוד $h שעות"
+        h == 1 -> "עוד שעה ו-$m דק'"
+        else -> "עוד $h שעות ו-$m דק'"
+    }
+}
+
+/**
+ * Looks up now/next for a channel by stream id first, then by its EPG id. EPG rows are stored
+ * under either key depending on where they came from (Xtream short EPG or XMLTV), so a lookup
+ * by one key alone misses programmes for some channels.
+ */
+fun ((String) -> EpgNowNext).forChannel(channel: CachedChannelEntity): EpgNowNext {
+    val byStream = this(channel.streamId)
+    if (byStream.current != null || byStream.next != null) return byStream
+    val epgId = channel.epgChannelId
+    if (epgId.isBlank() || epgId == channel.streamId) return byStream
+    return this(epgId)
+}
+
+/**
+ * A channel in the live list: logo, number and name, what is on now with a progress bar and
+ * time left, and what is on next. Schedule, archive and favourites live in the channel menu
+ * (long press, or the menu button at the end of the row), so each row is one focus stop on TV.
+ */
 @Composable
 fun ChannelCard(
     channel: CachedChannelEntity,
@@ -481,31 +516,33 @@ fun ChannelCard(
 ) {
     val isTv = LocalIsTvMode.current
     val currentProg = nowNext?.current
+    val nextProg = nowNext?.next
     val progress = nowNext?.progressFraction() ?: 0f
+    val shape = RoundedCornerShape(14.dp)
+    val menuAction: (() -> Unit)? = onLongClick ?: onOpenSchedule
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
-                tvScale = 1.03f,
-                unfocusedBorderColor = ObsidianGlassBorder.copy(alpha = 0.7f),
+                shape = shape,
+                tvScale = 1.02f,
+                unfocusedBorderColor = Color.Transparent,
                 onFocused = onFocused,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
             .background(ObsidianSurface)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = if (isTv) 9.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Channel Logo Box
+        // Channel logo
         Box(
             modifier = Modifier
-                .size(if (isTv) 62.dp else 54.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(ObsidianSurfaceElevated)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp)),
+                .size(width = if (isTv) 64.dp else 56.dp, height = if (isTv) 44.dp else 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(ObsidianSurfaceElevated),
             contentAlignment = Alignment.Center
         ) {
             if (channel.logoUrl.isNotBlank()) {
@@ -515,22 +552,23 @@ fun ChannelCard(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(6.dp)
+                        .padding(5.dp)
                 )
             } else {
                 Icon(
                     imageVector = Icons.Filled.LiveTv,
                     contentDescription = channel.name,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(26.dp)
+                    tint = SlateMutedText,
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
+            // Line 1: number, name, small markers
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -538,36 +576,59 @@ fun ChannelCard(
                 Text(
                     text = channel.number.toString(),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = SlateMutedText,
+                    modifier = Modifier.widthIn(min = 22.dp)
                 )
                 Text(
                     text = channel.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                     color = PlatinumText,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (isFavorite) {
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = "במועדפים",
+                        tint = CinemaGold,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                if (channel.tvArchive) {
+                    Icon(
+                        imageVector = Icons.Filled.History,
+                        contentDescription = "יש ארכיון",
+                        tint = SlateMutedText,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
 
             if (currentProg != null) {
+                // Line 2: now playing + time left
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = currentProg.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateMutedText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PlatinumText.copy(alpha = 0.86f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = formatTimeRangeHm(currentProg.startTimeMs, currentProg.endTimeMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SlateMutedText
-                    )
+                    val left = formatTimeLeftHe(currentProg.endTimeMs)
+                    if (left.isNotBlank()) {
+                        Text(
+                            text = left,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMutedText,
+                            maxLines = 1
+                        )
+                    }
                 }
                 LinearProgressIndicator(
                     progress = { progress },
@@ -576,12 +637,24 @@ fun ChannelCard(
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp)),
                     color = LiveCrimson,
-                    trackColor = ObsidianSurfaceElevated,
-                    strokeCap = StrokeCap.Round
+                    trackColor = ObsidianSurfaceHighest,
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
+                if (nextProg != null) {
+                    // Line 3: up next
+                    Text(
+                        text = "\u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${nextProg.title}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             } else {
                 Text(
-                    text = channel.categoryName,
+                    text = channel.categoryName.ifBlank { "אין מידע על התוכנית" },
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMutedText,
                     maxLines = 1,
@@ -622,86 +695,24 @@ fun ChannelCard(
                     )
                 }
             }
-        } else {
-            if (channel.tvArchive && onOpenArchive != null) {
-                Surface(
-                    color = CinemaGold.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .luminaInteractive(
-                            shape = RoundedCornerShape(10.dp),
-                            unfocusedBorderColor = CinemaGold.copy(alpha = 0.5f),
-                            onClick = onOpenArchive
-                        )
-                        .testTag("channel_archive_button_${channel.streamId}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.History,
-                            contentDescription = "ארכיון",
-                            tint = CinemaGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "ארכיון",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CinemaGold
-                        )
-                    }
-                }
-            }
-
-            if (onOpenSchedule != null) {
-                val hasEpg = currentProg != null
-                Surface(
-                    color = if (hasEpg) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                    } else {
-                        ObsidianSurfaceElevated
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .luminaInteractive(
-                            shape = RoundedCornerShape(10.dp),
-                            unfocusedBorderColor = if (hasEpg) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                            } else {
-                                ObsidianGlassBorder
-                            },
-                            onClick = onOpenSchedule
-                        )
-                        .testTag("channel_schedule_button_${channel.streamId}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CalendarMonth,
-                            contentDescription = "לוח שידורים מלא",
-                            tint = if (hasEpg) MaterialTheme.colorScheme.primary else SlateMutedText,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "לוח",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (hasEpg) PlatinumText else SlateMutedText
-                        )
-                    }
-                }
-            }
-
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.size(48.dp)
+        } else if (menuAction != null) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .luminaInteractive(shape = CircleShape, onClick = menuAction)
+                    .testTag("channel_menu_button_${channel.streamId}"),
+                contentAlignment = Alignment.Center
             ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = "אפשרויות ערוץ",
+                    tint = SlateMutedText,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        } else {
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     contentDescription = if (isFavorite) "הסר ממועדפים" else "הוסף למועדפים",

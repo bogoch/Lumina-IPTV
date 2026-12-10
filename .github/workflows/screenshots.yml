@@ -57,7 +57,7 @@ jobs:
       - name: Render screenshots
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.example.screenshots.AppScreensScreenshotTest" --no-daemon
+          ./gradlew :app:testDebugUnitTest --tests "com.example.screenshots.*" --no-daemon
 
       - name: Print screenshots as base64 (for reviewers without artifact access)
         if: always()
