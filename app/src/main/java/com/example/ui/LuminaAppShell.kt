@@ -95,6 +95,7 @@ import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.providers.CatchupArchiveDialog
 import com.example.ui.providers.CategoryManagerDialog
 import com.example.ui.providers.ProviderSetupDialog
+import com.example.ui.update.AppUpdateHost
 import com.example.ui.screens.ChannelQuickActionsDialog
 import com.example.ui.screens.ChannelScheduleDialog
 import com.example.ui.screens.DetailOverlayScreen
@@ -749,6 +750,9 @@ fun LuminaAuthenticatedRoot(
                     onClose = luminaViewModel::closeMultiView
                 )
             }
+
+            // In-app update prompt (waits while a player is open)
+            AppUpdateHost(suppressAutoPrompt = activePlayback != null || multiViewChannels.size >= 2)
 
             // 5. Cloud-Synced Category Manager Dialog
             if (showCategoryManager) {

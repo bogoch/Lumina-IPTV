@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -17,6 +18,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history for release notes
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -92,6 +95,10 @@ jobs:
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
 
       - name: Build Debug APK
+        env:
+          # Every run gets a higher versionCode (100 + run number) so installed apps can update.
+          LUMINA_BUILD_NUMBER: ${{ github.run_number }}
+          LUMINA_UPDATE_REPO: ${{ github.repository }}
         run: |
           chmod +x ./gradlew
           ./gradlew :app:assembleDebug --no-daemon
@@ -99,11 +106,10 @@ jobs:
       - name: Prepare versioned APK
         id: meta
         run: |
-          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
-          VERSION_NAME="${VERSION_NAME:-4.0}"
-          VERSION_CODE="${VERSION_CODE:-10}"
-          APK_NAME="LuminaTV-v${VERSION_NAME}.apk"
+          META=app/build/outputs/apk/debug/output-metadata.json
+          VERSION_NAME=$(jq -r '.elements[0].versionName' "$META")
+          VERSION_CODE=$(jq -r '.elements[0].versionCode' "$META")
+          APK_NAME="LuminaTV-v${VERSION_NAME}-b${VERSION_CODE}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
@@ -118,18 +124,29 @@ jobs:
 
       - name: Publish APK to GitHub Releases
         # Only publish APKs signed with the permanent key, so installs can always update in place.
-        if: steps.keystore.outputs.permanent == 'true'
+        # Pull request builds are for testing only and are never offered as updates.
+        if: steps.keystore.outputs.permanent == 'true' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           APK="${{ steps.meta.outputs.apk_name }}"
           TITLE="Lumina TV v${{ steps.meta.outputs.version_name }} (Build ${{ steps.meta.outputs.version_code }})"
+          # Release notes shown in the in-app update dialog: the commit titles since the last release.
+          PREV_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)
+          git fetch --tags --quiet || true
+          if [ -n "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/$PREV_TAG" >/dev/null; then
+            CHANGES=$(git log --no-merges --pretty='• %s' "$PREV_TAG..HEAD" | head -n 15)
+          else
+            CHANGES=$(git log --no-merges --pretty='• %s' -n 5)
+          fi
+          printf '%s\n' "$CHANGES" > release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
               --title "$TITLE" \
-              --notes "קובץ APK חתום להתקנה ישירה בטלפון וב-Android TV." \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA" \
               --latest
           fi
