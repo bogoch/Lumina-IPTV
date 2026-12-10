@@ -193,6 +193,7 @@ fun LuminaPlayerScreen(
     subtitleStyle: SubtitleStylePrefs = SubtitleStylePrefs(),
     backupChannels: List<CachedChannelEntity> = emptyList(),
     liveFixtures: List<FootballFixture> = emptyList(),
+    suggestedFixtureIds: List<String> = emptyList(),
     activeMatchFixture: FootballFixture? = null,
     activeMatchDetails: FootballMatchDetails? = null,
     activeMatchDetailsLoading: Boolean = false,
@@ -355,6 +356,7 @@ fun LuminaPlayerScreen(
     }
 
     // Auto-refresh live match stats every 35s while the Match Stats drawer is open
+    val latestMatchFixture = rememberUpdatedState(activeMatchFixture)
     LaunchedEffect(showMatchStatsDrawer, activeMatchFixture?.eventId) {
         if (showMatchStatsDrawer) {
             // Detects the match airing on this channel (or refreshes the chosen one). If nothing
@@ -362,7 +364,8 @@ fun LuminaPlayerScreen(
             onRefreshMatchStats()
             while (showMatchStatsDrawer) {
                 delay(35_000L)
-                if (activeMatchFixture?.isLive == true) {
+                // Keep detecting until a match is found, and keep a found match fresh until it ends.
+                if (latestMatchFixture.value?.isFinished != true) {
                     onRefreshMatchStats()
                 }
             }
@@ -1980,6 +1983,7 @@ fun LuminaPlayerScreen(
             PlayerMatchStatsDrawer(
                 isPortrait = isPortraitLayout,
                 liveFixtures = liveFixtures,
+                suggestedFixtureIds = suggestedFixtureIds,
                 activeFixture = activeMatchFixture,
                 details = activeMatchDetails,
                 loading = activeMatchDetailsLoading,

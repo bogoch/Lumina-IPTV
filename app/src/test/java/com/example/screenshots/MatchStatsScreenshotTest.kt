@@ -66,20 +66,22 @@ class MatchStatsScreenshotTest {
     }
 
     @Composable
-    private fun Drawer(isPortrait: Boolean) {
+    private fun Drawer(isPortrait: Boolean, tab: Int = 0, detected: Boolean = true) {
         Box(Modifier.fillMaxSize(), contentAlignment = if (isPortrait) Alignment.BottomCenter else Alignment.CenterEnd) {
             PlayerMatchStatsDrawer(
                 isPortrait = isPortrait,
                 liveFixtures = SampleFootball.fixtures,
-                activeFixture = SampleFootball.fixtures.first(),
-                details = SampleFootball.details,
+                activeFixture = if (detected) SampleFootball.main else null,
+                details = if (detected) SampleFootball.details else null,
                 loading = false,
                 antiSpoilerMode = false,
                 onSelectFixture = {},
                 onRefresh = {},
                 onSwitchToParallelFixture = {},
                 onAddParallelToMultiView = {},
-                onClose = {}
+                onClose = {},
+                suggestedFixtureIds = if (detected) emptyList() else listOf("1"),
+                initialTab = tab
             )
         }
     }
@@ -88,6 +90,24 @@ class MatchStatsScreenshotTest {
     @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun statsDrawer_tv() = capture("stats_drawer_tv") {
         Frame(isTv = true) { Drawer(isPortrait = false) }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun eventsDrawer_tv() = capture("events_drawer_tv") {
+        Frame(isTv = true) { Drawer(isPortrait = false, tab = 1) }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun lineupsDrawer_tv() = capture("lineups_drawer_tv") {
+        Frame(isTv = true) { Drawer(isPortrait = false, tab = 2) }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun pickerDrawer_tv() = capture("picker_drawer_tv") {
+        Frame(isTv = true) { Drawer(isPortrait = false, detected = false) }
     }
 
     @Test
@@ -100,5 +120,17 @@ class MatchStatsScreenshotTest {
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun statsDrawer_phonePortrait() = capture("stats_drawer_phone_portrait") {
         Frame(isTv = false) { Drawer(isPortrait = true) }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun eventsDrawer_phonePortrait() = capture("events_drawer_phone_portrait") {
+        Frame(isTv = false) { Drawer(isPortrait = true, tab = 1) }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun lineupsDrawer_phonePortrait() = capture("lineups_drawer_phone_portrait") {
+        Frame(isTv = false) { Drawer(isPortrait = true, tab = 2) }
     }
 }
