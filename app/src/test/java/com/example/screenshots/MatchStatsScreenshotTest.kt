@@ -14,10 +14,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.player.PlayerMatchStatsDrawer
 import com.example.ui.theme.LuminaTheme
-import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
-import com.github.takahirom.roborazzi.RoborazziComposeOptions
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
-import com.github.takahirom.roborazzi.size
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,11 +28,13 @@ import org.robolectric.annotation.GraphicsMode
  * Renders screens with sample data, at phone and TV sizes, into app/build/screenshots.
  * Run: ./gradlew :app:testDebugUnitTest --tests "com.example.screenshots.*"
  */
-@OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
 class MatchStatsScreenshotTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Composable
     private fun Frame(isTv: Boolean, content: @Composable () -> Unit) {
@@ -56,12 +58,11 @@ class MatchStatsScreenshotTest {
         }
     }
 
-    private fun capture(name: String, widthDp: Int, heightDp: Int, content: @Composable () -> Unit) {
-        captureRoboImage(
-            filePath = "build/screenshots/$name.png",
-            roborazziComposeOptions = RoborazziComposeOptions { size(widthDp = widthDp, heightDp = heightDp) },
-            content = content
-        )
+    /** Screen size comes from the test's @Config qualifiers. */
+    private fun capture(name: String, content: @Composable () -> Unit) {
+        composeRule.setContent(content)
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("build/screenshots/$name.png")
     }
 
     @Composable
@@ -84,17 +85,20 @@ class MatchStatsScreenshotTest {
     }
 
     @Test
-    fun statsDrawer_tv() = capture("stats_drawer_tv", 960, 540) {
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun statsDrawer_tv() = capture("stats_drawer_tv") {
         Frame(isTv = true) { Drawer(isPortrait = false) }
     }
 
     @Test
-    fun statsDrawer_phoneLandscape() = capture("stats_drawer_phone_landscape", 891, 411) {
+    @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
+    fun statsDrawer_phoneLandscape() = capture("stats_drawer_phone_landscape") {
         Frame(isTv = false) { Drawer(isPortrait = false) }
     }
 
     @Test
-    fun statsDrawer_phonePortrait() = capture("stats_drawer_phone_portrait", 411, 891) {
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun statsDrawer_phonePortrait() = capture("stats_drawer_phone_portrait") {
         Frame(isTv = false) { Drawer(isPortrait = true) }
     }
 }
