@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -91,10 +92,10 @@ jobs:
           echo "Signing certificate fingerprints:"
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
 
-      - name: Build Debug APK
+      - name: Build Debug APK and run unit tests
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon
 
       - name: Prepare versioned APK
         id: meta
@@ -118,7 +119,8 @@ jobs:
 
       - name: Publish APK to GitHub Releases
         # Only publish APKs signed with the permanent key, so installs can always update in place.
-        if: steps.keystore.outputs.permanent == 'true'
+        # PR builds are test builds: they upload an artifact but never touch Releases.
+        if: steps.keystore.outputs.permanent == 'true' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
