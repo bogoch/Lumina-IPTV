@@ -348,6 +348,29 @@ class FootballApiClient(
     }
 
     private fun fetchLeagueScoreboard(leagueSlug: String, dateStr: String): List<FootballFixture> {
+        val espn = fetchEspnScoreboard(leagueSlug, dateStr)
+        if (espn.isNotEmpty()) return espn
+        // ESPN stopped updating some leagues (the Israeli Premier League is stuck on 2024-25),
+        // so those come from TheSportsDB's free API instead.
+        val tsdbLeagueId = TheSportsDb.leagueIds[leagueSlug] ?: return espn
+        return runCatching { fetchTheSportsDbDay(leagueSlug, tsdbLeagueId, dateStr) }.getOrDefault(emptyList())
+    }
+
+    private fun fetchTheSportsDbDay(leagueSlug: String, tsdbLeagueId: String, dateStr: String): List<FootballFixture> {
+        // dateStr is yyyyMMdd; TheSportsDB wants yyyy-MM-dd.
+        if (dateStr.length != 8) return emptyList()
+        val day = "${dateStr.substring(0, 4)}-${dateStr.substring(4, 6)}-${dateStr.substring(6, 8)}"
+        val url = "https://www.thesportsdb.com/api/v1/json/${TheSportsDb.FREE_KEY}/eventsday.php?d=$day&s=Soccer&l=$tsdbLeagueId"
+        val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
+        okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            if (body.isBlank()) return emptyList()
+            return TheSportsDb.parseEventsDay(body, leagueSlug, FootballDirectory.leagueNameHe(leagueSlug), tsdbLeagueId)
+        }
+    }
+
+    private fun fetchEspnScoreboard(leagueSlug: String, dateStr: String): List<FootballFixture> {
         val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$leagueSlug/scoreboard?dates=$dateStr"
         val req = Request.Builder()
             .url(url)
@@ -375,6 +398,8 @@ class FootballApiClient(
      * match timeline events (goals, cards, subs), and starting XI + bench lineups.
      */
     suspend fun fetchMatchDetails(fixture: FootballFixture): FootballMatchDetails = withContext(Dispatchers.IO) {
+        // Fixtures from TheSportsDB have no ESPN summary (stats, lineups).
+        if (fixture.eventId.startsWith(TheSportsDb.ID_PREFIX)) return@withContext FootballMatchDetails(fixture)
         val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/${fixture.leagueSlug}/summary?event=${fixture.eventId}"
         val req = Request.Builder()
             .url(url)
