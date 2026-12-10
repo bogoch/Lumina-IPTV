@@ -913,7 +913,7 @@ fun LuminaAuthenticatedRoot(
 }
 
 @Composable
-private fun PhoneTopBrandBar(
+internal fun PhoneTopBrandBar(
     activeProviderName: String?,
     scheduledRemindersCount: Int,
     onRemindersClick: () -> Unit,
@@ -1007,7 +1007,7 @@ private fun PhoneTopBrandBar(
 }
 
 @Composable
-private fun LuminaBottomNavigationBar(
+internal fun LuminaBottomNavigationBar(
     currentTab: LuminaTab,
     onSelectTab: (LuminaTab) -> Unit
 ) {
@@ -1052,7 +1052,7 @@ private fun LuminaBottomNavigationBar(
 }
 
 @Composable
-private fun LuminaSideNavigationRail(
+internal fun LuminaSideNavigationRail(
     currentTab: LuminaTab,
     isTvMode: Boolean,
     onSelectTab: (LuminaTab) -> Unit

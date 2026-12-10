@@ -57,10 +57,10 @@ jobs:
       - name: Render screenshots
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.example.screenshots.*" --no-daemon
+          ./gradlew :app:testDebugUnitTest --tests "com.example.screenshots.AppScreensScreenshotTest" --no-daemon
 
       - name: Print screenshots as base64 (for reviewers without artifact access)
-        if: success()
+        if: always()
         run: |
           for f in app/build/screenshots/*.png; do
             echo "=====BEGIN $(basename "$f")====="
