@@ -100,7 +100,9 @@ object MatchExtrasParser {
         val name = play.optJSONObject("team")?.optString("displayName").orEmpty().lowercase(Locale.ROOT)
         if (name.isBlank()) return null
         sides[name]?.let { return it }
-        return sides.entries.firstOrNull { (k, _) -> k.contains(name) || name.contains(k) }?.value
+        // Fall back to a partial match only when it points at one side ("Hapoel" alone could be either).
+        val partial = sides.filterKeys { k -> k.contains(name) || name.contains(k) }.values.toSet()
+        return partial.singleOrNull()
     }
 
     private fun plays(commentary: JSONArray?): List<JSONObject> {
@@ -123,10 +125,14 @@ object MatchExtrasParser {
             }
             if (!play.has("fieldPositionX")) return@mapNotNull null
             val isHome = sideOf(play, sides) ?: return@mapNotNull null
+            var x = play.optDouble("fieldPositionX", 0.0).toFloat()
+            var y = play.optDouble("fieldPositionY", 0.5).toFloat()
+            // Some feeds give positions as 0..1 rather than 0..100.
+            if (x <= 1f && y <= 1f) { x *= 100f; y *= 100f }
             MatchShot(
                 isHome = isHome,
-                depth = play.optDouble("fieldPositionX", 0.0).toFloat().coerceIn(0f, 100f),
-                width = play.optDouble("fieldPositionY", 50.0).toFloat().coerceIn(0f, 100f),
+                depth = x.coerceIn(0f, 100f),
+                width = y.coerceIn(0f, 100f),
                 outcome = outcome,
                 minute = play.optJSONObject("clock")?.optString("displayValue").orEmpty(),
                 player = play.optJSONArray("participants")?.optJSONObject(0)?.optJSONObject("athlete")?.optString("displayName").orEmpty()
@@ -200,6 +206,8 @@ object MatchExtrasParser {
         for (i in 0 until events.length()) {
             val ev = events.optJSONObject(i) ?: continue
             if (!ev.optString("status").equals("post", ignoreCase = true)) continue
+            // The match being watched is listed once it ends; leave it out (it would spoil the score).
+            if (fixture.eventId.isNotBlank() && ev.optString("id") == fixture.eventId) continue
             val comps = ev.optJSONArray("competitors") ?: continue
             var home: JSONObject? = null
             var away: JSONObject? = null
@@ -227,7 +235,12 @@ object MatchExtrasParser {
             val h = hs.toIntOrNull() ?: continue
             val a = aws.toIntOrNull() ?: continue
             // Count from the current fixture's home team point of view.
-            val fixtureHomeWasHome = fixture.homeTeamId.isNotBlank() && homeId == fixture.homeTeamId
+            val fixtureHomeWasHome = if (fixture.homeTeamId.isNotBlank()) {
+                homeId == fixture.homeTeamId
+            } else {
+                val name = hTeam?.optString("displayName").orEmpty()
+                name.isNotBlank() && (name.equals(fixture.homeTeam, true) || name.equals(fixture.homeTeamFull, true))
+            }
             val fixtureHomeGoals = if (fixtureHomeWasHome) h else a
             val fixtureAwayGoals = if (fixtureHomeWasHome) a else h
             when {
@@ -244,8 +257,7 @@ object MatchExtrasParser {
 /** Turns attacking actions into a momentum curve: one value per [bucketMinutes], -1 (away) .. 1 (home). */
 object Momentum {
     fun buckets(events: List<PressureEvent>, bucketMinutes: Int = 5, upToMinute: Int = 90): List<Float> {
-        val maxMinute = maxOf(upToMinute, events.maxOfOrNull { minuteOf(it) + 1 } ?: 0)
-        val count = (maxMinute + bucketMinutes - 1) / bucketMinutes
+        val count = (spanMinutes(events, upToMinute) + bucketMinutes - 1) / bucketMinutes
         if (count <= 0) return emptyList()
         val raw = FloatArray(count)
         for (e in events) {
@@ -262,6 +274,16 @@ object Momentum {
         return smooth.map { it / peak }
     }
 
-    /** Second-half clocks restart at 45:00 in ESPN data, so the clock alone gives the minute. */
-    private fun minuteOf(e: PressureEvent): Int = e.clockSeconds / 60
+    /** 90 minutes, or 120 once extra time is played. Stoppage time folds into the last step. */
+    fun spanMinutes(events: List<PressureEvent>, upToMinute: Int = 90): Int =
+        if (events.any { it.period >= 3 }) maxOf(upToMinute, 120) else upToMinute
+
+    /**
+     * Second-half clocks restart at 45:00 in ESPN data, so the clock gives the minute; first-half
+     * stoppage time is kept in the first half so it stays left of the half-time line.
+     */
+    private fun minuteOf(e: PressureEvent): Int {
+        val m = e.clockSeconds / 60
+        return if (e.period == 1) m.coerceAtMost(44) else m
+    }
 }

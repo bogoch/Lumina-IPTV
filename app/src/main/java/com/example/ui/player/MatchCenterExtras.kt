@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -96,6 +97,7 @@ private fun LegendDot(color: Color, label: String, hollow: Boolean = false) {
 internal fun MomentumBlock(pressure: List<PressureEvent>, palette: TeamPalette) {
     val buckets = remember(pressure) { Momentum.buckets(pressure) }
     if (buckets.isEmpty()) return
+    val span = buckets.size * 5f
     Column(Modifier.fillMaxWidth()) {
         SectionTitle("מומנטום")
         Box(
@@ -110,7 +112,7 @@ internal fun MomentumBlock(pressure: List<PressureEvent>, palette: TeamPalette) 
                 val slot = size.width / buckets.size
                 val gap = slot * 0.18f
                 // Half-time line.
-                val halfX = size.width - (45f / (buckets.size * 5f)) * size.width
+                val halfX = size.width - (45f / span) * size.width
                 drawLine(SubtleDivider, Offset(halfX, 0f), Offset(halfX, size.height), strokeWidth = 1.dp.toPx())
                 buckets.forEachIndexed { i, v ->
                     if (v == 0f) return@forEachIndexed
@@ -123,10 +125,14 @@ internal fun MomentumBlock(pressure: List<PressureEvent>, palette: TeamPalette) 
                 drawLine(SlateMutedText.copy(alpha = 0.5f), Offset(0f, mid), Offset(size.width, mid), strokeWidth = 1f)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp)) {
-            Text(ltr("0'"), style = NumberStyle, fontSize = 11.sp, color = SlateMutedText)
-            Text(ltr("45'"), style = NumberStyle, fontSize = 11.sp, color = SlateMutedText, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            Text(ltr("90'"), style = NumberStyle, fontSize = 11.sp, color = SlateMutedText)
+        // Labels sit where their minute is on the graph (time runs from the right, like the text).
+        val marks = listOf(0, 45, 90, 120).filter { it < span }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp)) {
+            marks.forEachIndexed { i, m ->
+                val next = marks.getOrNull(i + 1)?.toFloat() ?: span
+                Text(ltr("$m'"), style = NumberStyle, fontSize = 11.sp, color = SlateMutedText, modifier = Modifier.weight(next - m))
+            }
+            Text(ltr("${span.toInt()}'"), style = NumberStyle, fontSize = 11.sp, color = SlateMutedText)
         }
     }
 }
@@ -260,14 +266,17 @@ internal fun LazyListScope.tableTab(
     }
     if (h2h != null) {
         item(key = "h2h_head") { HeadToHeadSummary(h2h, fixture, palette) }
-        items(h2h.matches.take(5), key = { "h2h_${it.dateMs}_${it.homeName}" }) { m ->
+        itemsIndexed(h2h.matches.take(5), key = { i, m -> "h2h_${i}_${m.dateMs}" }) { _, m ->
             PastMatchRow(m.dateMs, TeamNames.hebrewName(m.homeName) ?: m.homeName, TeamNames.hebrewName(m.awayName) ?: m.awayName, m.homeScore, m.awayScore)
         }
     }
-    if (table.isNotEmpty()) {
+    // A live table already counts this match, so it waits for the score to be revealed.
+    if (table.isNotEmpty() && !revealed && !fixture.isUpcoming) {
+        item(key = "table_hidden") { HintBlock("הטבלה מוסתרת", "היא כוללת את תוצאת המשחק. חשפו את התוצאה כדי לראות אותה.") }
+    } else if (table.isNotEmpty()) {
         item(key = "table_title") { SectionTitle("טבלת ${fixture.leagueNameHe}".trim()) }
         item(key = "table_header") { StandingsHeader() }
-        items(table, key = { "row_${it.teamId}_${it.rank}" }) { row ->
+        itemsIndexed(table, key = { i, r -> "row_${i}_${r.teamId}" }) { _, row ->
             val highlight = when (row.teamId) {
                 fixture.homeTeamId -> palette.home
                 fixture.awayTeamId -> palette.away

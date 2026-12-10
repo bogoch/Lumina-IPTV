@@ -179,7 +179,7 @@ fun PlayerMatchStatsDrawer(
     suggestedFixtureIds: List<String> = emptyList(),
     initialTab: Int = 0
 ) {
-    // 0 = stats, 1 = events, 2 = lineups, 3 = other matches
+    // 0 = stats, 1 = events, 2 = lineups, 3 = table, 4 = other matches
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var lineupHomeSide by remember { mutableStateOf(true) }
     var showPicker by remember { mutableStateOf(false) }

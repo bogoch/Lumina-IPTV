@@ -88,9 +88,42 @@ class MatchExtrasTest {
     }
 
     @Test
-    fun momentum_extendsIntoStoppageTime() {
-        val events = listOf(PressureEvent(isHome = true, clockSeconds = 94 * 60, period = 2, weight = 2f))
-        assertEquals(19, Momentum.buckets(events).size)
+    fun momentum_stoppageTimeFoldsIntoItsHalf() {
+        val late = Momentum.buckets(listOf(PressureEvent(isHome = true, clockSeconds = 94 * 60, period = 2, weight = 2f)))
+        assertEquals(18, late.size)
+        assertEquals(1f, late[17], 0.0001f)
+        // 45+3' in the first half stays before the half-time line (bucket 8 is 40-45).
+        val firstHalf = Momentum.buckets(listOf(PressureEvent(isHome = false, clockSeconds = 48 * 60, period = 1, weight = 2f)))
+        assertEquals(-1f, firstHalf[8], 0.0001f)
+    }
+
+    @Test
+    fun momentum_extraTimeSpans120() {
+        val events = listOf(PressureEvent(isHome = true, clockSeconds = 100 * 60, period = 3, weight = 2f))
+        assertEquals(24, Momentum.buckets(events).size)
+    }
+
+    @Test
+    fun shots_fractionPositionsAreScaled() {
+        val arr = JSONArray(
+            """[{"play":{"type":{"type":"shot-on-target"},"team":{"displayName":"Juventus"},"fieldPositionX":0.9,"fieldPositionY":0.4}}]"""
+        )
+        val shot = MatchExtrasParser.parseShots(arr, sides).single()
+        assertEquals(90f, shot.depth, 0.01f)
+        assertEquals(40f, shot.width, 0.01f)
+    }
+
+    @Test
+    fun sides_ambiguousPartialNameIsSkipped() {
+        val derby = fixture.copy(homeTeam = "Hapoel Tel Aviv", homeTeamFull = "", awayTeam = "Hapoel Haifa", awayTeamId = "2")
+        val derbySides = MatchExtrasParser.teamSides(JSONObject("{}"), derby)
+        val arr = JSONArray(
+            """[{"play":{"type":{"type":"corner-awarded"},"team":{"displayName":"Hapoel"}}},
+                {"play":{"type":{"type":"corner-awarded"},"team":{"displayName":"Haifa"}}}]"""
+        )
+        val pressure = MatchExtrasParser.parsePressure(arr, derbySides)
+        assertEquals(1, pressure.size)
+        assertEquals(false, pressure[0].isHome)
     }
 
     @Test
@@ -164,6 +197,27 @@ class MatchExtrasTest {
         // Newest first.
         assertEquals("5", h2h.matches[0].awayScore)
         assertEquals("Juventus", h2h.matches[2].homeName)
+    }
+
+    @Test
+    fun headToHead_skipsCurrentMatchAndFallsBackToNames() {
+        val series = JSONArray(
+            """
+            [{"type":"head-to-head","events":[
+              {"id":"1","status":"post","date":"2026-12-10T17:45Z","competitors":[
+                {"homeAway":"home","score":"0","team":{"id":"13083","displayName":"Hapoel Be'er Sheva"}},
+                {"homeAway":"away","score":"5","team":{"id":"111","displayName":"Juventus"}}]},
+              {"id":"9","status":"post","date":"2016-10-20T19:00Z","competitors":[
+                {"homeAway":"home","score":"2","team":{"id":"13083","displayName":"Hapoel Be'er Sheva"}},
+                {"homeAway":"away","score":"0","team":{"id":"111","displayName":"Juventus"}}]}
+            ]}]
+            """
+        )
+        val noIds = fixture.copy(homeTeamId = "", awayTeamId = "")
+        val h2h = MatchExtrasParser.parseHeadToHead(series, noIds)!!
+        assertEquals(1, h2h.matches.size)
+        assertEquals(1, h2h.homeWins)
+        assertEquals(0, h2h.awayWins)
     }
 
     @Test
