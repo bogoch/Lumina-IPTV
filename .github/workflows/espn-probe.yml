@@ -6,22 +6,27 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     env:
-      KEY: ${{ secrets.API_FOOTBALL_KEY }}
+      KEY: ${{ secrets.HIGHLIGHTLY_KEY }}
     steps:
       - run: |
           set +e
-          B=https://v3.football.api-sports.io
-          g() { curl -s -m 30 -H "x-apisports-key: $KEY" "$B/$1"; }
+          B=https://soccer.highlightly.net
+          g() { curl -s -m 30 -H "x-rapidapi-key: $KEY" "$B/$1"; }
           echo "== keylen ${#KEY}"
-          echo "== status $(g status | jq -c '{plan:.response.subscription.plan, active:.response.subscription.active, req:.response.requests, err:.errors}')"
-          echo "== leagues $(g 'leagues?country=Israel&type=league' | jq -c '[.response[]?|{id:.league.id,n:.league.name,seasons:[.seasons[]|select(.year>=2023)|{y:.year,cur:.current,cov:.coverage.fixtures}]}], .errors')"
-          for s in 2026 2025 2024; do
-            echo "== fixtures 383 $s $(g "fixtures?league=383&season=$s&from=2026-12-01&to=2026-12-15" | jq -c '{err:.errors, n:(.response|length), first:[.response[0:3][]?|{id:.fixture.id,d:.fixture.date,st:.fixture.status.short,h:.teams.home.name,a:.teams.away.name,g:.goals}]}')"
+          g 'leagues?countryCode=IL&limit=50' > lg.json
+          echo "== leagues $(head -c 3000 lg.json)"
+          LID=$(jq -r '[.data[]? | select((.name|test("Premier|Ligat";"i")))][0].id // empty' lg.json)
+          echo "== LID $LID"
+          [ -z "$LID" ] && exit 0
+          echo "== league $(g "leagues/$LID" | head -c 1500)"
+          for d in 2026-12-05 2026-12-06 2026-12-07 2026-12-08; do
+            g "matches?leagueId=$LID&date=$d&timezone=Asia/Jerusalem" > m_$d.json
+            echo "== matches $d $(jq -c '{plan, pagination, n:(.data|length), m:[.data[]?|{id, date, state, h:.homeTeam.name, a:.awayTeam.name}]}' m_$d.json 2>/dev/null || head -c 800 m_$d.json)"
           done
-          g "fixtures?league=383&season=2026&last=2" > last.json
-          echo "== last $(jq -c '{err:.errors, n:(.response|length), f:[.response[]?|{id:.fixture.id,d:.fixture.date,h:.teams.home.name,a:.teams.away.name,g:.goals}]}' last.json)"
-          ID=$(jq -r '.response[0].fixture.id // empty' last.json)
-          if [ -n "$ID" ]; then
-            echo "== detail $(g "fixtures?id=$ID" | jq -c '{err:.errors, ev:(.response[0].events|length), lu:[.response[0].lineups[]?|{t:.team.name,f:.formation,xi:(.startXI|length),sub:(.substitutes|length)}], st:[.response[0].statistics[]?|{t:.team.name,n:(.statistics|length),poss:(.statistics[]|select(.type=="Ball Possession")|.value)}]}')"
-          fi
-          echo "== status-after $(g status | jq -c '.response.requests')"
+          ID=$(cat m_*.json | jq -r '.data[]?.id' 2>/dev/null | head -1)
+          echo "== ID $ID"
+          [ -z "$ID" ] && exit 0
+          echo "== match $(g "matches/$ID" | head -c 4000)"
+          echo "== lineups $(g "lineups/$ID" | head -c 3000)"
+          echo "== stats $(g "statistics/$ID" | head -c 3000)"
+          echo "== events $(g "events/$ID" | head -c 3000)"
