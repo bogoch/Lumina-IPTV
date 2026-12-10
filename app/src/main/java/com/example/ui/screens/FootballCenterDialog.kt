@@ -672,7 +672,7 @@ private fun FixtureMatchCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        FixtureStatus(fixture, modifier = Modifier.width(if (isTv) 64.dp else 54.dp))
+        FixtureStatus(fixture, channel = if (isTv) null else broadcasterLabel, modifier = Modifier.width(if (isTv) 64.dp else 60.dp))
 
         Box(
             Modifier
@@ -715,8 +715,9 @@ private fun FixtureMatchCard(
             )
         }
 
-        // Fixed-width channel slot so the score column lines up on every row.
-        Box(Modifier.width(if (isTv) 150.dp else 76.dp)) {
+        // Fixed-width channel slot so the score column lines up on every row (TV). On phones the
+        // channel goes under the match status to leave room for club names.
+        if (isTv) Box(Modifier.width(150.dp)) {
             if (!broadcasterLabel.isNullOrBlank()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -767,7 +768,7 @@ private fun FixtureMatchCard(
 }
 
 @Composable
-private fun FixtureStatus(fixture: FootballFixture, modifier: Modifier = Modifier) {
+private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -805,6 +806,16 @@ private fun FixtureStatus(fixture: FootballFixture, modifier: Modifier = Modifie
                     maxLines = 1
                 )
             }
+        }
+        if (!channel.isNullOrBlank()) {
+            Text(
+                text = channel,
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateMutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
