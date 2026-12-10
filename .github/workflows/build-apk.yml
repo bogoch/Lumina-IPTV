@@ -94,14 +94,14 @@ jobs:
           echo "Signing certificate fingerprints:"
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
 
-      - name: Build Debug APK
+      - name: Build Debug APK and run unit tests
         env:
           # Every run gets a higher versionCode (100 + run number) so installed apps can update.
           LUMINA_BUILD_NUMBER: ${{ github.run_number }}
           LUMINA_UPDATE_REPO: ${{ github.repository }}
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon
 
       - name: Prepare versioned APK
         id: meta
