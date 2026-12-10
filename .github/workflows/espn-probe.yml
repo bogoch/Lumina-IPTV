@@ -8,13 +8,10 @@ jobs:
     steps:
       - run: |
           set +e
-          K=123
-          curl -s "https://www.thesportsdb.com/api/v1/json/$K/eventspastleague.php?id=4644" -o past.json
-          jq -c '[.events[]?|{id:.idEvent,e:.strEvent,t:.strTimestamp,s:"\(.intHomeScore)-\(.intAwayScore)",st:.strStatus}]' past.json
-          for id in $(jq -r '.events[0:3][]?.idEvent' past.json); do
-            echo "== $id lineup $(curl -s "https://www.thesportsdb.com/api/v1/json/$K/lookuplineup.php?id=$id" | jq -c '[.lineup|length, (.lineup[0:2]//[]|map({p:.strPlayer,pos:.strPosition,sub:.strSubstitute}))]')"
-            echo "== $id stats $(curl -s "https://www.thesportsdb.com/api/v1/json/$K/lookupeventstats.php?id=$id" | jq -c '[.eventstats|length, (.eventstats[0:3]//[]|map({s:.strStat,h:.intHome,a:.intAway}))]')"
-            echo "== $id timeline $(curl -s "https://www.thesportsdb.com/api/v1/json/$K/lookuptimeline.php?id=$id" | jq -c '[.timeline|length, (.timeline[0:3]//[]|map({t:.strTimeline,p:.strPlayer,m:.intTime}))]')"
-            sleep 13
-          done
-          echo "== apifootball status (no key) $(curl -s -o /dev/null -w '%{http_code}' https://v3.football.api-sports.io/status)"
+          mkdir out
+          curl -s -m 30 -o out/robots.txt "https://www.football.org.il/robots.txt"
+          curl -s -m 30 -o out/league.html "https://www.football.org.il/leagues/league/?league_id=40&season_id=28"
+          curl -s -m 30 -o out/game_old.html "https://www.football.org.il/leagues/games/game/?game_id=1061270"
+          ls -la out
+          echo "=====ROBOTS"; cat out/robots.txt | head -40
+          for f in league game_old; do echo "=====B64 $f"; gzip -c out/$f.html | base64 -w0; echo; done
