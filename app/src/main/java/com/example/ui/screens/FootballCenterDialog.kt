@@ -715,25 +715,27 @@ private fun FixtureMatchCard(
             )
         }
 
-        if (!broadcasterLabel.isNullOrBlank()) {
-            Row(
-                modifier = Modifier.widthIn(max = if (isTv) 150.dp else 76.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.LiveTv,
-                    contentDescription = null,
-                    tint = SlateMutedText,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = broadcasterLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = SlateMutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        // Fixed-width channel slot so the score column lines up on every row.
+        Box(Modifier.width(if (isTv) 150.dp else 76.dp)) {
+            if (!broadcasterLabel.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LiveTv,
+                        contentDescription = null,
+                        tint = SlateMutedText,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = broadcasterLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SlateMutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
