@@ -59,6 +59,15 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest --tests "com.example.screenshots.*" --no-daemon
 
+      - name: Print screenshots as base64 (for reviewers without artifact access)
+        if: success()
+        run: |
+          for f in app/build/screenshots/*.png; do
+            echo "=====BEGIN $(basename "$f")====="
+            base64 -w 0 "$f"; echo
+            echo "=====END $(basename "$f")====="
+          done
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
