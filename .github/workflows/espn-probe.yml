@@ -7,12 +7,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for d in 20250201 20250405 20250517 20250823 20250920 20251018 20251122 20260117 20260307 20260425 20260829 20261003 20261107 20261128; do
-            echo "== isr.1 $d $(curl -s "https://site.api.espn.com/apis/site/v2/sports/soccer/isr.1/scoreboard?dates=$d" | jq -c '[.events|length, (.events[0].shortName//"")]')"
-          done
-          echo "== isr range $(curl -s "https://site.api.espn.com/apis/site/v2/sports/soccer/isr.1/scoreboard?dates=20251201-20261231&limit=500" | jq -c '[.events|length, (.events[-1].date//""), (.events[-1].shortName//"")]')"
-          echo "== isr seasons $(curl -s "https://sports.core.api.espn.com/v2/sports/soccer/leagues/isr.1/seasons" | jq -c '[.count, [.items[]?."$ref"][0:3]]')"
-          echo "== tsdb search $(curl -s "https://www.thesportsdb.com/api/v1/json/3/search_all_leagues.php?c=Israel&s=Soccer" | jq -c '[.countries[]?|{id:.idLeague,n:.strLeague,cur:.strCurrentSeason}]')"
-          echo "== tsdb day $(curl -s "https://www.thesportsdb.com/api/v1/json/3/eventsday.php?d=2026-12-12&s=Soccer" | jq -c '[.events[]?|select(.strCountry=="Israel")|{l:.strLeague,h:.strHomeTeam,a:.strAwayTeam,t:.strTimestamp}]')"
-          echo "== tsdb next $(curl -s "https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=4644" | jq -c '[.events[]?|{l:.strLeague,h:.strHomeTeam,a:.strAwayTeam,t:.strTimestamp}][0:5]')"
-          echo "== tsdb past $(curl -s "https://www.thesportsdb.com/api/v1/json/3/eventspastleague.php?id=4644" | jq -c '[.events[]?|{l:.strLeague,h:.strHomeTeam,a:.strAwayTeam,t:.strTimestamp,s:.intHomeScore}][0:5]')"
+          set +e
+          p() { echo "== $1"; curl -s -m 20 -A "Mozilla/5.0" "$2" -o /tmp/o; echo "status bytes $(wc -c </tmp/o)"; head -c 1200 /tmp/o; echo; }
+          p espn-isr-2025season "https://sports.core.api.espn.com/v2/sports/soccer/leagues/isr.1/seasons/2025"
+          p espn-isr-sb-20261212 "https://site.api.espn.com/apis/site/v2/sports/soccer/isr.1/scoreboard?dates=20261212"
+          p tsdb-leagues "https://www.thesportsdb.com/api/v1/json/123/search_all_leagues.php?c=Israel&s=Soccer"
+          p tsdb-next4644 "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4644"
+          p tsdb-day "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=2026-12-12&s=Soccer&l=4644"
+          p sofascore "https://api.sofascore.com/api/v1/unique-tournament/266/seasons"
+          p fotmob "https://www.fotmob.com/api/leagues?id=127"
