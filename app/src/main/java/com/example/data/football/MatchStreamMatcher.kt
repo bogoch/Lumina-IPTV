@@ -35,7 +35,7 @@ object MatchStreamMatcher {
         "isr.1" to listOf("ספורט 5", "sport 5", "5plus", "5 plus", "5live", "5 live", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "kan 11", "כאן 11"),
         "uefa.champions" to listOf("ספורט 5", "sport 5", "5plus", "5 plus", "5live", "5 live", "5stars", "5 stars", "5gold", "tnt sport", "bt sport", "bein", "cbs", "paramount", "dazn", "canal+"),
         "uefa.europa" to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "tnt sport", "bein", "dazn"),
-        "uefa.europa.conference" to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "tnt sport", "bein"),
+        FootballDirectory.CONFERENCE_LEAGUE_SLUG to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "tnt sport", "bein"),
         "eng.1" to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "charlton", "sky sports premier", "sky sports main", "tnt sport", "usa", "peacock", "bein"),
         "esp.1" to listOf("one", "וואן", "la liga", "laliga", "movistar", "espn", "premier sports", "bein", "dazn"),
         "ita.1" to listOf("one", "וואן", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "tnt sport", "dazn", "sky sport", "cbs", "bein"),

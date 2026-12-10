@@ -47,7 +47,20 @@ data class FootballFixture(
     val statusDetail: String,
     val kickoffMs: Long,
     val venue: String = "",
-    val broadcasts: List<String> = emptyList()
+    val broadcasts: List<String> = emptyList(),
+    /** ESPN team ids, used to tell which side an event belongs to. */
+    val homeTeamId: String = "",
+    val awayTeamId: String = "",
+    /** Longer English names (ESPN shortens some, e.g. "Hapoel Be'er"), used for matching. */
+    val homeTeamFull: String = "",
+    val awayTeamFull: String = "",
+    val homeAbbr: String = "",
+    val awayAbbr: String = "",
+    /** Club colours as hex without '#', e.g. "fd0000". Empty when unknown. */
+    val homeColor: String = "",
+    val awayColor: String = "",
+    val homeAltColor: String = "",
+    val awayAltColor: String = ""
 ) {
     val isLive: Boolean get() = statusState == MatchStatusState.IN
     val isFinished: Boolean get() = statusState == MatchStatusState.POST
@@ -59,7 +72,14 @@ data class MatchTimelineEvent(
     val type: String, // "GOAL", "YELLOW", "RED", "SUB", "OTHER"
     val playerName: String,
     val teamName: String,
-    val isHomeTeam: Boolean
+    val isHomeTeam: Boolean,
+    /** Assist for a goal, or the player going off for a substitution. */
+    val secondaryPlayer: String = "",
+    val isPenalty: Boolean = false,
+    val isOwnGoal: Boolean = false,
+    /** Match clock in seconds, for ordering and the half-time divider. */
+    val clockSeconds: Int = 0,
+    val period: Int = 0
 )
 
 data class MatchStatRow(
@@ -73,7 +93,16 @@ data class LineupPlayer(
     val name: String,
     val jersey: String,
     val position: String,
-    val isStarter: Boolean
+    val isStarter: Boolean,
+    val shortName: String = "",
+    val formationPlace: Int = 0,
+    val goals: Int = 0,
+    val yellowCards: Int = 0,
+    val redCards: Int = 0,
+    val subbedIn: Boolean = false,
+    val subbedOut: Boolean = false,
+    /** Minute of the substitution, e.g. "60'". */
+    val subMinute: String = ""
 )
 
 data class FootballMatchDetails(
@@ -89,6 +118,13 @@ data class FootballMatchDetails(
 )
 
 object FootballDirectory {
+    /** ESPN's slug for the Conference League ("uefa.europa.conference" returns HTTP 400). */
+    const val CONFERENCE_LEAGUE_SLUG = "uefa.europa.conf"
+
+    /** Maps slugs saved by older versions to the ones ESPN accepts. */
+    fun canonicalLeagueSlug(slug: String): String =
+        if (slug == "uefa.europa.conference") CONFERENCE_LEAGUE_SLUG else slug
+
     val supportedLeagues: List<FootballLeague> = listOf(
         FootballLeague("isr.1", "ליגת העל", "ישראל"),
         FootballLeague("uefa.champions", "ליגת האלופות", "אירופה"),
@@ -97,7 +133,7 @@ object FootballDirectory {
         FootballLeague("ita.1", "סרייה א׳", "איטליה"),
         FootballLeague("ger.1", "בונדסליגה", "גרמניה"),
         FootballLeague("uefa.europa", "הליגה האירופית", "אירופה"),
-        FootballLeague("uefa.europa.conference", "קונפרנס ליג", "אירופה"),
+        FootballLeague(CONFERENCE_LEAGUE_SLUG, "הקונפרנס ליג", "אירופה"),
         FootballLeague("fra.1", "ליגה צרפתית", "צרפת")
     )
 
@@ -157,7 +193,7 @@ object FootballDirectory {
         // Israeli Premier League (all clubs)
         listOf("maccabi tel aviv", "maccabi tel-aviv") to listOf("מכבי תל אביב", "מכבי ת\"א", "מכבי ת'א"),
         listOf("maccabi haifa") to listOf("מכבי חיפה"),
-        listOf("hapoel beer sheva", "hapoel be'er sheva", "beer sheva", "be'er sheva") to listOf("הפועל באר שבע", "הפועל ב\"ש", "באר שבע"),
+        listOf("hapoel beer sheva", "hapoel be'er sheva", "hapoel be'er", "beer sheva", "be'er sheva") to listOf("הפועל באר שבע", "הפועל ב\"ש", "באר שבע"),
         listOf("beitar jerusalem", "beitar") to listOf("בית\"ר ירושלים", "ביתר ירושלים", "בית\"ר"),
         listOf("hapoel haifa") to listOf("הפועל חיפה"),
         listOf("maccabi netanya", "netanya") to listOf("מכבי נתניה", "נתניה"),
@@ -271,6 +307,10 @@ class FootballApiClient(
     )
     private val dateParamFormat = SimpleDateFormat("yyyyMMdd", Locale.US)
 
+    companion object {
+        const val STAT_POSSESSION = "החזקת כדור"
+    }
+
     /**
      * Fetches real fixtures across the user's selected leagues for today & upcoming days.
      */
@@ -279,6 +319,8 @@ class FootballApiClient(
         dayOffset: Int = 0
     ): List<FootballFixture> = withContext(Dispatchers.IO) {
         val targetSlugs = leagueSlugs.ifEmpty { FootballDirectory.defaultFollowedLeagueSlugs }
+            .map { FootballDirectory.canonicalLeagueSlug(it) }
+            .toSet()
         val targetDateMs = System.currentTimeMillis() + dayOffset * 24L * 3_600_000L
         val dateStr = synchronized(dateParamFormat) { dateParamFormat.format(Date(targetDateMs)) }
 
@@ -378,7 +420,7 @@ class FootballApiClient(
                 }
             }
 
-            val events = parseKeyEvents(root.optJSONArray("keyEvents"), updatedFixture.homeTeam)
+            val events = parseKeyEvents(root.optJSONArray("keyEvents"), updatedFixture)
 
             FootballMatchDetails(
                 fixture = updatedFixture,
@@ -418,9 +460,9 @@ class FootballApiClient(
         val homeTeamObj = home.optJSONObject("team")
         val awayTeamObj = away.optJSONObject("team")
         val homeName = homeTeamObj?.optString("shortDisplayName").orEmpty()
-            .ifBlank { homeTeamObj?.optString("displayName").orEmpty() }
+            .ifBlank { homeTeamObj?.optString("displayName").orEmpty() }.trim()
         val awayName = awayTeamObj?.optString("shortDisplayName").orEmpty()
-            .ifBlank { awayTeamObj?.optString("displayName").orEmpty() }
+            .ifBlank { awayTeamObj?.optString("displayName").orEmpty() }.trim()
         if (homeName.isBlank() || awayName.isBlank()) return null
 
         val statusObj = comp.optJSONObject("status") ?: ev.optJSONObject("status")
@@ -463,7 +505,17 @@ class FootballApiClient(
             statusDetail = translatedDetail,
             kickoffMs = kickoffMs,
             venue = venue,
-            broadcasts = broadcasts.distinct()
+            broadcasts = broadcasts.distinct(),
+            homeTeamId = homeTeamObj?.optString("id").orEmpty(),
+            awayTeamId = awayTeamObj?.optString("id").orEmpty(),
+            homeTeamFull = homeTeamObj?.optString("displayName").orEmpty().trim(),
+            awayTeamFull = awayTeamObj?.optString("displayName").orEmpty().trim(),
+            homeAbbr = homeTeamObj?.optString("abbreviation").orEmpty(),
+            awayAbbr = awayTeamObj?.optString("abbreviation").orEmpty(),
+            homeColor = homeTeamObj?.optString("color").orEmpty(),
+            awayColor = awayTeamObj?.optString("color").orEmpty(),
+            homeAltColor = homeTeamObj?.optString("alternateColor").orEmpty(),
+            awayAltColor = awayTeamObj?.optString("alternateColor").orEmpty()
         )
     }
 
@@ -501,7 +553,7 @@ class FootballApiClient(
         )
     }
 
-    private fun parseTeamStats(teamsArr: JSONArray?): List<MatchStatRow> {
+    internal fun parseTeamStats(teamsArr: JSONArray?): List<MatchStatRow> {
         if (teamsArr == null || teamsArr.length() < 2) return emptyList()
         val t0 = teamsArr.optJSONObject(0) ?: return emptyList()
         val t1 = teamsArr.optJSONObject(1) ?: return emptyList()
@@ -512,33 +564,64 @@ class FootballApiClient(
         }
         val homeStats = extractStatsMap(homeObj.optJSONArray("statistics"))
         val awayStats = extractStatsMap(awayObj.optJSONArray("statistics"))
+        return buildStatRows(homeStats, awayStats)
+    }
 
-        val wanted = listOf(
-            "possessionPct" to "החזקת כדור %",
-            "totalShots" to "בעיטות לשער",
+    internal fun buildStatRows(homeStats: Map<String, String>, awayStats: Map<String, String>): List<MatchStatRow> {
+        fun num(v: String?): Float? = v?.replace("%", "")?.trim()?.toFloatOrNull()
+        fun fmt(v: Float): String = if (v % 1f == 0f) v.toInt().toString() else String.format(Locale.US, "%.1f", v)
+        fun row(label: String, h: Float, a: Float, suffix: String = ""): MatchStatRow {
+            val sum = h + a
+            return MatchStatRow(
+                labelHe = label,
+                homeValue = fmt(h) + suffix,
+                awayValue = fmt(a) + suffix,
+                homeFraction = if (sum <= 0f) 0.5f else (h / sum)
+            )
+        }
+        val out = mutableListOf<MatchStatRow>()
+        val hPos = num(homeStats["possessionPct"])
+        val aPos = num(awayStats["possessionPct"])
+        if (hPos != null) {
+            val h = kotlin.math.round(hPos)
+            val a = aPos?.let { kotlin.math.round(it) } ?: (100f - h)
+            out += row(STAT_POSSESSION, h, a, "%")
+        }
+        val counted = listOf(
+            "totalShots" to "בעיטות",
             "shotsOnTarget" to "בעיטות למסגרת",
             "wonCorners" to "קרנות",
+            "saves" to "הצלות",
+            "offsides" to "נבדלים",
             "foulsCommitted" to "עבירות",
-            "saves" to "הצלות שוער",
             "yellowCards" to "כרטיסים צהובים",
             "redCards" to "כרטיסים אדומים"
         )
-        return wanted.mapNotNull { (key, labelHe) ->
-            val hVal = homeStats[key] ?: return@mapNotNull null
-            val aVal = awayStats[key] ?: "0"
-            val hNum = hVal.replace("%", "").toFloatOrNull() ?: 0f
-            val aNum = aVal.replace("%", "").toFloatOrNull() ?: 0f
-            val sum = (hNum + aNum).coerceAtLeast(1f)
-            MatchStatRow(
-                labelHe = labelHe,
-                homeValue = if (key == "possessionPct" && !hVal.endsWith("%")) "$hVal%" else hVal,
-                awayValue = if (key == "possessionPct" && !aVal.endsWith("%")) "$aVal%" else aVal,
-                homeFraction = (hNum / sum).coerceIn(0.05f, 0.95f)
-            )
+        for ((key, label) in counted) {
+            val h = num(homeStats[key]) ?: continue
+            val a = num(awayStats[key]) ?: 0f
+            if (key == "redCards" && h == 0f && a == 0f) continue
+            out += row(label, h, a)
         }
+        val hPasses = num(homeStats["totalPasses"])
+        val aPasses = num(awayStats["totalPasses"])
+        if (hPasses != null && aPasses != null && hPasses + aPasses > 0f) {
+            out += row("מסירות", hPasses, aPasses)
+            val hAcc = num(homeStats["accuratePasses"])
+            val aAcc = num(awayStats["accuratePasses"])
+            if (hAcc != null && aAcc != null && hPasses > 0f && aPasses > 0f) {
+                out += row(
+                    "דיוק מסירות",
+                    kotlin.math.round(hAcc * 100f / hPasses),
+                    kotlin.math.round(aAcc * 100f / aPasses),
+                    "%"
+                )
+            }
+        }
+        return out
     }
 
-    private fun extractStatsMap(arr: JSONArray?): Map<String, String> {
+    internal fun extractStatsMap(arr: JSONArray?): Map<String, String> {
         if (arr == null) return emptyMap()
         val map = LinkedHashMap<String, String>()
         for (i in 0 until arr.length()) {
@@ -552,7 +635,7 @@ class FootballApiClient(
         return map
     }
 
-    private fun parseRosterPlayers(arr: JSONArray?): List<LineupPlayer> {
+    internal fun parseRosterPlayers(arr: JSONArray?): List<LineupPlayer> {
         if (arr == null) return emptyList()
         val out = ArrayList<LineupPlayer>(arr.length())
         for (i in 0 until arr.length()) {
@@ -563,47 +646,102 @@ class FootballApiClient(
             val jersey = p.optString("jersey").ifBlank { athlete.optString("jersey") }
             val pos = p.optJSONObject("position")?.optString("abbreviation").orEmpty()
             val isStarter = p.optBoolean("starter", false)
-            out.add(LineupPlayer(name = name, jersey = jersey, position = pos, isStarter = isStarter))
+            var goals = 0
+            var yellows = 0
+            var reds = 0
+            var subMinute = ""
+            val plays = p.optJSONArray("plays")
+            if (plays != null) {
+                for (k in 0 until plays.length()) {
+                    val play = plays.optJSONObject(k) ?: continue
+                    val minute = play.optJSONObject("clock")?.optString("displayValue").orEmpty()
+                    if (play.optBoolean("didScore", false) && !play.optBoolean("ownGoal", false)) goals++
+                    if (play.optBoolean("yellowCard", false)) yellows++
+                    if (play.optBoolean("redCard", false)) reds++
+                    if (play.optBoolean("substitution", false)) subMinute = minute
+                }
+            }
+            out.add(
+                LineupPlayer(
+                    name = name,
+                    jersey = jersey,
+                    position = pos,
+                    isStarter = isStarter,
+                    shortName = athlete.optString("shortName"),
+                    formationPlace = p.optString("formationPlace").toIntOrNull() ?: 0,
+                    goals = goals,
+                    yellowCards = yellows,
+                    redCards = reds,
+                    subbedIn = p.optBoolean("subbedIn", false),
+                    subbedOut = p.optBoolean("subbedOut", false),
+                    subMinute = subMinute
+                )
+            )
         }
         return out
     }
 
-    private fun parseKeyEvents(arr: JSONArray?, homeTeamName: String): List<MatchTimelineEvent> {
+    internal fun parseKeyEvents(arr: JSONArray?, fixture: FootballFixture): List<MatchTimelineEvent> {
         if (arr == null) return emptyList()
         val out = ArrayList<MatchTimelineEvent>()
         for (i in 0 until arr.length()) {
             val ev = arr.optJSONObject(i) ?: continue
-            val typeText = ev.optJSONObject("type")?.optString("text").orEmpty().lowercase(Locale.ROOT)
+            val typeObj = ev.optJSONObject("type")
+            val typeText = typeObj?.optString("text").orEmpty().lowercase(Locale.ROOT)
+            val typeKey = typeObj?.optString("type").orEmpty().lowercase(Locale.ROOT)
             val mappedType = when {
-                typeText.contains("goal") || ev.optBoolean("scoringPlay", false) -> "GOAL"
-                typeText.contains("red card") -> "RED"
-                typeText.contains("yellow card") -> "YELLOW"
-                typeText.contains("substitution") -> "SUB"
+                typeText.contains("own goal") || typeKey.contains("own-goal") -> "GOAL"
+                typeText.contains("goal") || typeKey.startsWith("goal") || ev.optBoolean("scoringPlay", false) -> "GOAL"
+                typeText.contains("penalty") && typeText.contains("scored") -> "GOAL"
+                typeText.contains("red card") || typeKey.contains("red-card") -> "RED"
+                typeText.contains("yellow card") || typeKey.contains("yellow-card") -> "YELLOW"
+                typeText.contains("substitution") || typeKey == "substitution" -> "SUB"
                 else -> continue
             }
-            val minute = ev.optJSONObject("clock")?.optString("displayValue").orEmpty()
-            val teamName = ev.optJSONObject("team")?.optString("displayName").orEmpty()
+            val clock = ev.optJSONObject("clock")
+            val minute = clock?.optString("displayValue").orEmpty()
+            val seconds = clock?.optDouble("value", 0.0)?.toInt() ?: 0
+            val teamObj = ev.optJSONObject("team")
+            val teamId = teamObj?.optString("id").orEmpty()
+            val teamName = teamObj?.optString("displayName").orEmpty()
             val participants = ev.optJSONArray("participants")
-            val playerName = participants?.optJSONObject(0)
+            fun participant(idx: Int): String = participants?.optJSONObject(idx)
                 ?.optJSONObject("athlete")
                 ?.optString("displayName")
                 .orEmpty()
+            val playerName = participant(0)
                 .ifBlank { ev.optString("shortText").ifBlank { ev.optString("text") } }
-            val isHome = teamName.isNotBlank() && (
-                teamName.contains(homeTeamName, ignoreCase = true) ||
-                    homeTeamName.contains(teamName, ignoreCase = true)
-                )
+            val isHome = when {
+                teamId.isNotBlank() && fixture.homeTeamId.isNotBlank() -> teamId == fixture.homeTeamId
+                teamId.isNotBlank() && fixture.awayTeamId.isNotBlank() -> teamId != fixture.awayTeamId
+                else -> teamName.isNotBlank() && listOf(fixture.homeTeam, fixture.homeTeamFull)
+                    .filter { it.isNotBlank() }
+                    .any { teamName.contains(it, ignoreCase = true) || it.contains(teamName, ignoreCase = true) }
+            }
             out.add(
                 MatchTimelineEvent(
                     minute = minute,
                     type = mappedType,
                     playerName = playerName.take(64),
                     teamName = teamName,
-                    isHomeTeam = isHome
+                    isHomeTeam = isHome,
+                    secondaryPlayer = participant(1).take(64),
+                    isPenalty = mappedType == "GOAL" && (typeText.contains("penalty") || typeKey.contains("penalty")),
+                    isOwnGoal = mappedType == "GOAL" && (typeText.contains("own goal") || typeKey.contains("own-goal")),
+                    clockSeconds = seconds,
+                    period = ev.optJSONObject("period")?.optInt("number", 0) ?: 0
                 )
             )
         }
-        return out.reversed()
+        // Newest first: while the match is live the latest event is what matters. ESPN lists events
+        // oldest first, so the feed order breaks ties (stoppage time keeps the clock at 45:00).
+        return out.withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<MatchTimelineEvent>> { it.value.period }
+                    .thenByDescending { it.value.clockSeconds }
+                    .thenByDescending { it.index }
+            )
+            .map { it.value }
     }
 
     private fun translateStatusHe(

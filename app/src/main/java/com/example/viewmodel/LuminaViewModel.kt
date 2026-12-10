@@ -15,6 +15,7 @@ import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.FootballMatchDetails
+import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
 import com.example.data.football.MatchStreamResolution
 import com.example.data.iptv.ChannelNameCleaner
@@ -49,6 +50,8 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -290,6 +293,20 @@ class LuminaViewModel(
     private val _activeMatchFixture = MutableStateFlow<FootballFixture?>(null)
     /** Channels (main + backups) the active match was chosen for. */
     private var activeMatchChannelIds: Set<String> = emptySet()
+    /** True when the match was detected from the EPG (not chosen by the viewer), so it may be re-detected. */
+    private var activeMatchAutoDetected: Boolean = false
+
+    /**
+     * Today's matches in every supported league (not only the followed ones), for detecting the
+     * match on the channel being watched and for the match picker in the player.
+     */
+    private val _matchCenterFixtures = MutableStateFlow<List<FootballFixture>>(emptyList())
+    val matchCenterFixtures: StateFlow<List<FootballFixture>> = _matchCenterFixtures.asStateFlow()
+    private var matchCenterFetchedAtMs: Long = 0L
+
+    /** Matches the EPG hints at but couldn't confirm, shown first in the picker. */
+    private val _suggestedMatchIds = MutableStateFlow<List<String>>(emptyList())
+    val suggestedMatchIds: StateFlow<List<String>> = _suggestedMatchIds.asStateFlow()
     val activeMatchFixture: StateFlow<FootballFixture?> = _activeMatchFixture.asStateFlow()
 
     private val _activeMatchDetails = MutableStateFlow<FootballMatchDetails?>(null)
@@ -1482,7 +1499,9 @@ class LuminaViewModel(
             // the stats drawer re-detects it from what this channel is airing.
             _activeMatchFixture.value = null
             _activeMatchDetails.value = null
+            _suggestedMatchIds.value = emptyList()
             activeMatchChannelIds = emptySet()
+            activeMatchAutoDetected = false
         }
         if (!preserveContext) {
             _zapContextChannels.value = contextChannels?.takeIf { it.isNotEmpty() }
@@ -1958,56 +1977,49 @@ class LuminaViewModel(
 
     private fun isFixtureCurrentlyWatched(fixture: FootballFixture): Boolean {
         if (_activeMatchFixture.value?.eventId == fixture.eventId) return true
-        return fixtureMatchScoreForCurrentPlayback(fixture) > 0
+        return rankFixturesForCurrentPlayback(listOf(fixture)).isNotEmpty()
+    }
+
+    /** Ranks [fixtures] by how likely the live channel being watched is showing them (EPG + channel name). */
+    private fun rankFixturesForCurrentPlayback(fixtures: List<FootballFixture>): List<MatchDetection.Candidate> {
+        val req = _activePlayback.value ?: return emptyList()
+        if (req.contentType != MediaContentType.LIVE || req.isCatchup) return emptyList()
+        return MatchDetection.rank(fixtures, currentPlaybackPrograms(), req.title, System.currentTimeMillis())
     }
 
     /**
-     * How well a fixture matches what is playing now, from the channel name/category and the
-     * current EPG program: 2 = both teams mentioned, 1 = one team, 0 = no match.
+     * Loads today's matches in every supported league (and yesterday's, for matches that started
+     * before midnight), at most once every two minutes unless [force] is set.
      */
-    private fun fixtureMatchScoreForCurrentPlayback(fixture: FootballFixture): Int {
-        val req = _activePlayback.value ?: return 0
-        if (req.contentType != MediaContentType.LIVE || req.isCatchup) return 0
-        val nowProg = findNowNextForChannel(
-            epgChannelId = req.itemKey,
-            epgMap = epgByChannelId.value,
-            fallbackKey = req.epgChannelId
-        ).current
-        val haystack = "${req.title} ${req.subtitle} ${nowProg?.title.orEmpty()} ${nowProg?.description.orEmpty()}".lowercase()
-        if (haystack.isBlank()) return 0
-
-        fun expandTeamTerms(rawTeam: String): List<String> {
-            val low = rawTeam.trim().lowercase()
-            val words = low.split(" ", "-", "/").filter { it.length >= 4 }
-            val presetTerms = FootballDirectory.popularTeams
-                .filter { preset ->
-                    preset.matchTerms.any { low.contains(it.lowercase()) } ||
-                        low.contains(preset.nameHe.lowercase())
-                }
-                .flatMap { listOf(it.nameHe.lowercase()) + it.matchTerms.map { t -> t.lowercase() } }
-            val aliases = FootballDirectory.hebrewAliasesForTeam(rawTeam).map { it.lowercase() }
-            return (listOf(low) + words + presetTerms + aliases).filter { it.length >= 3 }.distinct()
-        }
-
-        val homeHit = expandTeamTerms(fixture.homeTeam).any { haystack.contains(it) }
-        val awayHit = expandTeamTerms(fixture.awayTeam).any { haystack.contains(it) }
-        return (if (homeHit) 1 else 0) + (if (awayHit) 1 else 0)
-    }
-
-    /**
-     * Finds the fixture shown on the channel being watched. Prefers live matches, then matches
-     * about to start or just finished. Returns null rather than guessing when nothing matches.
-     */
-    private fun detectFixtureForCurrentPlayback(): FootballFixture? {
+    private suspend fun loadMatchCenterFixtures(force: Boolean = false): List<FootballFixture> {
         val now = System.currentTimeMillis()
-        val candidates = _footballFixtures.value.filter { fx ->
-            fx.isLive || kotlin.math.abs(fx.kickoffMs - now) <= 3 * 60 * 60 * 1000L
+        if (!force && _matchCenterFixtures.value.isNotEmpty() && now - matchCenterFetchedAtMs < 2 * 60_000L) {
+            return _matchCenterFixtures.value
         }
-        return candidates
-            .map { it to fixtureMatchScoreForCurrentPlayback(it) }
-            .filter { it.second > 0 }
-            .maxWithOrNull(compareBy<Pair<FootballFixture, Int>>({ it.second }, { if (it.first.isLive) 1 else 0 }))
-            ?.first
+        val slugs = FootballDirectory.supportedLeagues.map { it.slug }.toSet()
+        val fetched = runCatching {
+            coroutineScope {
+                val today = async { footballApiClient.fetchScoreboards(slugs, 0) }
+                val yesterday = async { footballApiClient.fetchScoreboards(slugs, -1) }
+                today.await() + yesterday.await()
+            }
+        }.getOrNull()
+        if (fetched.isNullOrEmpty()) return _matchCenterFixtures.value
+        val relevant = fetched
+            .distinctBy { it.eventId }
+            .filter { fx -> fx.isLive || kotlin.math.abs(fx.kickoffMs - now) <= 14 * 60 * 60 * 1000L }
+            .sortedWith(
+                compareBy<FootballFixture> {
+                    when {
+                        it.isLive -> 0
+                        it.isUpcoming -> 1
+                        else -> 2
+                    }
+                }.thenBy { if (it.isFinished) -it.kickoffMs else it.kickoffMs }
+            )
+        _matchCenterFixtures.value = relevant
+        matchCenterFetchedAtMs = now
+        return relevant
     }
 
     fun refreshFootballFixtures(dayOffset: Int = _footballDayOffset.value, silent: Boolean = false) {
@@ -2127,6 +2139,7 @@ class LuminaViewModel(
         _pendingStreamPicker.value = null
         _matchBackupChannels.value = backupCandidates
         _activeMatchFixture.value = fixture
+        activeMatchAutoDetected = false
         activeMatchChannelIds = (backupCandidates.map { it.streamId } + channel.streamId).toSet()
         playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
         loadMatchDetails(fixture)
@@ -2140,17 +2153,50 @@ class LuminaViewModel(
 
     fun selectActiveMatchForPlayer(fixture: FootballFixture) {
         _activeMatchFixture.value = fixture
+        _activeMatchDetails.value = null
+        activeMatchAutoDetected = false
         // The viewer chose this match for what they are watching: keep it while they stay here.
         _activePlayback.value?.itemKey?.let { activeMatchChannelIds = activeMatchChannelIds + it }
         loadMatchDetails(fixture)
     }
 
+    /**
+     * Called when the stats drawer opens and every 35 seconds while it's open. Detects the match on
+     * the channel (unless the viewer picked one), then refreshes its score, events and lineups.
+     */
     fun refreshActiveMatchDetails() {
-        val current = _activeMatchFixture.value ?: detectFixtureForCurrentPlayback()
-        if (current != null) {
-            _activeMatchFixture.value = current
-            loadMatchDetails(current)
+        viewModelScope.launch {
+            val chosen = _activeMatchFixture.value
+            if (chosen == null || activeMatchAutoDetected) {
+                val fixtures = loadMatchCenterFixtures()
+                val ranked = rankFixturesForCurrentPlayback(fixtures)
+                val detected = MatchDetection.detect(
+                    fixtures = fixtures,
+                    programs = currentPlaybackPrograms(),
+                    channelName = _activePlayback.value?.title.orEmpty(),
+                    nowMs = System.currentTimeMillis()
+                )
+                _suggestedMatchIds.value = ranked.map { it.fixture.eventId }
+                if (detected != null && detected.eventId != chosen?.eventId) {
+                    // Same channel, next match (e.g. a double header on ספורט 1).
+                    _activeMatchFixture.value = detected
+                    _activeMatchDetails.value = null
+                    activeMatchAutoDetected = true
+                    _activePlayback.value?.itemKey?.let { activeMatchChannelIds = activeMatchChannelIds + it }
+                }
+            } else if (_matchCenterFixtures.value.isEmpty()) {
+                loadMatchCenterFixtures()
+            }
+            _activeMatchFixture.value?.let { loadMatchDetails(it) }
         }
+    }
+
+    private fun currentPlaybackPrograms(): List<CachedEpgEntity> {
+        val req = _activePlayback.value ?: return emptyList()
+        val epgMap = epgByChannelId.value
+        return epgMap[req.itemKey]?.takeIf { it.isNotEmpty() }
+            ?: epgMap[req.epgChannelId]?.takeIf { req.epgChannelId.isNotBlank() && it.isNotEmpty() }
+            ?: emptyList()
     }
 
     private fun loadMatchDetails(fixture: FootballFixture) {

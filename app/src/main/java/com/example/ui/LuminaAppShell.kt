@@ -184,6 +184,8 @@ fun LuminaAuthenticatedRoot(
     val footballLoading by luminaViewModel.footballLoading.collectAsStateWithLifecycle()
     val pendingStreamPicker by luminaViewModel.pendingStreamPicker.collectAsStateWithLifecycle()
     val activeMatchFixture by luminaViewModel.activeMatchFixture.collectAsStateWithLifecycle()
+    val matchCenterFixtures by luminaViewModel.matchCenterFixtures.collectAsStateWithLifecycle()
+    val suggestedMatchIds by luminaViewModel.suggestedMatchIds.collectAsStateWithLifecycle()
     val activeMatchDetails by luminaViewModel.activeMatchDetails.collectAsStateWithLifecycle()
     val activeMatchDetailsLoading by luminaViewModel.activeMatchDetailsLoading.collectAsStateWithLifecycle()
     val currentBackupChannels by luminaViewModel.currentBackupChannels.collectAsStateWithLifecycle()
@@ -697,7 +699,8 @@ fun LuminaAuthenticatedRoot(
                     autoReconnectEnabled = autoReconnectPref,
                     subtitleStyle = subtitleStylePref,
                     backupChannels = currentBackupChannels,
-                    liveFixtures = footballFixtures,
+                    liveFixtures = matchCenterFixtures,
+                    suggestedFixtureIds = suggestedMatchIds,
                     activeMatchFixture = activeMatchFixture,
                     activeMatchDetails = activeMatchDetails,
                     activeMatchDetailsLoading = activeMatchDetailsLoading,
