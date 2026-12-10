@@ -229,7 +229,7 @@ fun PlayerMatchStatsDrawer(
                 palette = palette,
                 revealed = revealed,
                 spoilerGuard = antiSpoilerMode,
-                compact = isPortrait,
+                compact = isPortrait || selectedTab == 2,
                 onReveal = { revealed = !revealed }
             )
             DrawerTabs(
