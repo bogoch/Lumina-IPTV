@@ -149,6 +149,9 @@ private fun statusLabel(fx: FootballFixture): String = when {
     else -> formatKickoff(fx.kickoffMs)
 }
 
+/** Keeps Latin names and minutes like 81' in left-to-right order inside the RTL layout. */
+private fun ltr(text: String): String = "\u2066$text\u2069"
+
 /** "Jeff Ekhator" -> "Ekhator", for compact scorer lines and pitch labels. */
 private fun surname(name: String): String {
     val parts = name.trim().split(' ').filter { it.isNotBlank() }
@@ -193,7 +196,7 @@ fun PlayerMatchStatsDrawer(
     val shape = if (isPortrait) RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     else RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
     val panelModifier = if (isPortrait) {
-        Modifier.fillMaxWidth().fillMaxHeight(0.58f)
+        Modifier.fillMaxWidth().fillMaxHeight(0.64f)
     } else {
         Modifier.width(if (isTv) 460.dp else 390.dp).fillMaxHeight()
     }
@@ -226,6 +229,7 @@ fun PlayerMatchStatsDrawer(
                 palette = palette,
                 revealed = revealed,
                 spoilerGuard = antiSpoilerMode,
+                compact = isPortrait,
                 onReveal = { revealed = !revealed }
             )
             DrawerTabs(
@@ -363,6 +367,7 @@ private fun ScoreBug(
     palette: TeamPalette,
     revealed: Boolean,
     spoilerGuard: Boolean,
+    compact: Boolean,
     onReveal: () -> Unit
 ) {
     val isTv = LocalIsTvMode.current
@@ -378,11 +383,11 @@ private fun ScoreBug(
                 )
             )
             .border(1.dp, ObsidianGlassBorder, shape)
-            .padding(horizontal = 12.dp, vertical = if (isTv) 14.dp else 12.dp),
+            .padding(horizontal = 12.dp, vertical = if (isTv) 14.dp else if (compact) 8.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TeamBadgeColumn(fixture.homeNameHe, fixture.homeLogo, palette.home, Modifier.weight(1f))
+            TeamBadgeColumn(fixture.homeNameHe, fixture.homeLogo, palette.home, Modifier.weight(1f), fixture.homeAbbr, compact)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -424,10 +429,10 @@ private fun ScoreBug(
                 Spacer(Modifier.height(4.dp))
                 StatusPill(fixture)
             }
-            TeamBadgeColumn(fixture.awayNameHe, fixture.awayLogo, palette.away, Modifier.weight(1f))
+            TeamBadgeColumn(fixture.awayNameHe, fixture.awayLogo, palette.away, Modifier.weight(1f), fixture.awayAbbr, compact)
         }
 
-        if (revealed) {
+        if (revealed && !compact) {
             val goals = events.filter { it.type == "GOAL" }
             if (goals.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -471,7 +476,7 @@ private fun ScorerList(goals: List<MatchTimelineEvent>, modifier: Modifier, alig
                     else -> ""
                 }
             }
-            "${surname(player)} $minutes"
+            ltr("${surname(player)} $minutes")
         }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         lines.forEach { line ->
@@ -489,14 +494,14 @@ private fun ScorerList(goals: List<MatchTimelineEvent>, modifier: Modifier, alig
 }
 
 @Composable
-private fun TeamBadgeColumn(name: String, logoUrl: String, color: Color, modifier: Modifier) {
+private fun TeamBadgeColumn(name: String, logoUrl: String, color: Color, modifier: Modifier, abbr: String = "", compact: Boolean = false) {
     val isTv = LocalIsTvMode.current
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Crest(name, logoUrl, color, if (isTv) 52.dp else 46.dp)
+        Crest(name, logoUrl, color, if (isTv) 52.dp else if (compact) 38.dp else 46.dp, abbr)
         Text(
             text = name,
             style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge,
@@ -517,7 +522,7 @@ private fun TeamBadgeColumn(name: String, logoUrl: String, color: Color, modifie
 }
 
 @Composable
-private fun Crest(name: String, logoUrl: String, color: Color, size: Dp) {
+private fun Crest(name: String, logoUrl: String, color: Color, size: Dp, abbr: String = "") {
     Box(
         modifier = Modifier
             .size(size)
@@ -534,7 +539,7 @@ private fun Crest(name: String, logoUrl: String, color: Color, size: Dp) {
             )
         } else {
             Text(
-                text = name.trim().take(1),
+                text = abbr.ifBlank { name.trim().split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) } },
                 style = MaterialTheme.typography.titleMedium,
                 color = color,
                 fontWeight = FontWeight.Bold
@@ -563,7 +568,7 @@ private fun StatusPill(fixture: FootballFixture) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(LiveCrimson))
         }
         Text(
-            text = label,
+            text = ltr(label),
             style = NumberStyle,
             fontSize = 13.sp,
             color = if (fixture.isLive) LiveCrimson else SlateMutedText,
@@ -761,7 +766,7 @@ private fun LazyListScope.eventsTab(
     events.sortedBy { it.clockSeconds }.forEach { ev ->
         if (ev.type == "GOAL") {
             if (ev.isHomeTeam) h++ else a++
-            scoreAfter[ev] = "$h–$a"
+            scoreAfter[ev] = "$a–$h" // shown left to right: away on the left, home on the right
         }
     }
     if (fixture.isFinished) item(key = "ev_end") { TimelineMarker("סיום המשחק") }
@@ -816,7 +821,7 @@ private fun EventRow(ev: MatchTimelineEvent, scoreAfter: String?, palette: TeamP
         ) {
             EventIcon(ev)
             Text(
-                text = ev.minute.ifBlank { "—" },
+                text = ltr(ev.minute.ifBlank { "—" }),
                 style = NumberStyle,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1034,7 +1039,7 @@ private fun Pitch(rows: List<List<LineupPlayer>>, color: Color, revealed: Boolea
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.92f)
+                .aspectRatio(1.18f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(PitchDark)
         ) {
@@ -1054,10 +1059,10 @@ private fun Pitch(rows: List<List<LineupPlayer>>, color: Color, revealed: Boolea
                 drawCircle(line, radius = size.width * 0.14f, center = Offset(size.width / 2, inset), style = stroke)
                 // Penalty area and goal area at the bottom.
                 val boxW = size.width * 0.58f
-                val boxH = size.height * 0.2f
+                val boxH = size.height * 0.22f
                 drawRect(line, topLeft = Offset((size.width - boxW) / 2, size.height - inset - boxH), size = Size(boxW, boxH), style = stroke)
                 val smallW = size.width * 0.28f
-                val smallH = size.height * 0.075f
+                val smallH = size.height * 0.09f
                 drawRect(line, topLeft = Offset((size.width - smallW) / 2, size.height - inset - smallH), size = Size(smallW, smallH), style = stroke)
                 drawArc(
                     line,
@@ -1073,7 +1078,7 @@ private fun Pitch(rows: List<List<LineupPlayer>>, color: Color, revealed: Boolea
             val count = rows.size
             rows.forEachIndexed { rowIndex, players ->
                 // Keeper near the bottom, attack near the halfway line.
-                val y = if (count <= 1) 0.88f else 0.88f - rowIndex * (0.78f / (count - 1))
+                val y = if (count <= 1) 0.86f else 0.86f - rowIndex * (0.74f / (count - 1))
                 players.forEachIndexed { i, player ->
                     val x = (i + 1f) / (players.size + 1f)
                     Box(
@@ -1193,7 +1198,7 @@ private fun BenchRow(player: LineupPlayer, color: Color, revealed: Boolean) {
         if (revealed && player.subbedIn) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Icon(Icons.Filled.ArrowUpward, contentDescription = "נכנס", tint = SubIn, modifier = Modifier.size(13.dp))
-                Text(player.subMinute, style = NumberStyle, fontSize = 12.sp, color = SubIn)
+                Text(ltr(player.subMinute), style = NumberStyle, fontSize = 12.sp, color = SubIn)
             }
         }
     }
@@ -1315,7 +1320,7 @@ private fun FixtureRow(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 48.dp)) {
             Text(
-                text = statusLabel(fixture),
+                text = ltr(statusLabel(fixture)),
                 style = NumberStyle,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
