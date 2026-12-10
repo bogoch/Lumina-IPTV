@@ -58,6 +58,18 @@ data class PlaylistProfile(
     val playlistType: PlaylistType
         get() = PlaylistType.fromRaw(type)
 
+    val realPinnedCategories: List<String>
+        get() = pinnedCategories.filterNot { it.startsWith(FAV_ORDER_PREFIX) }
+
+    val cloudFavoriteOrder: List<String>
+        get() = pinnedCategories.mapNotNull { entry ->
+            if (entry.startsWith(FAV_ORDER_PREFIX)) {
+                entry.removePrefix(FAV_ORDER_PREFIX).takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }
+
     fun toCreateMap(uid: String): Map<String, Any> {
         val raw = mutableMapOf<String, Any?>(
             "userId" to uid,
@@ -76,6 +88,27 @@ data class PlaylistProfile(
         if (hiddenCategories.isNotEmpty()) raw["hiddenCategories"] = hiddenCategories.distinct().take(300)
         @Suppress("UNCHECKED_CAST")
         return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    companion object {
+        const val FAV_ORDER_PREFIX = "__favord__:"
+        const val WATCHLIST_KEY_PREFIX = "wl::"
+
+        fun encodePinnedAndFavOrder(
+            realPinned: List<String>,
+            favOrder: List<String>
+        ): List<String> {
+            val cleanPinned = realPinned
+                .filterNot { it.startsWith(FAV_ORDER_PREFIX) }
+                .distinct()
+                .take(80)
+            val encodedFavs = favOrder
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(120)
+                .map { "$FAV_ORDER_PREFIX$it" }
+            return cleanPinned + encodedFavs
+        }
     }
 }
 

@@ -27,11 +27,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
@@ -100,9 +103,11 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTvScreen
 import com.example.ui.screens.MatchStreamPickerDialog
 import com.example.ui.screens.MoviesScreen
+import com.example.ui.screens.MyRemindersDialog
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SeriesScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
@@ -211,6 +216,12 @@ fun LuminaAuthenticatedRoot(
     val searchSeries by luminaViewModel.searchSeriesResults.collectAsStateWithLifecycle()
     val previousLiveChannel by luminaViewModel.previousLiveChannel.collectAsStateWithLifecycle()
     val favoriteChannelOrderPref by luminaViewModel.favoriteChannelOrderPref.collectAsStateWithLifecycle()
+    val watchlistKeys by luminaViewModel.watchlistKeys.collectAsStateWithLifecycle()
+    val watchlistItems by luminaViewModel.watchlistItems.collectAsStateWithLifecycle()
+    val scheduledReminders by luminaViewModel.scheduledReminders.collectAsStateWithLifecycle()
+    val preferredAudioLangPref by luminaViewModel.preferredAudioLangPref.collectAsStateWithLifecycle()
+    val preferredSubtitleLangPref by luminaViewModel.preferredSubtitleLangPref.collectAsStateWithLifecycle()
+    val activeGoalAlert by luminaViewModel.activeGoalAlert.collectAsStateWithLifecycle()
     val cloudError by luminaViewModel.cloudError.collectAsStateWithLifecycle()
     val statusBanner by luminaViewModel.statusBanner.collectAsStateWithLifecycle()
 
@@ -225,6 +236,7 @@ fun LuminaAuthenticatedRoot(
     var editingProvider by remember { mutableStateOf<PlaylistProfile?>(null) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showFootballCenter by remember { mutableStateOf(false) }
+    var showMyReminders by remember { mutableStateOf(false) }
     var scheduleDialogChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
     var quickActionsChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
     var pendingReminder by remember { mutableStateOf<Pair<CachedChannelEntity, CachedEpgEntity>?>(null) }
@@ -334,10 +346,12 @@ fun LuminaAuthenticatedRoot(
                         }
 
                         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            // Compact Phone Top Bar (Search & Settings quick buttons)
+                            // Compact Phone Top Bar (Reminders, Search & Settings quick buttons)
                             if (!useSideRail && currentTab != LuminaTab.SEARCH && currentTab != LuminaTab.SETTINGS) {
                                 PhoneTopBrandBar(
                                     activeProviderName = activePlaylist?.name,
+                                    scheduledRemindersCount = scheduledReminders.size,
+                                    onRemindersClick = { showMyReminders = true },
                                     onSearchClick = { currentTab = LuminaTab.SEARCH },
                                     onSettingsClick = { currentTab = LuminaTab.SETTINGS }
                                 )
@@ -373,6 +387,11 @@ fun LuminaAuthenticatedRoot(
                                         antiSpoilerMode = antiSpoilerModePref,
                                         watchedMovieKeys = watchedMovieKeys,
                                         favoriteChannelOrder = favoriteChannelOrderPref,
+                                        watchlistItems = watchlistItems,
+                                        scheduledReminderKeys = scheduledReminderKeys,
+                                        scheduledRemindersCount = scheduledReminders.size,
+                                        onOpenMyReminders = { showMyReminders = true },
+                                        onToggleProgramReminder = ::requestOrToggleMatchReminder,
                                         onOpenChannelQuickActions = { ch -> quickActionsChannel = ch },
                                         onOpenFootballCenter = {
                                             showFootballCenter = true
@@ -423,6 +442,8 @@ fun LuminaAuthenticatedRoot(
                                             showFootballCenter = true
                                             luminaViewModel.refreshFootballFixtures(footballDayOffset)
                                         },
+                                        scheduledRemindersCount = scheduledReminders.size,
+                                        onOpenMyReminders = { showMyReminders = true },
                                         onToggleReminder = ::requestOrToggleMatchReminder
                                     )
 
@@ -432,6 +453,7 @@ fun LuminaAuthenticatedRoot(
                                         categories = vodCategories,
                                         favoriteKeys = favoriteKeys,
                                         watchedMovieKeys = watchedMovieKeys,
+                                        watchlistKeys = watchlistKeys,
                                         onAddProvider = {
                                             editingProvider = null
                                             showProviderDialog = true
@@ -445,6 +467,7 @@ fun LuminaAuthenticatedRoot(
                                         seriesList = seriesList,
                                         categories = seriesCategories,
                                         favoriteKeys = favoriteKeys,
+                                        watchlistKeys = watchlistKeys,
                                         onAddProvider = {
                                             editingProvider = null
                                             showProviderDialog = true
@@ -548,7 +571,11 @@ fun LuminaAuthenticatedRoot(
                                         autoIsraeliEpg = autoIsraeliEpgPref,
                                         lastEpgSources = lastEpgSourcesPref,
                                         onToggleHebrewChannelNames = luminaViewModel::setHebrewChannelNames,
-                                        onToggleAutoIsraeliEpg = luminaViewModel::setAutoIsraeliEpg
+                                        onToggleAutoIsraeliEpg = luminaViewModel::setAutoIsraeliEpg,
+                                        preferredAudioLang = preferredAudioLangPref,
+                                        preferredSubtitleLang = preferredSubtitleLangPref,
+                                        onChangePreferredAudioLang = luminaViewModel::setPreferredAudioLanguage,
+                                        onChangePreferredSubtitleLang = luminaViewModel::setPreferredSubtitleLanguage
                                     )
                                 }
                             }
@@ -563,6 +590,7 @@ fun LuminaAuthenticatedRoot(
                     state = detailOverlay,
                     watchHistory = watchHistory,
                     favoriteKeys = favoriteKeys,
+                    watchlistKeys = watchlistKeys,
                     watchedMovieKeys = watchedMovieKeys,
                     watchedEpisodeKeys = watchedEpisodeKeys,
                     onBack = luminaViewModel::dismissDetails,
@@ -582,6 +610,26 @@ fun LuminaAuthenticatedRoot(
                     },
                     onToggleSeriesFavorite = { show ->
                         luminaViewModel.toggleFavorite(
+                            MediaContentType.SERIES,
+                            show.seriesId,
+                            show.name,
+                            show.categoryName,
+                            show.posterUrl,
+                            ""
+                        )
+                    },
+                    onToggleMovieWatchlist = { vod ->
+                        luminaViewModel.toggleWatchlist(
+                            MediaContentType.MOVIE,
+                            vod.streamId,
+                            vod.name,
+                            vod.categoryName,
+                            vod.posterUrl,
+                            vod.streamUrl
+                        )
+                    },
+                    onToggleSeriesWatchlist = { show ->
+                        luminaViewModel.toggleWatchlist(
                             MediaContentType.SERIES,
                             show.seriesId,
                             show.name,
@@ -680,17 +728,23 @@ fun LuminaAuthenticatedRoot(
                             requestOrToggleMatchReminder(activeCh, prog)
                         }
                     },
+                    onStartOverCurrentProgram = luminaViewModel::playStartOverForActiveChannel,
+                    preferredAudioLang = preferredAudioLangPref,
+                    preferredSubtitleLang = preferredSubtitleLangPref,
+                    activeGoalAlert = activeGoalAlert,
+                    onDismissGoalAlert = luminaViewModel::dismissGoalAlert,
                     onSaveProgress = luminaViewModel::savePlaybackProgress,
                     onClose = luminaViewModel::closePlayer
                 )
             }
 
-            // 4. Multi-View Split-Screen Live Player Overlay
+            // 4. Multi-View Split-Screen Live Player Overlay (2 or 4 channels)
             if (multiViewChannels.size >= 2) {
                 MultiViewPlayerScreen(
                     channels = multiViewChannels,
                     allChannels = liveChannels,
                     onReplaceChannel = luminaViewModel::setMultiViewSlot,
+                    onChangeSlotCount = luminaViewModel::setMultiViewSlotCount,
                     onPromoteToFullscreen = luminaViewModel::promoteMultiViewChannel,
                     onClose = luminaViewModel::closeMultiView
                 )
@@ -813,6 +867,18 @@ fun LuminaAuthenticatedRoot(
                 )
             }
 
+            // 5g. My Scheduled Reminders Central Dialog
+            if (showMyReminders) {
+                MyRemindersDialog(
+                    reminders = scheduledReminders,
+                    onWatchNow = luminaViewModel::openReminderTarget,
+                    onCancelReminder = { record ->
+                        luminaViewModel.cancelReminderByKey(context, record)
+                    },
+                    onDismiss = { showMyReminders = false }
+                )
+            }
+
             // 6. Add / Edit IPTV Provider Modal
             if (showProviderDialog) {
                 ProviderSetupDialog(
@@ -842,6 +908,8 @@ fun LuminaAuthenticatedRoot(
 @Composable
 private fun PhoneTopBrandBar(
     activeProviderName: String?,
+    scheduledRemindersCount: Int,
+    onRemindersClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
@@ -884,6 +952,33 @@ private fun PhoneTopBrandBar(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onRemindersClick,
+                modifier = Modifier
+                    .testTag("top_reminders_button")
+                    .size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (scheduledRemindersCount > 0) {
+                            Icons.Filled.NotificationsActive
+                        } else {
+                            Icons.Filled.NotificationsNone
+                        },
+                        contentDescription = "התזכורות שלי",
+                        tint = if (scheduledRemindersCount > 0) CinemaGold else PlatinumText
+                    )
+                    if (scheduledRemindersCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(CinemaGold)
+                        )
+                    }
+                }
+            }
             IconButton(
                 onClick = onSearchClick,
                 modifier = Modifier

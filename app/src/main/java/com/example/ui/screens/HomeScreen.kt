@@ -20,6 +20,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.Icon
@@ -36,15 +40,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.data.cloud.FavoriteItem
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.WatchProgress
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
+import com.example.data.iptv.MatchReminderManager
 import com.example.data.iptv.SportsHubData
 import com.example.data.iptv.SyncProgress
 import com.example.data.local.CachedChannelEntity
@@ -59,15 +67,20 @@ import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SyncProgressBanner
+import com.example.ui.components.formatTimeHm
 import com.example.ui.components.luminaInteractive
 import com.example.ui.components.sortChannelsByFavoriteOrder
+import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.favoriteCompositeKey
+import java.util.Calendar
 
 private data class HeroSpotlightModel(
     val contentType: MediaContentType,
@@ -107,6 +120,11 @@ fun HomeScreen(
     antiSpoilerMode: Boolean = false,
     watchedMovieKeys: Set<String> = emptySet(),
     favoriteChannelOrder: List<String> = emptyList(),
+    watchlistItems: List<FavoriteItem> = emptyList(),
+    scheduledReminderKeys: Set<String> = emptySet(),
+    scheduledRemindersCount: Int = 0,
+    onOpenMyReminders: () -> Unit = {},
+    onToggleProgramReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
     onOpenChannelQuickActions: (CachedChannelEntity) -> Unit = {},
     onOpenFootballCenter: () -> Unit = {},
     onOpenSportsMultiView: () -> Unit = {}
@@ -146,6 +164,44 @@ fun HomeScreen(
                     MediaContentType.fromRaw(it.contentType) != MediaContentType.LIVE
             }
             .take(15)
+    }
+
+    // "הערב בטלוויזיה" (Prime Time 20:00–23:59 tonight across Favorite channels, falling back to top Live channels)
+    val primeTimeItems = remember(channels, favoriteChannels, epgMap) {
+        val cal = Calendar.getInstance()
+        cal.set(Calendar.HOUR_OF_DAY, 20)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        val primeStartMs = cal.timeInMillis
+        val primeEndMs = primeStartMs + 4 * 3_600_000L
+        val nowMs = System.currentTimeMillis()
+        val sourceChannels = (favoriteChannels.ifEmpty { channels }).take(35)
+        val results = ArrayList<Pair<CachedChannelEntity, CachedEpgEntity>>(24)
+        for (ch in sourceChannels) {
+            val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
+                ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
+                ?: continue
+            val tonightProgs = progs.filter { prog ->
+                prog.endTimeMs > nowMs &&
+                    prog.startTimeMs < primeEndMs &&
+                    prog.endTimeMs > primeStartMs
+            }.take(2)
+            tonightProgs.forEach { prog -> results.add(ch to prog) }
+        }
+        results.sortedBy { it.second.startTimeMs }.take(20)
+    }
+
+    val watchlistResolved = remember(watchlistItems, vodMovies, seriesList) {
+        val vodById = vodMovies.associateBy { it.streamId }
+        val seriesById = seriesList.associateBy { it.seriesId }
+        watchlistItems.mapNotNull { item ->
+            when (MediaContentType.fromRaw(item.contentType)) {
+                MediaContentType.MOVIE -> vodById[item.itemKey]?.let { item to it }
+                MediaContentType.SERIES -> seriesById[item.itemKey]?.let { item to it }
+                else -> null
+            }
+        }
     }
 
     // Dynamic focus-driven hero spotlight (updates smoothly as user navigates with Android TV D-Pad!)
@@ -350,6 +406,47 @@ fun HomeScreen(
             }
         }
 
+        // Quick "התזכורות שלי" strip when user has active reminders
+        if (scheduledRemindersCount > 0) {
+            item(key = "home_my_reminders_pill") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad)
+                        .testTag("home_my_reminders_banner")
+                        .luminaInteractive(
+                            shape = RoundedCornerShape(16.dp),
+                            tvScale = 1.03f,
+                            unfocusedBorderColor = CinemaGold.copy(alpha = 0.5f),
+                            onClick = onOpenMyReminders
+                        )
+                        .background(CinemaGold.copy(alpha = 0.14f))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsActive,
+                        contentDescription = "התזכורות שלי",
+                        tint = CinemaGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "התזכורות שלי ($scheduledRemindersCount שידורים מתוזמנים)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = PlatinumText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "צפה ונהל",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CinemaGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
         // 1. Recent Live Channels (Instant 1-Tap Return to Recently Watched Channels!)
         if (recentLiveChannels.isNotEmpty()) {
             item(key = "home_recent_channels") {
@@ -504,6 +601,169 @@ fun HomeScreen(
                                 }
                             }
                         )
+                    }
+                }
+            }
+        }
+
+        // 2b. "הערב בטלוויזיה" (Prime Time Tonight 20:00–00:00)
+        if (primeTimeItems.isNotEmpty()) {
+            item(key = "home_prime_time_tonight") {
+                SectionHeader(
+                    title = "הערב בטלוויזיה (20:00–00:00)",
+                    subtitle = if (favoriteChannels.isNotEmpty()) {
+                        "תוכניות הערב בערוצים המועדפים שלך"
+                    } else {
+                        "השידורים הבולטים הערב בלוח השידורים"
+                    },
+                    actionLabel = "לוח מלא",
+                    onActionClick = onNavigateToLive
+                )
+                Spacer(Modifier.height(10.dp))
+                val nowMs = System.currentTimeMillis()
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(
+                        primeTimeItems,
+                        key = { (ch, prog) -> "pt_${ch.streamId}_${prog.startTimeMs}" }
+                    ) { (ch, prog) ->
+                        val isLiveNow = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
+                        val reminderKey = MatchReminderManager.reminderKey(ch.streamId, prog.startTimeMs)
+                        val isReminded = reminderKey in scheduledReminderKeys
+                        Column(
+                            modifier = Modifier
+                                .width(if (isTv) 240.dp else 210.dp)
+                                .luminaInteractive(
+                                    shape = RoundedCornerShape(16.dp),
+                                    tvScale = 1.04f,
+                                    unfocusedBorderColor = if (isLiveNow) LiveCrimson.copy(alpha = 0.5f) else ObsidianGlassBorder,
+                                    onClick = {
+                                        if (isLiveNow) onPlayChannel(ch)
+                                        else onToggleProgramReminder(ch, prog)
+                                    },
+                                    onLongClick = { onOpenChannelQuickActions(ch) }
+                                )
+                                .background(ObsidianSurface)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (ch.logoUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = ch.logoUrl,
+                                        contentDescription = ch.name,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(ObsidianSurfaceElevated)
+                                    )
+                                }
+                                Text(
+                                    text = ch.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SlateMutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    color = if (isLiveNow) LiveCrimson else ElectricSapphire.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isLiveNow) "חי" else formatTimeHm(prog.startTimeMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PlatinumText,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = prog.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PlatinumText,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isLiveNow -> Icons.Filled.PlayArrow
+                                        isReminded -> Icons.Filled.NotificationsActive
+                                        else -> Icons.Filled.NotificationsNone
+                                    },
+                                    contentDescription = null,
+                                    tint = when {
+                                        isLiveNow -> LiveCrimson
+                                        isReminded -> CinemaGold
+                                        else -> SlateMutedText
+                                    },
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        isLiveNow -> "צפה עכשיו"
+                                        isReminded -> "תזכורת פעילה"
+                                        else -> "קבע תזכורת"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        isLiveNow -> PlatinumText
+                                        isReminded -> CinemaGold
+                                        else -> SlateMutedText
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2c. Cloud-Synced Watchlist ("לצפייה מאוחר יותר")
+        if (watchlistResolved.isNotEmpty()) {
+            item(key = "home_watchlist_strip") {
+                SectionHeader(
+                    title = "לצפייה מאוחר יותר",
+                    subtitle = "${watchlistResolved.size} סרטים וסדרות שמורים בענן"
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(watchlistResolved, key = { (item, _) -> "wl_${item.contentType}_${item.itemKey}" }) { (item, entity) ->
+                        when (entity) {
+                            is CachedVodEntity -> PosterCard(
+                                title = entity.name,
+                                subtitle = "סרט • ${entity.categoryName}",
+                                posterUrl = entity.posterUrl,
+                                rating = entity.rating,
+                                isFavorite = favoriteCompositeKey(MediaContentType.MOVIE, entity.streamId) in favoriteKeys,
+                                isWatched = entity.streamId in watchedMovieKeys,
+                                cardWidth = posterWidth,
+                                onClick = { onOpenMovie(entity) }
+                            )
+                            is CachedSeriesEntity -> PosterCard(
+                                title = entity.name,
+                                subtitle = "סדרה • ${entity.categoryName}",
+                                posterUrl = entity.posterUrl,
+                                rating = entity.rating,
+                                isFavorite = favoriteCompositeKey(MediaContentType.SERIES, entity.seriesId) in favoriteKeys,
+                                cardWidth = posterWidth,
+                                onClick = { onOpenSeries(entity) }
+                            )
+                        }
                     }
                 }
             }

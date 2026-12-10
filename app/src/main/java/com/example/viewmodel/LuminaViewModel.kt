@@ -38,7 +38,9 @@ import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
 import com.example.data.local.DisplayModePreference
 import com.example.data.local.LuminaDatabase
+import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.PreferencesRepository
+import com.example.data.local.ScheduledReminderRecord
 import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
 import com.example.data.local.SubtitleStylePrefs
@@ -109,6 +111,13 @@ data class EpgSearchHit(
     val isLiveNow: Boolean
 )
 
+data class LiveGoalAlert(
+    val fixture: FootballFixture,
+    val scoringTeam: String,
+    val scoreText: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 sealed interface DetailOverlayState {
     data object None : DetailOverlayState
     data class Loading(val title: String) : DetailOverlayState
@@ -175,12 +184,17 @@ class LuminaViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private val _optimisticFavorites = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val _optimisticWatchlist = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _shortEpgByKey = MutableStateFlow<Map<String, List<CachedEpgEntity>>>(emptyMap())
     private val _zapContextChannels = MutableStateFlow<List<CachedChannelEntity>?>(null)
     private val _previousLiveChannel = MutableStateFlow<CachedChannelEntity?>(null)
     val previousLiveChannel: StateFlow<CachedChannelEntity?> = _previousLiveChannel.asStateFlow()
     private val _multiViewChannels = MutableStateFlow<List<CachedChannelEntity>>(emptyList())
     val multiViewChannels: StateFlow<List<CachedChannelEntity>> = _multiViewChannels.asStateFlow()
+
+    private val _activeGoalAlert = MutableStateFlow<LiveGoalAlert?>(null)
+    val activeGoalAlert: StateFlow<LiveGoalAlert?> = _activeGoalAlert.asStateFlow()
+    private var lastKnownFixtureScores: Map<String, Pair<Int, Int>> = emptyMap()
 
     val displayModePref: StateFlow<DisplayModePreference> = prefsRepo.displayMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DisplayModePreference.AUTO)
@@ -230,11 +244,20 @@ class LuminaViewModel(
     val lastEpgSourcesPref: StateFlow<String> = prefsRepo.lastEpgSources
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), "")
 
-    val favoriteChannelOrderPref: StateFlow<List<String>> = prefsRepo.favoriteChannelOrder
+    private val localFavoriteChannelOrderPref: StateFlow<List<String>> = prefsRepo.favoriteChannelOrder
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val preferredAudioLangPref: StateFlow<PreferredLanguagePref> = prefsRepo.preferredAudioLanguage
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PreferredLanguagePref.AUTO)
+
+    val preferredSubtitleLangPref: StateFlow<PreferredLanguagePref> = prefsRepo.preferredSubtitleLanguage
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PreferredLanguagePref.AUTO)
 
     val scheduledReminderKeys: StateFlow<Set<String>> = prefsRepo.scheduledReminderKeys
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    val scheduledReminders: StateFlow<List<ScheduledReminderRecord>> = prefsRepo.scheduledReminderRecords
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     // --- FOOTBALL MATCHDAY HUB, LIVE STATS & BACKUP STREAMS ---
 
@@ -294,7 +317,13 @@ class LuminaViewModel(
         .map { list -> list.firstOrNull { it.active } ?: list.firstOrNull() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
-    val favorites: StateFlow<List<FavoriteItem>> = cloudRepo.observeFavorites(currentUserId)
+    val favoriteChannelOrderPref: StateFlow<List<String>> =
+        combine(activePlaylist, localFavoriteChannelOrderPref) { pl, localOrder ->
+            val cloudOrder = pl?.cloudFavoriteOrder.orEmpty()
+            cloudOrder.ifEmpty { localOrder }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val rawCloudFavorites: StateFlow<List<FavoriteItem>> = cloudRepo.observeFavorites(currentUserId)
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -304,6 +333,36 @@ class LuminaViewModel(
             emit(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val favorites: StateFlow<List<FavoriteItem>> = rawCloudFavorites
+        .map { list -> list.filterNot { it.itemKey.startsWith(PlaylistProfile.WATCHLIST_KEY_PREFIX) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val watchlistItems: StateFlow<List<FavoriteItem>> =
+        combine(activePlaylist, rawCloudFavorites) { pl, list ->
+            val plId = pl?.id ?: return@combine emptyList()
+            list.filter {
+                it.playlistId == plId && it.itemKey.startsWith(PlaylistProfile.WATCHLIST_KEY_PREFIX)
+            }.map {
+                it.copy(itemKey = it.itemKey.removePrefix(PlaylistProfile.WATCHLIST_KEY_PREFIX))
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val watchlistKeys: StateFlow<Set<String>> =
+        combine(activePlaylist, watchlistItems, _optimisticWatchlist) { pl, cloudWl, overrides ->
+            val plId = pl?.id ?: return@combine emptySet()
+            val result = cloudWl
+                .map { favoriteCompositeKey(it.contentType, it.itemKey) }
+                .toMutableSet()
+            overrides.forEach { (scopedKey, desiredState) ->
+                val prefix = "$plId::"
+                if (scopedKey.startsWith(prefix)) {
+                    val compositeKey = scopedKey.removePrefix(prefix)
+                    if (desiredState) result.add(compositeKey) else result.remove(compositeKey)
+                }
+            }
+            result.toSet()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
 
     /**
      * Reactive set of composite favorite keys ("TYPE::itemKey") for the active playlist,
@@ -379,7 +438,7 @@ class LuminaViewModel(
     // --- CLOUD-SYNCED PINNED & HIDDEN CATEGORIES + CLEAN CHANNEL NAMES ---
 
     val pinnedCategories: StateFlow<List<String>> = activePlaylist
-        .map { it?.pinnedCategories.orEmpty() }
+        .map { it?.realPinnedCategories.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val hiddenCategories: StateFlow<Set<String>> = activePlaylist
@@ -787,6 +846,37 @@ class LuminaViewModel(
                 }
             }
         }
+
+        // Reconcile optimistic watchlist overrides once Firestore snapshots reflect them
+        viewModelScope.launch {
+            watchlistItems.collect { cloudWl ->
+                val currentOverrides = _optimisticWatchlist.value
+                if (currentOverrides.isEmpty()) return@collect
+                val cloudScopedKeys = cloudWl
+                    .map { "${it.playlistId}::${favoriteCompositeKey(it.contentType, it.itemKey)}" }
+                    .toSet()
+                val remaining = currentOverrides.filter { (scopedKey, desired) ->
+                    (scopedKey in cloudScopedKeys) != desired
+                }
+                if (remaining.size != currentOverrides.size) {
+                    _optimisticWatchlist.value = remaining
+                }
+            }
+        }
+
+        // Smart Live Goal Polling while watching Live TV (35s interval, only when global anti-spoiler is OFF)
+        viewModelScope.launch {
+            _activePlayback.collect { req ->
+                if (req != null && req.contentType == MediaContentType.LIVE && !req.isCatchup) {
+                    while (_activePlayback.value?.streamUrl == req.streamUrl) {
+                        delay(35_000L)
+                        if (!antiSpoilerModePref.value && _footballDayOffset.value == 0) {
+                            refreshFootballFixtures(0, silent = true)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -877,6 +967,14 @@ class LuminaViewModel(
         }
     }
 
+    fun setPreferredAudioLanguage(lang: PreferredLanguagePref) {
+        viewModelScope.launch { prefsRepo.setPreferredAudioLanguage(lang) }
+    }
+
+    fun setPreferredSubtitleLanguage(lang: PreferredLanguagePref) {
+        viewModelScope.launch { prefsRepo.setPreferredSubtitleLanguage(lang) }
+    }
+
     fun toggleMatchReminder(
         context: Context,
         channel: CachedChannelEntity,
@@ -898,12 +996,46 @@ class LuminaViewModel(
                     startTimeMs = program.startTimeMs
                 )
                 if (scheduled) {
-                    prefsRepo.addScheduledReminderKey(key)
+                    prefsRepo.addScheduledReminder(
+                        ScheduledReminderRecord(
+                            key = key,
+                            streamId = channel.streamId,
+                            channelName = channel.name,
+                            programTitle = program.title,
+                            startTimeMs = program.startTimeMs
+                        )
+                    )
                     _statusBanner.value = "נקבעה תזכורת 5 דקות לפני \"${program.title}\"."
                 } else {
                     _statusBanner.value = "השידור כבר התחיל או הסתיים."
                 }
             }
+        }
+    }
+
+    fun cancelReminderByKey(context: Context, record: ScheduledReminderRecord) {
+        viewModelScope.launch {
+            MatchReminderManager.cancelReminder(context, record.key)
+            prefsRepo.removeScheduledReminderKey(record.key)
+            _statusBanner.value = "התזכורת עבור \"${record.programTitle}\" בוטלה."
+        }
+    }
+
+    fun openReminderTarget(record: ScheduledReminderRecord) {
+        if (record.isFootballFixture) {
+            val eventId = record.streamId.removePrefix("fix_")
+            val fx = _footballFixtures.value.firstOrNull { it.eventId == eventId }
+            if (fx != null) {
+                onFixtureWatchClicked(fx)
+                return
+            }
+        }
+        val ch = liveChannels.value.firstOrNull { it.streamId == record.streamId }
+            ?: liveChannels.value.firstOrNull { it.name.equals(record.channelName, ignoreCase = true) }
+        if (ch != null) {
+            playLiveChannel(ch)
+        } else {
+            _statusBanner.value = "הערוץ \"${record.channelName}\" לא נמצא בקטלוג הפעיל."
         }
     }
 
@@ -977,7 +1109,7 @@ class LuminaViewModel(
 
     fun togglePinCategory(category: String) {
         val pl = activePlaylist.value ?: return
-        val currentPinned = pl.pinnedCategories.toMutableList()
+        val currentPinned = pl.realPinnedCategories.toMutableList()
         val currentHidden = pl.hiddenCategories.toMutableList()
         if (category in currentPinned) {
             currentPinned.remove(category)
@@ -985,12 +1117,13 @@ class LuminaViewModel(
             currentPinned.add(0, category)
             currentHidden.remove(category) // Pinning unhides automatically
         }
-        saveCategoryPrefs(pl.id, currentPinned, currentHidden)
+        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(currentPinned, pl.cloudFavoriteOrder)
+        saveCategoryPrefs(pl.id, mergedPinned, currentHidden)
     }
 
     fun toggleHideCategory(category: String) {
         val pl = activePlaylist.value ?: return
-        val currentPinned = pl.pinnedCategories.toMutableList()
+        val currentPinned = pl.realPinnedCategories.toMutableList()
         val currentHidden = pl.hiddenCategories.toMutableList()
         if (category in currentHidden) {
             currentHidden.remove(category)
@@ -998,12 +1131,14 @@ class LuminaViewModel(
             currentHidden.add(category)
             currentPinned.remove(category)
         }
-        saveCategoryPrefs(pl.id, currentPinned, currentHidden)
+        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(currentPinned, pl.cloudFavoriteOrder)
+        saveCategoryPrefs(pl.id, mergedPinned, currentHidden)
     }
 
     fun resetCategoryPreferences() {
         val pl = activePlaylist.value ?: return
-        saveCategoryPrefs(pl.id, emptyList(), emptyList())
+        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(emptyList(), pl.cloudFavoriteOrder)
+        saveCategoryPrefs(pl.id, mergedPinned, emptyList())
         _statusBanner.value = "כל הקטגוריות אופסו להצגה מלאה."
     }
 
@@ -1217,6 +1352,65 @@ class LuminaViewModel(
         }
     }
 
+    fun toggleWatchlist(
+        contentType: MediaContentType,
+        itemKey: String,
+        title: String,
+        category: String,
+        posterUrl: String,
+        streamUrl: String
+    ) {
+        val pl = activePlaylist.value ?: return
+        val normalizedType = if (contentType == MediaContentType.EPISODE) {
+            MediaContentType.SERIES
+        } else {
+            contentType
+        }
+        val compositeKey = favoriteCompositeKey(normalizedType, itemKey)
+        val scopedKey = "${pl.id}::$compositeKey"
+        val currentlyInWatchlist = compositeKey in watchlistKeys.value
+        val desiredState = !currentlyInWatchlist
+
+        _optimisticWatchlist.value = _optimisticWatchlist.value + (scopedKey to desiredState)
+
+        val prefixedKey = "${PlaylistProfile.WATCHLIST_KEY_PREFIX}$itemKey"
+        val existingDocId = if (currentlyInWatchlist) {
+            rawCloudFavorites.value.firstOrNull {
+                it.playlistId == pl.id &&
+                    it.contentType == normalizedType.name &&
+                    it.itemKey == prefixedKey
+            }?.id ?: com.example.data.cloud.sanitizeFirestoreDocId(
+                "${normalizedType.name.lowercase()}_${pl.id}_$prefixedKey"
+            )
+        } else {
+            null
+        }
+
+        viewModelScope.launch {
+            val item = FavoriteItem(
+                userId = currentUserId,
+                playlistId = pl.id,
+                itemKey = prefixedKey,
+                contentType = normalizedType.name,
+                title = title,
+                category = category,
+                posterUrl = posterUrl,
+                streamUrl = streamUrl
+            )
+            val res = cloudRepo.toggleFavorite(currentUserId, item, existingDocId)
+            if (res.isFailure) {
+                _optimisticWatchlist.value = _optimisticWatchlist.value - scopedKey
+                _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "עדכון רשימת הצפייה נכשל."
+            } else {
+                _statusBanner.value = if (desiredState) {
+                    "\"$title\" נוסף לרשימת הצפייה מאוחר יותר."
+                } else {
+                    "\"$title\" הוסר מרשימת הצפייה מאוחר יותר."
+                }
+            }
+        }
+    }
+
     // --- DETAILS OVERLAYS ---
 
     fun openMovieDetails(vod: CachedVodEntity) {
@@ -1330,14 +1524,41 @@ class LuminaViewModel(
             val item = orderedIds.removeAt(idx)
             orderedIds.add(targetIdx, item)
             prefsRepo.setFavoriteChannelOrder(orderedIds)
+            // Sync favorite order to Firestore across Phone & Android TV
+            val pl = activePlaylist.value
+            if (pl != null) {
+                val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(pl.realPinnedCategories, orderedIds)
+                cloudRepo.updateCategoryPreferences(currentUserId, pl.id, mergedPinned, pl.hiddenCategories)
+            }
         }
     }
 
     fun resetFavoriteChannelOrder() {
         viewModelScope.launch {
             prefsRepo.setFavoriteChannelOrder(emptyList())
+            val pl = activePlaylist.value
+            if (pl != null) {
+                val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(pl.realPinnedCategories, emptyList())
+                cloudRepo.updateCategoryPreferences(currentUserId, pl.id, mergedPinned, pl.hiddenCategories)
+            }
             _statusBanner.value = "סדר המועדפים אופס לברירת המחדל."
         }
+    }
+
+    fun playStartOverForActiveChannel() {
+        val req = _activePlayback.value ?: return
+        if (req.contentType != MediaContentType.LIVE || req.isCatchup) return
+        val ch = liveChannels.value.firstOrNull { it.streamId == req.itemKey } ?: return
+        val currentProg = findNowNextForChannel(
+            epgChannelId = ch.streamId,
+            epgMap = epgByChannelId.value,
+            fallbackKey = ch.epgChannelId
+        ).current
+        if (currentProg == null) {
+            _statusBanner.value = "אין מידע על התוכנית הנוכחית להפעלה מהתחלה."
+            return
+        }
+        playCatchupProgram(ch, currentProg)
     }
 
     fun openCatchupArchive(channel: CachedChannelEntity) {
@@ -1606,9 +1827,35 @@ class LuminaViewModel(
 
     fun setMultiViewSlot(slotIndex: Int, channel: CachedChannelEntity) {
         val current = _multiViewChannels.value.toMutableList()
-        if (slotIndex !in 0..1 || current.size < 2) return
+        if (slotIndex !in current.indices) return
         current[slotIndex] = channel
         _multiViewChannels.value = current.toList()
+    }
+
+    fun setMultiViewSlotCount(targetCount: Int) {
+        val desired = targetCount.coerceIn(2, 4)
+        val current = _multiViewChannels.value
+        if (current.size == desired) return
+        if (current.size > desired) {
+            _multiViewChannels.value = current.take(desired)
+            return
+        }
+        val all = liveChannels.value
+        if (all.size < desired) {
+            _statusBanner.value = "נדרשים לפחות $desired ערוצים בקטלוג למצב זה."
+            return
+        }
+        val chosen = current.toMutableList()
+        val usedIds = chosen.map { it.streamId }.toMutableSet()
+        val preferredPool = (sportsHubData.value.sportsChannels + all).distinctBy { it.streamId }
+        for (ch in preferredPool) {
+            if (chosen.size >= desired) break
+            if (ch.streamId !in usedIds) {
+                chosen.add(ch)
+                usedIds.add(ch.streamId)
+            }
+        }
+        _multiViewChannels.value = chosen.toList()
     }
 
     fun promoteMultiViewChannel(channel: CachedChannelEntity) {
@@ -1696,16 +1943,86 @@ class LuminaViewModel(
         }
     }
 
-    fun refreshFootballFixtures(dayOffset: Int = _footballDayOffset.value) {
+    fun dismissGoalAlert() {
+        _activeGoalAlert.value = null
+    }
+
+    private fun isFixtureCurrentlyWatched(fixture: FootballFixture): Boolean {
+        if (_activeMatchFixture.value?.eventId == fixture.eventId) return true
+        val req = _activePlayback.value ?: return false
+        if (req.contentType != MediaContentType.LIVE || req.isCatchup) return false
+        val nowProg = findNowNextForChannel(
+            epgChannelId = req.itemKey,
+            epgMap = epgByChannelId.value,
+            fallbackKey = req.epgChannelId
+        ).current
+        val haystack = "${req.title} ${req.subtitle} ${nowProg?.title.orEmpty()} ${nowProg?.description.orEmpty()}".lowercase()
+        if (haystack.isBlank()) return false
+
+        fun expandTeamTerms(rawTeam: String): List<String> {
+            val low = rawTeam.trim().lowercase()
+            val words = low.split(" ", "-", "/").filter { it.length >= 4 }
+            val presetTerms = FootballDirectory.popularTeams
+                .filter { preset ->
+                    preset.matchTerms.any { low.contains(it.lowercase()) } ||
+                        low.contains(preset.nameHe.lowercase())
+                }
+                .flatMap { listOf(it.nameHe.lowercase()) + it.matchTerms.map { t -> t.lowercase() } }
+            return (listOf(low) + words + presetTerms).filter { it.length >= 3 }.distinct()
+        }
+
+        val homeHit = expandTeamTerms(fixture.homeTeam).any { haystack.contains(it) }
+        val awayHit = expandTeamTerms(fixture.awayTeam).any { haystack.contains(it) }
+        return homeHit || awayHit
+    }
+
+    fun refreshFootballFixtures(dayOffset: Int = _footballDayOffset.value, silent: Boolean = false) {
         _footballDayOffset.value = dayOffset
         viewModelScope.launch {
-            _footballLoading.value = true
+            if (!silent) _footballLoading.value = true
             val leagues = prefsRepo.followedLeagues.first()
             val list = runCatching {
                 footballApiClient.fetchScoreboards(leagues, dayOffset)
             }.getOrDefault(emptyList())
+
+            // Detect live goals on OTHER parallel matches (always silencing the currently-watched match!)
+            if (dayOffset == 0 && list.isNotEmpty()) {
+                val prevScores = lastKnownFixtureScores
+                val newScores = list.filter { it.isLive }
+                    .associate { fx ->
+                        fx.eventId to ((fx.homeScore.toIntOrNull() ?: 0) to (fx.awayScore.toIntOrNull() ?: 0))
+                    }
+                if (prevScores.isNotEmpty() &&
+                    _activePlayback.value != null &&
+                    !antiSpoilerModePref.value
+                ) {
+                    val goalFixture = list.firstOrNull { fx ->
+                        if (!fx.isLive) return@firstOrNull false
+                        val prev = prevScores[fx.eventId] ?: return@firstOrNull false
+                        val curHome = fx.homeScore.toIntOrNull() ?: 0
+                        val curAway = fx.awayScore.toIntOrNull() ?: 0
+                        val scored = curHome > prev.first || curAway > prev.second
+                        scored && !isFixtureCurrentlyWatched(fx)
+                    }
+                    if (goalFixture != null) {
+                        val prev = prevScores[goalFixture.eventId]
+                        val curHome = goalFixture.homeScore.toIntOrNull() ?: 0
+                        val scorer = when {
+                            prev != null && curHome > prev.first -> goalFixture.homeTeam
+                            else -> goalFixture.awayTeam
+                        }
+                        _activeGoalAlert.value = LiveGoalAlert(
+                            fixture = goalFixture,
+                            scoringTeam = scorer,
+                            scoreText = "${goalFixture.homeScore} - ${goalFixture.awayScore}"
+                        )
+                    }
+                }
+                lastKnownFixtureScores = newScores
+            }
+
             _footballFixtures.value = list
-            _footballLoading.value = false
+            if (!silent) _footballLoading.value = false
         }
     }
 
@@ -1862,7 +2179,15 @@ class LuminaViewModel(
                     startTimeMs = fixture.kickoffMs
                 )
                 if (scheduled) {
-                    prefsRepo.addScheduledReminderKey(key)
+                    prefsRepo.addScheduledReminder(
+                        ScheduledReminderRecord(
+                            key = key,
+                            streamId = "fix_${fixture.eventId}",
+                            channelName = fixture.leagueNameHe,
+                            programTitle = "${fixture.homeTeam} - ${fixture.awayTeam}",
+                            startTimeMs = fixture.kickoffMs
+                        )
+                    )
                     _statusBanner.value = "נקבעה תזכורת 5 דקות לפני ${fixture.homeTeam} נגד ${fixture.awayTeam}."
                 } else {
                     _statusBanner.value = "המשחק כבר התחיל או הסתיים."

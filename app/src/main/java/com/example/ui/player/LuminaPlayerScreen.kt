@@ -49,19 +49,24 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -121,11 +126,15 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.findActivity
 import com.example.data.football.FootballFixture
@@ -135,6 +144,7 @@ import com.example.data.local.AspectRatioMode
 import com.example.data.local.BufferProfile
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
+import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.SubtitleStylePrefs
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.LocalAutoPipSetter
@@ -154,6 +164,7 @@ import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -199,6 +210,11 @@ fun LuminaPlayerScreen(
     scheduledReminderKeys: Set<String> = emptySet(),
     onPlayCatchupProgram: (CachedEpgEntity) -> Unit = {},
     onToggleProgramReminder: (CachedEpgEntity) -> Unit = {},
+    onStartOverCurrentProgram: () -> Unit = {},
+    preferredAudioLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
+    preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
+    activeGoalAlert: LiveGoalAlert? = null,
+    onDismissGoalAlert: () -> Unit = {},
     onSaveProgress: (PlaybackRequest, Long, Long) -> Unit,
     onClose: () -> Unit
 ) {
@@ -229,18 +245,25 @@ fun LuminaPlayerScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showTracksDialog by remember { mutableStateOf(false) }
+    var showAudioSyncDialog by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var isAudioOnlyMode by remember { mutableStateOf(false) }
+    var audioDelayMs by remember { mutableIntStateOf(0) }
+    var channelDigitBuffer by remember { mutableStateOf("") }
     var isForcedLandscape by remember { mutableStateOf(false) }
     var isLocked by remember { mutableStateOf(false) }
     var showUnlockButton by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
 
-    // Enable automatic Picture-in-Picture on phone when actively playing video
-    LaunchedEffect(isTv, isPlaying) {
-        setAutoPip(!isTv && isPlaying)
+    // Enable automatic Picture-in-Picture on phone when actively playing video (disabled in Audio-Only mode!)
+    LaunchedEffect(isTv, isPlaying, isAudioOnlyMode) {
+        setAutoPip(!isTv && isPlaying && !isAudioOnlyMode)
     }
     DisposableEffect(Unit) {
-        onDispose { setAutoPip(false) }
+        onDispose {
+            setAutoPip(false)
+            BackgroundAudioService.stop(context)
+        }
     }
     var isBuffering by remember { mutableStateOf(true) }
     var playbackEnded by remember(request.streamUrl) { mutableStateOf(false) }
@@ -350,6 +373,7 @@ fun LuminaPlayerScreen(
     }
 
     val okHttpClient = remember { XtreamClient.defaultIptvOkHttpClient() }
+    val audioSyncProcessor = remember { AudioSyncProcessor() }
     val exoPlayer = remember(context, bufferProfile) {
         val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
         val loadControl = DefaultLoadControl.Builder()
@@ -360,10 +384,103 @@ fun LuminaPlayerScreen(
                 bufferProfile.bufferForPlaybackAfterRebufferMs
             )
             .build()
-        ExoPlayer.Builder(context)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(audioSyncProcessor))
+                    .build()
+            }
+        }
+        ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(loadControl)
             .build()
+    }
+
+    // Apply real-time audio sync delay
+    LaunchedEffect(audioDelayMs) {
+        audioSyncProcessor.delayMs = audioDelayMs
+    }
+
+    // Apply preferred default audio/subtitle languages and audio-only video track toggle
+    LaunchedEffect(exoPlayer, preferredAudioLang, preferredSubtitleLang, isAudioOnlyMode) {
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, isAudioOnlyMode)
+        if (preferredAudioLang.isoCode != null) {
+            builder.setPreferredAudioLanguage(preferredAudioLang.isoCode)
+        } else {
+            builder.setPreferredAudioLanguages()
+        }
+        if (preferredSubtitleLang.isoCode != null) {
+            builder.setPreferredTextLanguage(preferredSubtitleLang.isoCode)
+        } else {
+            builder.setPreferredTextLanguages()
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
+    }
+
+    // Keep Foreground mediaPlayback service active during Background Audio-Only Mode on phone
+    LaunchedEffect(isAudioOnlyMode, request.title, nowNext.current?.title, isPlaying) {
+        if (isAudioOnlyMode && !isTv) {
+            val subtitle = nowNext.current?.title?.takeIf { it.isNotBlank() }
+                ?: request.subtitle.ifBlank { "האזנה ברקע פעילה" }
+            BackgroundAudioService.startOrUpdate(
+                context = context,
+                title = request.title,
+                subtitle = subtitle,
+                isPlaying = isPlaying
+            )
+        } else {
+            BackgroundAudioService.stop(context)
+        }
+    }
+
+    // React to Play/Pause & Stop controls tapped in the Background Audio notification
+    LaunchedEffect(exoPlayer) {
+        BackgroundAudioService.commands.collect { cmd ->
+            when (cmd) {
+                BackgroundAudioCommand.TOGGLE_PLAY_PAUSE -> {
+                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                }
+                BackgroundAudioCommand.STOP_AUDIO_MODE -> {
+                    isAudioOnlyMode = false
+                    exoPlayer.pause()
+                    BackgroundAudioService.stop(context)
+                }
+            }
+        }
+    }
+
+    // TV Numeric Channel Keypad auto-tune timer (1.3s after last digit)
+    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels) {
+        val num = channelDigitBuffer.toIntOrNull() ?: return@remember null
+        allLiveChannels.firstOrNull { it.number == num }
+            ?: allLiveChannels.getOrNull(num - 1)
+    }
+
+    LaunchedEffect(channelDigitBuffer) {
+        if (channelDigitBuffer.isNotEmpty() && isTrueLive) {
+            delay(1300L)
+            val target = matchedDigitChannel
+            channelDigitBuffer = ""
+            if (target != null && target.streamId != request.itemKey) {
+                onSelectChannel(target, allLiveChannels)
+            }
+        }
+    }
+
+    // Auto-dismiss live goal alert banner after 8s
+    LaunchedEffect(activeGoalAlert?.timestampMs) {
+        if (activeGoalAlert != null) {
+            delay(8000L)
+            onDismissGoalAlert()
+        }
     }
 
     // Bind playback listener, stream quality telemetry, and lifecycle cleanup
@@ -579,11 +696,14 @@ fun LuminaPlayerScreen(
             showMoreMenu -> showMoreMenu = false
             showBackupDialog -> showBackupDialog = false
             showTracksDialog -> showTracksDialog = false
+            showAudioSyncDialog -> showAudioSyncDialog = false
             showSleepTimerDialog -> showSleepTimerDialog = false
             showMatchStatsDrawer -> showMatchStatsDrawer = false
             showChannelDrawer -> showChannelDrawer = false
+            isAudioOnlyMode -> isAudioOnlyMode = false
             showControls && isTv -> showControls = false
             else -> {
+                BackgroundAudioService.stop(context)
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 onSaveProgress(request, pos, dur)
@@ -613,6 +733,25 @@ fun LuminaPlayerScreen(
                     return@onPreviewKeyEvent true
                 }
                 interactionCounter++
+                val typedDigit: String? = when (keyEvent.key) {
+                    Key.Zero, Key.NumPad0 -> "0"
+                    Key.One, Key.NumPad1 -> "1"
+                    Key.Two, Key.NumPad2 -> "2"
+                    Key.Three, Key.NumPad3 -> "3"
+                    Key.Four, Key.NumPad4 -> "4"
+                    Key.Five, Key.NumPad5 -> "5"
+                    Key.Six, Key.NumPad6 -> "6"
+                    Key.Seven, Key.NumPad7 -> "7"
+                    Key.Eight, Key.NumPad8 -> "8"
+                    Key.Nine, Key.NumPad9 -> "9"
+                    else -> null
+                }
+                if (typedDigit != null && isTrueLive) {
+                    if (channelDigitBuffer.length < 4) {
+                        channelDigitBuffer += typedDigit
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 when (keyEvent.key) {
                     Key.ChannelUp -> {
                         if (isTrueLive) {
@@ -645,7 +784,14 @@ fun LuminaPlayerScreen(
                         } else false
                     }
                     Key.DirectionCenter, Key.Enter -> {
-                        if (!showControls && !showChannelDrawer) {
+                        if (channelDigitBuffer.isNotEmpty() && isTrueLive) {
+                            val target = matchedDigitChannel
+                            channelDigitBuffer = ""
+                            if (target != null && target.streamId != request.itemKey) {
+                                onSelectChannel(target, allLiveChannels)
+                            }
+                            true
+                        } else if (!showControls && !showChannelDrawer) {
                             showControls = true
                             true
                         } else false
@@ -848,6 +994,319 @@ fun LuminaPlayerScreen(
             }
         }
 
+        // Audio-Only Background Listening Overlay (Phone)
+        if (isAudioOnlyMode && !isInPipMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(ObsidianCanvas, ObsidianSurface, ObsidianCanvas)
+                        )
+                    )
+                    .safeDrawingPadding()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 420.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(ObsidianSurfaceElevated.copy(alpha = 0.92f))
+                        .border(1.dp, ElectricSapphire.copy(alpha = 0.45f), RoundedCornerShape(26.dp))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(CircleShape)
+                            .background(ElectricSapphire.copy(alpha = 0.16f))
+                            .border(2.dp, ElectricSapphire.copy(alpha = 0.65f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (request.posterUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = request.posterUrl,
+                                contentDescription = request.title,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Headphones,
+                                contentDescription = "מצב האזנה ברקע",
+                                tint = ElectricSapphire,
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "מצב האזנה ברקע (מסך כבוי)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFF10B981)
+                    )
+                    Text(
+                        text = request.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = PlatinumText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val curSubtitle = nowNext.current?.title ?: request.subtitle
+                    if (curSubtitle.isNotBlank()) {
+                        Text(
+                            text = curSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SlateMutedText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "אפשר לכבות את המסך או לצאת מהאפליקציה — השמע ימשיך לנגן ברקע.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMutedText
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isTrueLive) {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.SkipPrevious,
+                                contentDescription = "ערוץ קודם",
+                                size = 50.dp,
+                                onClick = { onZapChannel(-1) }
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .luminaInteractive(
+                                    shape = CircleShape,
+                                    onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
+                                )
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "השהה" else "נגן",
+                                tint = PlatinumText,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                        if (isTrueLive) {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.SkipNext,
+                                contentDescription = "ערוץ הבא",
+                                size = 50.dp,
+                                onClick = { onZapChannel(1) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { isAudioOnlyMode = false },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ElectricSapphire,
+                                contentColor = PlatinumText
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("player_restore_video_button")
+                        ) {
+                            Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("חזור לווידאו")
+                        }
+                        Button(
+                            onClick = {
+                                isAudioOnlyMode = false
+                                BackgroundAudioService.stop(context)
+                                onClose()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ObsidianSurface,
+                                contentColor = PlatinumText
+                            )
+                        ) {
+                            Text("סגור")
+                        }
+                    }
+                }
+            }
+        }
+
+        // TV Numeric Channel Keypad OSD (e.g. "12" + channel name preview)
+        AnimatedVisibility(
+            visible = channelDigitBuffer.isNotEmpty() && isTrueLive && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .safeDrawingPadding()
+                .padding(top = 24.dp, end = 24.dp)
+        ) {
+            Surface(
+                color = ObsidianSurface.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(18.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, ElectricSapphire)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = channelDigitBuffer,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = CinemaGold
+                    )
+                    Text(
+                        text = matchedDigitChannel?.name ?: "מחפש ערוץ...",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PlatinumText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Smart Live Goal Alert Banner (only for OTHER parallel matches; active match is auto-silenced!)
+        AnimatedVisibility(
+            visible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 18.dp, start = 16.dp, end = 16.dp)
+        ) {
+            activeGoalAlert?.let { alert ->
+                val emerald = Color(0xFF10B981)
+                Surface(
+                    color = ObsidianSurface.copy(alpha = 0.95f),
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, emerald),
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .testTag("player_live_goal_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SportsSoccer,
+                                contentDescription = "שער",
+                                tint = emerald,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "שער! ${alert.scoringTeam} (${alert.scoreText})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = CinemaGold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${alert.fixture.homeTeam} - ${alert.fixture.awayTeam} • ${alert.fixture.leagueNameHe}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PlatinumText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                color = ObsidianSurfaceElevated,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .luminaInteractive(shape = CircleShape, onClick = onDismissGoalAlert)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Close, contentDescription = "סגור", tint = SlateMutedText, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = emerald.copy(alpha = 0.24f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .testTag("goal_banner_switch_button")
+                                    .luminaInteractive(
+                                        shape = RoundedCornerShape(10.dp),
+                                        unfocusedBorderColor = emerald.copy(alpha = 0.6f),
+                                        onClick = {
+                                            onDismissGoalAlert()
+                                            onOpenParallelFixture(alert.fixture)
+                                        }
+                                    )
+                            ) {
+                                Text(
+                                    text = "עבור למשחק",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PlatinumText,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                            Surface(
+                                color = ElectricSapphire.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .testTag("goal_banner_multiview_button")
+                                    .luminaInteractive(
+                                        shape = RoundedCornerShape(10.dp),
+                                        unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.6f),
+                                        onClick = {
+                                            onDismissGoalAlert()
+                                            onAddParallelToMultiView(alert.fixture)
+                                        }
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Filled.Splitscreen, contentDescription = null, tint = ElectricSapphire, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "מסך מפוצל",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PlatinumText
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Gesture Feedback HUD (Brightness / Volume / Double-Tap ±10s)
         if (!isInPipMode) {
             GestureHudOverlay(
@@ -965,9 +1424,9 @@ fun LuminaPlayerScreen(
             }
         }
 
-        // Auto-Hiding Cinema Glass HUD (completely hidden in PiP so video stays crystal clean)
+        // Auto-Hiding Cinema Glass HUD (completely hidden in PiP or Audio-Only Mode)
         AnimatedVisibility(
-            visible = showControls && !showChannelDrawer && !showMatchStatsDrawer && !showScheduleDialog && !isLocked && !isInPipMode,
+            visible = showControls && !isAudioOnlyMode && !showChannelDrawer && !showMatchStatsDrawer && !showScheduleDialog && !isLocked && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -1215,46 +1674,85 @@ fun LuminaPlayerScreen(
                         val curProg = nowNext.current
                         val nextProg = nowNext.next
 
-                        // Instant 1-Tap Previous Channel Recall + Full Schedule shortcut row
-                        if (previousChannel != null && previousChannel.streamId != request.itemKey) {
+                        // Instant 1-Tap Previous Channel Recall + 1-Tap "התחל מהתחלה" (Start Over) shortcut row
+                        val showPrevPill = previousChannel != null && previousChannel.streamId != request.itemKey
+                        val showStartOverPill = supportsCatchup && curProg != null
+                        if (showPrevPill || showStartOverPill) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Start,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    color = ObsidianSurface.copy(alpha = 0.88f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier
-                                        .testTag("player_previous_channel_recall")
-                                        .luminaInteractive(
-                                            shape = RoundedCornerShape(999.dp),
-                                            tvScale = 1.06f,
-                                            unfocusedBorderColor = CinemaGold.copy(alpha = 0.7f),
-                                            onClick = {
-                                                interactionCounter++
-                                                onSwitchPreviousChannel()
-                                            }
-                                        )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                if (showPrevPill && previousChannel != null) {
+                                    Surface(
+                                        color = ObsidianSurface.copy(alpha = 0.88f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .testTag("player_previous_channel_recall")
+                                            .luminaInteractive(
+                                                shape = RoundedCornerShape(999.dp),
+                                                tvScale = 1.06f,
+                                                unfocusedBorderColor = CinemaGold.copy(alpha = 0.7f),
+                                                onClick = {
+                                                    interactionCounter++
+                                                    onSwitchPreviousChannel()
+                                                }
+                                            )
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.History,
-                                            contentDescription = "חזרה לערוץ הקודם",
-                                            tint = CinemaGold,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "חזור אל ${previousChannel.name}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = PlatinumText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.History,
+                                                contentDescription = "חזרה לערוץ הקודם",
+                                                tint = CinemaGold,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "חזור אל ${previousChannel.name}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = PlatinumText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                if (showStartOverPill) {
+                                    Surface(
+                                        color = ObsidianSurface.copy(alpha = 0.88f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .testTag("player_start_over_pill")
+                                            .luminaInteractive(
+                                                shape = RoundedCornerShape(999.dp),
+                                                tvScale = 1.06f,
+                                                unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.75f),
+                                                onClick = {
+                                                    interactionCounter++
+                                                    onStartOverCurrentProgram()
+                                                }
+                                            )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Replay,
+                                                contentDescription = "התחל מהתחלה",
+                                                tint = ElectricSapphire,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "התחל מהתחלה",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = PlatinumText
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1535,8 +2033,11 @@ fun LuminaPlayerScreen(
                 isForcedLandscape = isForcedLandscape,
                 aspectRatioMode = aspectRatioMode,
                 supportsCatchup = supportsCatchup,
+                canStartOver = nowNext.current != null,
                 canMultiView = allLiveChannels.size >= 2,
-                canPiP = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null && !isTv,
+                canPiP = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null && !isTv && !isAudioOnlyMode,
+                isAudioOnlyMode = isAudioOnlyMode,
+                audioDelayMs = audioDelayMs,
                 backupCount = backupChannels.size,
                 sleepTimerRemainingSec = sleepTimerRemainingSec,
                 antiSpoilerMode = antiSpoilerMode,
@@ -1544,7 +2045,10 @@ fun LuminaPlayerScreen(
                 onToggleFavorite = onToggleFavorite,
                 onToggleOrientation = ::toggleOrientation,
                 onOpenTracks = { showTracksDialog = true },
+                onOpenAudioSync = { showAudioSyncDialog = true },
+                onToggleAudioOnlyMode = { isAudioOnlyMode = !isAudioOnlyMode },
                 onCycleAspectRatio = { onChangeAspectRatio(aspectRatioMode.next()) },
+                onStartOver = onStartOverCurrentProgram,
                 onOpenCatchup = onOpenCatchupArchive,
                 onOpenMultiView = onOpenMultiView,
                 onOpenBackupStreams = { showBackupDialog = true },
@@ -1588,6 +2092,15 @@ fun LuminaPlayerScreen(
                     sleepTimerRemainingSec = mins?.let { it * 60 }
                 },
                 onDismiss = { showSleepTimerDialog = false }
+            )
+        }
+
+        // AUDIO SYNC OFFSET DIALOG
+        if (showAudioSyncDialog) {
+            AudioSyncDialog(
+                audioDelayMs = audioDelayMs,
+                onChangeAudioDelayMs = { audioDelayMs = it },
+                onDismiss = { showAudioSyncDialog = false }
             )
         }
 

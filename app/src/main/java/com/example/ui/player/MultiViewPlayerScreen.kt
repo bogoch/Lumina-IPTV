@@ -101,6 +101,7 @@ fun MultiViewPlayerScreen(
     channels: List<CachedChannelEntity>,
     allChannels: List<CachedChannelEntity>,
     onReplaceChannel: (Int, CachedChannelEntity) -> Unit,
+    onChangeSlotCount: (Int) -> Unit = {},
     onPromoteToFullscreen: (CachedChannelEntity) -> Unit,
     onClose: () -> Unit
 ) {
@@ -167,45 +168,51 @@ fun MultiViewPlayerScreen(
         }
     }
 
-    val okHttpClient = remember { XtreamClient.defaultIptvOkHttpClient() }
-    val player0 = remember(context) {
-        val dsFactory = OkHttpDataSource.Factory(okHttpClient)
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
-            .build()
-    }
-    val player1 = remember(context) {
-        val dsFactory = OkHttpDataSource.Factory(okHttpClient)
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
-            .build()
-    }
-
-    DisposableEffect(player0, player1) {
-        onDispose {
-            player0.release()
-            player1.release()
+    val slotCount = channels.size.coerceIn(2, 4)
+    val isQuad = slotCount >= 4
+    LaunchedEffect(slotCount) {
+        if (activeAudioSlot >= slotCount) {
+            activeAudioSlot = 0
         }
     }
 
-    // Load stream for slot 0
-    LaunchedEffect(channels[0].streamUrl) {
-        player0.setMediaItem(MediaItem.fromUri(channels[0].streamUrl))
-        player0.prepare()
-        player0.playWhenReady = true
+    val okHttpClient = remember { XtreamClient.defaultIptvOkHttpClient() }
+    val players = remember(context) {
+        val dsFactory = OkHttpDataSource.Factory(okHttpClient)
+        List(4) {
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+                .build()
+        }
     }
 
-    // Load stream for slot 1
-    LaunchedEffect(channels[1].streamUrl) {
-        player1.setMediaItem(MediaItem.fromUri(channels[1].streamUrl))
-        player1.prepare()
-        player1.playWhenReady = true
+    DisposableEffect(players) {
+        onDispose {
+            players.forEach { it.release() }
+        }
     }
 
-    // Sync audio focus between the two panes
-    LaunchedEffect(activeAudioSlot) {
-        player0.volume = if (activeAudioSlot == 0) 1f else 0f
-        player1.volume = if (activeAudioSlot == 1) 1f else 0f
+    // Bind active streams to players 0..(slotCount-1) and stop/clear unused slots so no extra bandwidth is used
+    for (idx in 0 until 4) {
+        val streamUrl = channels.getOrNull(idx)?.streamUrl
+        LaunchedEffect(idx, streamUrl) {
+            val player = players[idx]
+            if (!streamUrl.isNullOrBlank()) {
+                player.setMediaItem(MediaItem.fromUri(streamUrl))
+                player.prepare()
+                player.playWhenReady = true
+            } else {
+                player.stop()
+                player.clearMediaItems()
+            }
+        }
+    }
+
+    // Sync audio focus across all active panes
+    LaunchedEffect(activeAudioSlot, slotCount) {
+        players.forEachIndexed { idx, p ->
+            p.volume = if (idx == activeAudioSlot && idx < slotCount) 1f else 0f
+        }
     }
 
     Column(
@@ -216,63 +223,176 @@ fun MultiViewPlayerScreen(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Compact Top Control Bar
+        // Compact Top Control Bar with 2 / 4 Screen Toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(ObsidianSurface.copy(alpha = 0.88f))
                 .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 LiveBadge()
                 Text(
-                    text = "מסך מפוצל (Multi-View)",
+                    text = "מסך מפוצל ($slotCount)",
                     style = MaterialTheme.typography.titleSmall,
-                    color = PlatinumText
-                )
-                Text(
-                    text = "• הקש על שידור להעברת השמע",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SlateMutedText,
+                    color = PlatinumText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("multiview_close_button")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Filled.Close, contentDescription = "סגור מסך מפוצל", tint = PlatinumText)
+                if (allChannels.size >= 4) {
+                    Surface(
+                        color = if (!isQuad) ElectricSapphire.copy(alpha = 0.25f) else ObsidianSurfaceElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .testTag("multiview_mode_2")
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(10.dp),
+                                unfocusedBorderColor = if (!isQuad) ElectricSapphire else ObsidianGlassBorder,
+                                onClick = { onChangeSlotCount(2) }
+                            )
+                    ) {
+                        Text(
+                            text = "2 מסכים",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PlatinumText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                    Surface(
+                        color = if (isQuad) ElectricSapphire.copy(alpha = 0.25f) else ObsidianSurfaceElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .testTag("multiview_mode_4")
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(10.dp),
+                                unfocusedBorderColor = if (isQuad) ElectricSapphire else ObsidianGlassBorder,
+                                onClick = { onChangeSlotCount(4) }
+                            )
+                    ) {
+                        Text(
+                            text = "4 מסכים",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PlatinumText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("multiview_close_button")
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "סגור מסך מפוצל", tint = PlatinumText)
+                }
             }
         }
 
-        // Responsive Dual-Pane Split View
+        // Responsive 2-Pane Split View OR 4-Pane 2x2 Grid
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
             val isWide = maxWidth > maxHeight
-            if (isWide) {
+            if (isQuad) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MultiViewPane(
+                            channel = channels[0],
+                            player = players[0],
+                            isAudioActive = activeAudioSlot == 0,
+                            slotIndex = 0,
+                            isCompact = true,
+                            onActivateAudio = { activeAudioSlot = 0 },
+                            onSwapChannel = { pickerSlot = 0 },
+                            onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                        MultiViewPane(
+                            channel = channels[1],
+                            player = players[1],
+                            isAudioActive = activeAudioSlot == 1,
+                            slotIndex = 1,
+                            isCompact = true,
+                            onActivateAudio = { activeAudioSlot = 1 },
+                            onSwapChannel = { pickerSlot = 1 },
+                            onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MultiViewPane(
+                            channel = channels[2],
+                            player = players[2],
+                            isAudioActive = activeAudioSlot == 2,
+                            slotIndex = 2,
+                            isCompact = true,
+                            onActivateAudio = { activeAudioSlot = 2 },
+                            onSwapChannel = { pickerSlot = 2 },
+                            onPromoteFullscreen = { onPromoteToFullscreen(channels[2]) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                        MultiViewPane(
+                            channel = channels[3],
+                            player = players[3],
+                            isAudioActive = activeAudioSlot == 3,
+                            slotIndex = 3,
+                            isCompact = true,
+                            onActivateAudio = { activeAudioSlot = 3 },
+                            onSwapChannel = { pickerSlot = 3 },
+                            onPromoteFullscreen = { onPromoteToFullscreen(channels[3]) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+            } else if (isWide) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MultiViewPane(
                         channel = channels[0],
-                        player = player0,
+                        player = players[0],
                         isAudioActive = activeAudioSlot == 0,
                         slotIndex = 0,
+                        isCompact = false,
                         onActivateAudio = { activeAudioSlot = 0 },
                         onSwapChannel = { pickerSlot = 0 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
@@ -282,9 +402,10 @@ fun MultiViewPlayerScreen(
                     )
                     MultiViewPane(
                         channel = channels[1],
-                        player = player1,
+                        player = players[1],
                         isAudioActive = activeAudioSlot == 1,
                         slotIndex = 1,
+                        isCompact = false,
                         onActivateAudio = { activeAudioSlot = 1 },
                         onSwapChannel = { pickerSlot = 1 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
@@ -300,9 +421,10 @@ fun MultiViewPlayerScreen(
                 ) {
                     MultiViewPane(
                         channel = channels[0],
-                        player = player0,
+                        player = players[0],
                         isAudioActive = activeAudioSlot == 0,
                         slotIndex = 0,
+                        isCompact = false,
                         onActivateAudio = { activeAudioSlot = 0 },
                         onSwapChannel = { pickerSlot = 0 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
@@ -312,9 +434,10 @@ fun MultiViewPlayerScreen(
                     )
                     MultiViewPane(
                         channel = channels[1],
-                        player = player1,
+                        player = players[1],
                         isAudioActive = activeAudioSlot == 1,
                         slotIndex = 1,
+                        isCompact = false,
                         onActivateAudio = { activeAudioSlot = 1 },
                         onSwapChannel = { pickerSlot = 1 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
@@ -327,9 +450,9 @@ fun MultiViewPlayerScreen(
         }
     }
 
-    // Channel Picker Modal for either slot
+    // Channel Picker Modal for any active slot (0..3)
     val activeSlot = pickerSlot
-    if (activeSlot != null) {
+    if (activeSlot != null && activeSlot in channels.indices) {
         MultiViewChannelPickerDialog(
             title = "בחר ערוץ למסך ${activeSlot + 1}",
             channels = allChannels,
@@ -350,6 +473,7 @@ private fun MultiViewPane(
     player: ExoPlayer,
     isAudioActive: Boolean,
     slotIndex: Int,
+    isCompact: Boolean = false,
     onActivateAudio: () -> Unit,
     onSwapChannel: () -> Unit,
     onPromoteFullscreen: () -> Unit,
@@ -374,7 +498,7 @@ private fun MultiViewPane(
         onDispose { player.removeListener(listener) }
     }
 
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(if (isCompact) 12.dp else 16.dp)
     Box(
         modifier = modifier
             .clip(shape)
@@ -406,7 +530,7 @@ private fun MultiViewPane(
             CircularProgressIndicator(
                 color = ElectricSapphire,
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(if (isCompact) 28.dp else 38.dp)
                     .align(Alignment.Center)
             )
         }
@@ -414,14 +538,14 @@ private fun MultiViewPane(
         if (hasError) {
             Surface(
                 color = ObsidianSurface.copy(alpha = 0.9f),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 Text(
                     text = "שגיאה בטעינת ${channel.name}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = PlatinumText,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
         }
@@ -437,36 +561,38 @@ private fun MultiViewPane(
                         1f to ObsidianCanvas.copy(alpha = 0.94f)
                     )
                 )
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = if (isCompact) 6.dp else 10.dp, vertical = if (isCompact) 5.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 8.dp)
         ) {
             Icon(
                 imageVector = if (isAudioActive) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                 contentDescription = if (isAudioActive) "שמע פעיל" else "מושתק",
                 tint = if (isAudioActive) CinemaGold else SlateMutedText,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(if (isCompact) 16.dp else 20.dp)
             )
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = channel.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = if (isCompact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleSmall,
                     color = PlatinumText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = if (isAudioActive) "שמע פעיל" else "מושתק • הקש לשמע",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isAudioActive) ElectricSapphire else SlateMutedText
-                )
+                if (!isCompact) {
+                    Text(
+                        text = if (isAudioActive) "שמע פעיל" else "מושתק • הקש לשמע",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isAudioActive) ElectricSapphire else SlateMutedText
+                    )
+                }
             }
 
             PlayerHudIconButton(
                 icon = Icons.Filled.SwapHoriz,
                 contentDescription = "החלף ערוץ",
-                size = 42.dp,
+                size = if (isCompact) 34.dp else 42.dp,
                 testTag = "multiview_swap_$slotIndex",
                 onClick = onSwapChannel
             )
@@ -474,7 +600,7 @@ private fun MultiViewPane(
             PlayerHudIconButton(
                 icon = Icons.Filled.Fullscreen,
                 contentDescription = "מסך מלא",
-                size = 42.dp,
+                size = if (isCompact) 34.dp else 42.dp,
                 testTag = "multiview_fullscreen_$slotIndex",
                 onClick = onPromoteFullscreen
             )

@@ -73,6 +73,7 @@ import com.example.data.iptv.XtreamAccountInfo
 import com.example.data.local.AutoSyncInterval
 import com.example.data.local.BufferProfile
 import com.example.data.local.DisplayModePreference
+import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
 import com.example.data.local.SubtitleStylePrefs
@@ -151,7 +152,11 @@ fun SettingsScreen(
     autoIsraeliEpg: Boolean = true,
     lastEpgSources: String = "",
     onToggleHebrewChannelNames: (Boolean) -> Unit = {},
-    onToggleAutoIsraeliEpg: (Boolean) -> Unit = {}
+    onToggleAutoIsraeliEpg: (Boolean) -> Unit = {},
+    preferredAudioLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
+    preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
+    onChangePreferredAudioLang: (PreferredLanguagePref) -> Unit = {},
+    onChangePreferredSubtitleLang: (PreferredLanguagePref) -> Unit = {}
 ) {
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
@@ -558,12 +563,53 @@ fun SettingsScreen(
             }
         }
 
-        // 1e. Subtitle Styling with Live Preview
+        // 1e. Subtitle Styling & Preferred Audio/Subtitle Languages
         item(key = "settings_subtitles") {
             SettingsSectionCard(
-                title = "עיצוב כתוביות",
-                subtitle = "התאם גודל, צבע ורקע לקריאה נוחה בטלפון ובמסך טלוויזיה גדול"
+                title = "שפת שמע, כתוביות ועיצוב",
+                subtitle = "בחר שפת ברירת מחדל לסרטים וסדרות והתאם את עיצוב הכתוביות"
             ) {
+                Text(
+                    text = "שפת שמע מועדפת (ברירת מחדל)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = PlatinumText
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PreferredLanguagePref.entries.forEach { lang ->
+                        LuminaFilterPill(
+                            label = lang.labelHe,
+                            selected = preferredAudioLang == lang,
+                            onClick = { onChangePreferredAudioLang(lang) },
+                            testTag = "pref_audio_lang_${lang.name.lowercase()}"
+                        )
+                    }
+                }
+
+                Text(
+                    text = "שפת כתוביות מועדפת (ברירת מחדל)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = PlatinumText
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PreferredLanguagePref.entries.forEach { lang ->
+                        LuminaFilterPill(
+                            label = lang.labelHe,
+                            selected = preferredSubtitleLang == lang,
+                            accentGold = lang == PreferredLanguagePref.HEBREW,
+                            onClick = { onChangePreferredSubtitleLang(lang) },
+                            testTag = "pref_sub_lang_${lang.name.lowercase()}"
+                        )
+                    }
+                }
+
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

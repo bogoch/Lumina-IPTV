@@ -33,11 +33,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.SportsSoccer
@@ -823,8 +826,11 @@ fun PlayerMoreOptionsDialog(
     isForcedLandscape: Boolean,
     aspectRatioMode: AspectRatioMode,
     supportsCatchup: Boolean,
+    canStartOver: Boolean = false,
     canMultiView: Boolean,
     canPiP: Boolean,
+    isAudioOnlyMode: Boolean = false,
+    audioDelayMs: Int = 0,
     backupCount: Int,
     sleepTimerRemainingSec: Int?,
     antiSpoilerMode: Boolean = false,
@@ -832,7 +838,10 @@ fun PlayerMoreOptionsDialog(
     onToggleFavorite: () -> Unit,
     onToggleOrientation: () -> Unit,
     onOpenTracks: () -> Unit,
+    onOpenAudioSync: () -> Unit = {},
+    onToggleAudioOnlyMode: () -> Unit = {},
     onCycleAspectRatio: () -> Unit,
+    onStartOver: () -> Unit = {},
     onOpenCatchup: () -> Unit,
     onOpenMultiView: () -> Unit,
     onOpenBackupStreams: () -> Unit,
@@ -919,6 +928,22 @@ fun PlayerMoreOptionsDialog(
                         onClick = { onDismiss(); onOpenTracks() }
                     )
                     MoreOptionTile(
+                        icon = Icons.Filled.GraphicEq,
+                        label = if (audioDelayMs > 0) "סנכרון שמע (+${audioDelayMs} מ״ש)" else "תיקון סנכרון שמע",
+                        tint = if (audioDelayMs > 0) CinemaGold else PlatinumText,
+                        modifier = tileMod.testTag("player_more_audio_sync"),
+                        onClick = { onDismiss(); onOpenAudioSync() }
+                    )
+                    if (!isTv) {
+                        MoreOptionTile(
+                            icon = Icons.Filled.Headphones,
+                            label = if (isAudioOnlyMode) "חזור לווידאו" else "שמע ברקע (מסך כבוי)",
+                            tint = if (isAudioOnlyMode) HudEmerald else ElectricSapphire,
+                            modifier = tileMod.testTag("player_more_audio_only"),
+                            onClick = { onDismiss(); onToggleAudioOnlyMode() }
+                        )
+                    }
+                    MoreOptionTile(
                         icon = Icons.Filled.AspectRatio,
                         label = "יחס מסך: ${aspectRatioMode.labelHe}",
                         modifier = tileMod,
@@ -938,6 +963,15 @@ fun PlayerMoreOptionsDialog(
                             tint = HudEmerald,
                             modifier = tileMod,
                             onClick = { onDismiss(); onOpenBackupStreams() }
+                        )
+                    }
+                    if (isTrueLive && supportsCatchup && canStartOver) {
+                        MoreOptionTile(
+                            icon = Icons.Filled.Replay,
+                            label = "התחל מהתחלה",
+                            tint = CinemaGold,
+                            modifier = tileMod.testTag("player_more_start_over"),
+                            onClick = { onDismiss(); onStartOver() }
                         )
                     }
                     if (isTrueLive && supportsCatchup) {

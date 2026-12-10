@@ -124,6 +124,54 @@ data class SubtitleStylePrefs(
     val darkBackground: Boolean = true
 )
 
+enum class PreferredLanguagePref(val labelHe: String, val isoCode: String?) {
+    AUTO("אוטומטי", null),
+    HEBREW("עברית", "he"),
+    ENGLISH("אנגלית", "en");
+
+    companion object {
+        fun fromRaw(raw: String?): PreferredLanguagePref =
+            entries.firstOrNull { it.name == raw } ?: AUTO
+    }
+}
+
+data class ScheduledReminderRecord(
+    val key: String,
+    val streamId: String,
+    val channelName: String,
+    val programTitle: String,
+    val startTimeMs: Long
+) {
+    val isFootballFixture: Boolean
+        get() = streamId.startsWith("fix_")
+
+    fun serialize(): String {
+        fun esc(s: String): String = s.replace("|", "/").replace("\n", " ").trim()
+        return listOf(
+            esc(key),
+            esc(streamId),
+            esc(channelName),
+            esc(programTitle),
+            startTimeMs.toString()
+        ).joinToString("|")
+    }
+
+    companion object {
+        fun deserialize(raw: String): ScheduledReminderRecord? {
+            val parts = raw.split("|")
+            if (parts.size < 5) return null
+            val startMs = parts[4].toLongOrNull() ?: return null
+            return ScheduledReminderRecord(
+                key = parts[0],
+                streamId = parts[1],
+                channelName = parts[2],
+                programTitle = parts[3],
+                startTimeMs = startMs
+            )
+        }
+    }
+}
+
 class PreferencesRepository(private val context: Context) {
     private val keyDisplayMode = stringPreferencesKey("display_mode")
     private val keyAspectRatio = stringPreferencesKey("aspect_ratio")
@@ -155,6 +203,9 @@ class PreferencesRepository(private val context: Context) {
     private val keyLastEpgSources = stringPreferencesKey("last_epg_sources")
     private val keyEpgParserVersion = intPreferencesKey("epg_parser_version")
     private val keyFavoriteChannelOrder = stringPreferencesKey("favorite_channel_order")
+    private val keyPreferredAudioLang = stringPreferencesKey("preferred_audio_lang")
+    private val keyPreferredSubtitleLang = stringPreferencesKey("preferred_subtitle_lang")
+    private val keyScheduledReminderEntries = stringSetPreferencesKey("scheduled_reminder_entries")
 
     val displayMode: Flow<DisplayModePreference> = context.luminaDataStore.data.map { prefs ->
         DisplayModePreference.fromRaw(prefs[keyDisplayMode])
@@ -258,6 +309,22 @@ class PreferencesRepository(private val context: Context) {
         else raw.split(',').map { it.trim() }.filter { it.isNotBlank() }
     }
 
+    val preferredAudioLanguage: Flow<PreferredLanguagePref> = context.luminaDataStore.data.map { prefs ->
+        PreferredLanguagePref.fromRaw(prefs[keyPreferredAudioLang])
+    }
+
+    val preferredSubtitleLanguage: Flow<PreferredLanguagePref> = context.luminaDataStore.data.map { prefs ->
+        PreferredLanguagePref.fromRaw(prefs[keyPreferredSubtitleLang])
+    }
+
+    val scheduledReminderRecords: Flow<List<ScheduledReminderRecord>> = context.luminaDataStore.data.map { prefs ->
+        val rawEntries = prefs[keyScheduledReminderEntries].orEmpty()
+        val cutoff = System.currentTimeMillis() - 2 * 3_600_000L
+        rawEntries.mapNotNull { ScheduledReminderRecord.deserialize(it) }
+            .filter { it.startTimeMs >= cutoff }
+            .sortedBy { it.startTimeMs }
+    }
+
     fun isOnWifiOrEthernet(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return true
@@ -337,9 +404,22 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun addScheduledReminder(record: ScheduledReminderRecord) {
+        context.luminaDataStore.edit { prefs ->
+            prefs[keyScheduledReminders] = (prefs[keyScheduledReminders] ?: emptySet()) + record.key
+            val existing = (prefs[keyScheduledReminderEntries] ?: emptySet())
+                .filterNot { it.startsWith("${record.key}|") }
+                .toSet()
+            prefs[keyScheduledReminderEntries] = existing + record.serialize()
+        }
+    }
+
     suspend fun removeScheduledReminderKey(key: String) {
         context.luminaDataStore.edit { prefs ->
             prefs[keyScheduledReminders] = (prefs[keyScheduledReminders] ?: emptySet()) - key
+            prefs[keyScheduledReminderEntries] = (prefs[keyScheduledReminderEntries] ?: emptySet())
+                .filterNot { it.startsWith("$key|") }
+                .toSet()
         }
     }
 
@@ -392,5 +472,13 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { prefs ->
             prefs[keyFavoriteChannelOrder] = order.distinct().joinToString(",")
         }
+    }
+
+    suspend fun setPreferredAudioLanguage(lang: PreferredLanguagePref) {
+        context.luminaDataStore.edit { it[keyPreferredAudioLang] = lang.name }
+    }
+
+    suspend fun setPreferredSubtitleLanguage(lang: PreferredLanguagePref) {
+        context.luminaDataStore.edit { it[keyPreferredSubtitleLang] = lang.name }
     }
 }

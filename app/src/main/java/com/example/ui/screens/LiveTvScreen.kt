@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.SportsSoccer
@@ -111,6 +112,8 @@ fun LiveTvScreen(
     onOpenChannelSchedule: (CachedChannelEntity) -> Unit = {},
     onOpenChannelQuickActions: (CachedChannelEntity) -> Unit = {},
     onOpenFootballCenter: () -> Unit = {},
+    scheduledRemindersCount: Int = 0,
+    onOpenMyReminders: () -> Unit = {},
     onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> }
 ) {
     if (activePlaylist == null) {
@@ -171,6 +174,18 @@ fun LiveTvScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                IconButton(
+                    onClick = onOpenMyReminders,
+                    modifier = Modifier
+                        .testTag("live_my_reminders_button")
+                        .size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsActive,
+                        contentDescription = "התזכורות שלי",
+                        tint = if (scheduledRemindersCount > 0) CinemaGold else SlateMutedText
+                    )
+                }
                 IconButton(
                     onClick = onOpenFootballCenter,
                     modifier = Modifier

@@ -30,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -105,6 +107,7 @@ fun MoviesScreen(
     categories: List<String>,
     favoriteKeys: Set<String>,
     watchedMovieKeys: Set<String> = emptySet(),
+    watchlistKeys: Set<String> = emptySet(),
     onAddProvider: () -> Unit,
     onOpenCategoryManager: () -> Unit,
     onOpenMovie: (CachedVodEntity) -> Unit
@@ -118,15 +121,30 @@ fun MoviesScreen(
     val hPad = if (isTv) 32.dp else 16.dp
     var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
     var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
+    var watchlistOnly by remember(activePlaylist.id) { mutableStateOf(false) }
+    var unwatchedOnly by remember(activePlaylist.id) { mutableStateOf(false) }
     var sortOption by remember { mutableStateOf(MovieSortOption.RECENT) }
 
-    val filtered = remember(movies, selectedCategory, favoritesOnly, favoriteKeys, sortOption) {
+    val filtered = remember(
+        movies,
+        selectedCategory,
+        favoritesOnly,
+        watchlistOnly,
+        unwatchedOnly,
+        favoriteKeys,
+        watchlistKeys,
+        watchedMovieKeys,
+        sortOption
+    ) {
         val base = movies.filter { m ->
-            when {
+            val catMatch = when {
+                watchlistOnly -> favoriteCompositeKey(MediaContentType.MOVIE, m.streamId) in watchlistKeys
                 favoritesOnly -> favoriteCompositeKey(MediaContentType.MOVIE, m.streamId) in favoriteKeys
                 selectedCategory != null -> m.categoryName == selectedCategory
                 else -> true
             }
+            val watchedMatch = !unwatchedOnly || m.streamId !in watchedMovieKeys
+            catMatch && watchedMatch
         }
         when (sortOption) {
             MovieSortOption.RECENT -> base.sortedByDescending { it.addedTimestamp }
@@ -165,19 +183,42 @@ fun MoviesScreen(
             }
         }
 
-        // Sort Pills Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = hPad, vertical = 2.dp),
+        // Smart Sort, Unwatched & Watchlist Pills Row
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = hPad, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MovieSortOption.entries.forEach { opt ->
+            items(MovieSortOption.entries) { opt ->
                 LuminaFilterPill(
                     label = opt.label,
                     selected = sortOption == opt,
                     onClick = { sortOption = opt },
                     testTag = "movies_sort_${opt.name.lowercase()}"
+                )
+            }
+            item(key = "movies_filter_unwatched") {
+                LuminaFilterPill(
+                    label = "טרם נצפו",
+                    selected = unwatchedOnly,
+                    accentGold = true,
+                    onClick = { unwatchedOnly = !unwatchedOnly },
+                    testTag = "movies_filter_unwatched"
+                )
+            }
+            item(key = "movies_filter_watchlist") {
+                LuminaFilterPill(
+                    label = "לצפייה מאוחר יותר",
+                    selected = watchlistOnly,
+                    accentGold = true,
+                    onClick = {
+                        watchlistOnly = !watchlistOnly
+                        if (watchlistOnly) {
+                            favoritesOnly = false
+                            selectedCategory = null
+                        }
+                    },
+                    testTag = "movies_filter_watchlist"
                 )
             }
         }
@@ -186,18 +227,24 @@ fun MoviesScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             favoritesSelected = favoritesOnly,
-            onSelectAll = { selectedCategory = null; favoritesOnly = false },
-            onSelectFavorites = { favoritesOnly = true; selectedCategory = null },
-            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false }
+            onSelectAll = { selectedCategory = null; favoritesOnly = false; watchlistOnly = false },
+            onSelectFavorites = { favoritesOnly = true; selectedCategory = null; watchlistOnly = false },
+            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; watchlistOnly = false }
         )
 
         if (filtered.isEmpty()) {
             SimpleEmptyState(
-                title = if (favoritesOnly) "אין עדיין סרטים מועדפים" else "אין סרטים להצגה",
-                description = if (favoritesOnly) {
-                    "פתח כל סרט ולחץ על סמל הלב כדי לשמור אותו למועדפים."
-                } else {
-                    "אם ספק ה-IPTV שלך כולל ספריית VOD, רענן את הקטלוג בהגדרות."
+                title = when {
+                    watchlistOnly -> "רשימת הצפייה מאוחר יותר ריקה"
+                    favoritesOnly -> "אין עדיין סרטים מועדפים"
+                    unwatchedOnly -> "צפית בכל הסרטים בקטגוריה זו"
+                    else -> "אין סרטים להצגה"
+                },
+                description = when {
+                    watchlistOnly -> "פתח כל סרט ולחץ על סמל הסימנייה כדי לשמור אותו לצפייה מאוחר יותר."
+                    favoritesOnly -> "פתח כל סרט ולחץ על סמל הלב כדי לשמור אותו למועדפים."
+                    unwatchedOnly -> "בטל את המסנן \"טרם נצפו\" כדי לראות גם סרטים שכבר צפית בהם."
+                    else -> "אם ספק ה-IPTV שלך כולל ספריית VOD, רענן את הקטלוג בהגדרות."
                 }
             )
             return
@@ -236,6 +283,7 @@ fun SeriesScreen(
     seriesList: List<CachedSeriesEntity>,
     categories: List<String>,
     favoriteKeys: Set<String>,
+    watchlistKeys: Set<String> = emptySet(),
     onAddProvider: () -> Unit,
     onOpenCategoryManager: () -> Unit,
     onOpenSeries: (CachedSeriesEntity) -> Unit
@@ -249,11 +297,13 @@ fun SeriesScreen(
     val hPad = if (isTv) 32.dp else 16.dp
     var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
     var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
+    var watchlistOnly by remember(activePlaylist.id) { mutableStateOf(false) }
     var sortOption by remember { mutableStateOf(SeriesSortOption.ALPHA) }
 
-    val filtered = remember(seriesList, selectedCategory, favoritesOnly, favoriteKeys, sortOption) {
+    val filtered = remember(seriesList, selectedCategory, favoritesOnly, watchlistOnly, favoriteKeys, watchlistKeys, sortOption) {
         val base = seriesList.filter { s ->
             when {
+                watchlistOnly -> favoriteCompositeKey(MediaContentType.SERIES, s.seriesId) in watchlistKeys
                 favoritesOnly -> favoriteCompositeKey(MediaContentType.SERIES, s.seriesId) in favoriteKeys
                 selectedCategory != null -> s.categoryName == selectedCategory
                 else -> true
@@ -296,19 +346,33 @@ fun SeriesScreen(
             }
         }
 
-        // Sort Pills Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = hPad, vertical = 2.dp),
+        // Smart Sort & Watchlist Pills Row
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = hPad, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SeriesSortOption.entries.forEach { opt ->
+            items(SeriesSortOption.entries) { opt ->
                 LuminaFilterPill(
                     label = opt.label,
                     selected = sortOption == opt,
                     onClick = { sortOption = opt },
                     testTag = "series_sort_${opt.name.lowercase()}"
+                )
+            }
+            item(key = "series_filter_watchlist") {
+                LuminaFilterPill(
+                    label = "לצפייה מאוחר יותר",
+                    selected = watchlistOnly,
+                    accentGold = true,
+                    onClick = {
+                        watchlistOnly = !watchlistOnly
+                        if (watchlistOnly) {
+                            favoritesOnly = false
+                            selectedCategory = null
+                        }
+                    },
+                    testTag = "series_filter_watchlist"
                 )
             }
         }
@@ -317,18 +381,22 @@ fun SeriesScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             favoritesSelected = favoritesOnly,
-            onSelectAll = { selectedCategory = null; favoritesOnly = false },
-            onSelectFavorites = { favoritesOnly = true; selectedCategory = null },
-            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false }
+            onSelectAll = { selectedCategory = null; favoritesOnly = false; watchlistOnly = false },
+            onSelectFavorites = { favoritesOnly = true; selectedCategory = null; watchlistOnly = false },
+            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; watchlistOnly = false }
         )
 
         if (filtered.isEmpty()) {
             SimpleEmptyState(
-                title = if (favoritesOnly) "אין עדיין סדרות מועדפות" else "אין סדרות להצגה",
-                description = if (favoritesOnly) {
-                    "פתח כל סדרה ולחץ על סמל הלב כדי לשמור אותה למועדפים."
-                } else {
-                    "אם ספק ה-IPTV שלך כולל סדרות, רענן את הקטלוג בהגדרות."
+                title = when {
+                    watchlistOnly -> "אין סדרות ברשימת הצפייה מאוחר יותר"
+                    favoritesOnly -> "אין עדיין סדרות מועדפות"
+                    else -> "אין סדרות להצגה"
+                },
+                description = when {
+                    watchlistOnly -> "פתח כל סדרה ולחץ על סמל הסימנייה כדי לשמור אותה לצפייה מאוחר יותר."
+                    favoritesOnly -> "פתח כל סדרה ולחץ על סמל הלב כדי לשמור אותה למועדפים."
+                    else -> "אם ספק ה-IPTV שלך כולל סדרות, רענן את הקטלוג בהגדרות."
                 }
             )
             return
@@ -365,6 +433,7 @@ fun DetailOverlayScreen(
     state: DetailOverlayState,
     watchHistory: List<WatchProgress>,
     favoriteKeys: Set<String>,
+    watchlistKeys: Set<String> = emptySet(),
     watchedMovieKeys: Set<String> = emptySet(),
     watchedEpisodeKeys: Set<String> = emptySet(),
     onBack: () -> Unit,
@@ -372,6 +441,8 @@ fun DetailOverlayScreen(
     onPlayEpisode: (CachedSeriesEntity, SeriesEpisode, Map<Int, List<SeriesEpisode>>) -> Unit,
     onToggleMovieFavorite: (CachedVodEntity) -> Unit,
     onToggleSeriesFavorite: (CachedSeriesEntity) -> Unit,
+    onToggleMovieWatchlist: (CachedVodEntity) -> Unit = {},
+    onToggleSeriesWatchlist: (CachedSeriesEntity) -> Unit = {},
     onToggleMovieWatched: (CachedVodEntity) -> Unit = {},
     onToggleEpisodeWatched: (CachedSeriesEntity, SeriesEpisode) -> Unit = { _, _ -> }
 ) {
@@ -415,10 +486,12 @@ fun DetailOverlayScreen(
                         it.contentType == MediaContentType.MOVIE.name && it.itemKey == state.vod.streamId
                     },
                     isFav = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in favoriteKeys,
+                    isInWatchlist = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in watchlistKeys,
                     isWatched = state.vod.streamId in watchedMovieKeys,
                     onBack = onBack,
                     onPlay = { resumeMs -> onPlayMovie(state.vod, resumeMs) },
                     onToggleFav = { onToggleMovieFavorite(state.vod) },
+                    onToggleWatchlist = { onToggleMovieWatchlist(state.vod) },
                     onToggleWatched = { onToggleMovieWatched(state.vod) }
                 )
             }
@@ -429,9 +502,11 @@ fun DetailOverlayScreen(
                     watchHistory = watchHistory,
                     watchedEpisodeKeys = watchedEpisodeKeys,
                     isFav = favoriteCompositeKey(MediaContentType.SERIES, state.series.seriesId) in favoriteKeys,
+                    isInWatchlist = favoriteCompositeKey(MediaContentType.SERIES, state.series.seriesId) in watchlistKeys,
                     onBack = onBack,
                     onPlayEpisode = { ep -> onPlayEpisode(state.series, ep, state.details.seasons) },
                     onToggleFav = { onToggleSeriesFavorite(state.series) },
+                    onToggleWatchlist = { onToggleSeriesWatchlist(state.series) },
                     onToggleEpisodeWatched = { ep -> onToggleEpisodeWatched(state.series, ep) }
                 )
             }
@@ -446,10 +521,12 @@ private fun MovieDetailContent(
     details: VodDetails,
     savedProgress: WatchProgress?,
     isFav: Boolean,
+    isInWatchlist: Boolean,
     isWatched: Boolean,
     onBack: () -> Unit,
     onPlay: (Long?) -> Unit,
     onToggleFav: () -> Unit,
+    onToggleWatchlist: () -> Unit,
     onToggleWatched: () -> Unit
 ) {
     val isTv = LocalIsTvMode.current
@@ -546,6 +623,38 @@ private fun MovieDetailContent(
                         )
                     }
 
+                    Box(
+                        modifier = Modifier
+                            .testTag("movie_detail_watchlist_button")
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(14.dp),
+                                tvScale = 1.06f,
+                                unfocusedBorderColor = if (isInWatchlist) CinemaGold else ObsidianGlassBorder,
+                                onClick = onToggleWatchlist
+                            )
+                            .background(
+                                if (isInWatchlist) CinemaGold.copy(alpha = 0.16f) else ObsidianSurfaceElevated
+                            )
+                            .padding(horizontal = 14.dp, vertical = 13.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isInWatchlist) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = "לצפייה מאוחר יותר",
+                                tint = if (isInWatchlist) CinemaGold else PlatinumText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = if (isInWatchlist) "ברשימת הצפייה" else "לצפייה מאוחר יותר",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isInWatchlist) CinemaGold else PlatinumText
+                            )
+                        }
+                    }
+
                     val watchedEmerald = Color(0xFF10B981)
                     Box(
                         modifier = Modifier
@@ -608,6 +717,7 @@ private fun MovieDetailContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SeriesDetailContent(
     series: CachedSeriesEntity,
@@ -615,9 +725,11 @@ private fun SeriesDetailContent(
     watchHistory: List<WatchProgress>,
     watchedEpisodeKeys: Set<String>,
     isFav: Boolean,
+    isInWatchlist: Boolean,
     onBack: () -> Unit,
     onPlayEpisode: (SeriesEpisode) -> Unit,
     onToggleFav: () -> Unit,
+    onToggleWatchlist: () -> Unit,
     onToggleEpisodeWatched: (SeriesEpisode) -> Unit
 ) {
     val isTv = LocalIsTvMode.current
@@ -652,9 +764,9 @@ private fun SeriesDetailContent(
                 modifier = Modifier.padding(horizontal = hPad),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val firstEp = episodes.firstOrNull()
                     if (firstEp != null) {
@@ -699,6 +811,38 @@ private fun SeriesDetailContent(
                             contentDescription = "מועדפים",
                             tint = if (isFav) CinemaGold else PlatinumText
                         )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .testTag("series_detail_watchlist_button")
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(14.dp),
+                                tvScale = 1.06f,
+                                unfocusedBorderColor = if (isInWatchlist) CinemaGold else ObsidianGlassBorder,
+                                onClick = onToggleWatchlist
+                            )
+                            .background(
+                                if (isInWatchlist) CinemaGold.copy(alpha = 0.16f) else ObsidianSurfaceElevated
+                            )
+                            .padding(horizontal = 14.dp, vertical = 13.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isInWatchlist) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = "לצפייה מאוחר יותר",
+                                tint = if (isInWatchlist) CinemaGold else PlatinumText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = if (isInWatchlist) "ברשימת הצפייה" else "לצפייה מאוחר יותר",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isInWatchlist) CinemaGold else PlatinumText
+                            )
+                        }
                     }
                 }
 
