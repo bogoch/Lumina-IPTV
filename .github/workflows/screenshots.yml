@@ -67,6 +67,13 @@ jobs:
           path: app/build/screenshots/*.png
           if-no-files-found: warn
 
+      - name: Print test failures
+        if: failure()
+        run: |
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+            grep -A40 "<failure" "$f" | head -60 || true
+          done
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v4
