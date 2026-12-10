@@ -12,10 +12,10 @@ Android IPTV player for phone, tablet and Android TV. Hebrew (RTL) UI. Personal 
 - `app/src/main/java/com/example/`
   - `MainActivity.kt`
   - `viewmodel/LuminaViewModel.kt`: single large ViewModel (~2.2k lines), most app state lives here
-  - `data/`: `iptv/` (Xtream client, M3U, XMLTV EPG parser, catalog), `cloud/` (Firestore sync), `local/` (Room, DataStore), `football/` (ESPN data)
+  - `data/`: `iptv/` (Xtream client, M3U, XMLTV EPG parser, catalog), `cloud/` (Firestore sync), `local/` (Room, DataStore), `football/` (ESPN data), `update/` (in-app updates from GitHub Releases)
   - `ui/`: `screens/`, `player/`, `providers/`, `components/`, `auth/`, `LuminaAppShell.kt`
 - `firestore.rules` + `firestore.test.js`: Firestore security rules and their tests
-- `.github/workflows/build-apk.yml`: builds the debug APK on every PR and on push to main; publishes a GitHub Release only on push to main
+- `.github/workflows/build-apk.yml`: builds the debug APK on every PR and on push to main; publishes a GitHub Release only on push to main (versionCode = 100 + run number; the app offers each Release as an update)
 - `.github/workflows/setup-signing-key.yml`: one-off, creates the permanent signing key
 
 ## Do not change
