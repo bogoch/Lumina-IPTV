@@ -1,0 +1,65 @@
+name: Create permanent signing key
+
+# Run this ONCE (Actions tab > "Create permanent signing key" > Run workflow).
+# It creates a new signing key, shows its SHA-1 / SHA-256 fingerprints in the run summary,
+# and uploads the key as a base64 text file (artifact kept for 1 day).
+# Then: copy the file contents into the repo secret DEBUG_KEYSTORE_BASE64,
+# and add both fingerprints to the Android app in Firebase.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create-key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Generate keystore
+        run: |
+          # Alias and passwords must match signingConfigs.debugConfig in app/build.gradle.kts.
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Lumina TV,O=Lumina TV,C=IL"
+          base64 -w 0 debug.keystore > debug.keystore.base64.txt
+
+          SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E '^\s*SHA1:' | sed -E 's/.*SHA1: *//')
+          SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E '^\s*SHA256:' | sed -E 's/.*SHA256: *//')
+          {
+            echo "## Permanent signing key created"
+            echo ""
+            echo "Add BOTH fingerprints in Firebase > Project settings > Android app com.aistudio.luminatv.xqpkzm > Add fingerprint:"
+            echo ""
+            echo "**SHA-1**"
+            echo '```'
+            echo "$SHA1"
+            echo '```'
+            echo "**SHA-256**"
+            echo '```'
+            echo "$SHA256"
+            echo '```'
+            echo ""
+            echo "Then download the artifact **permanent-signing-key-base64**, open the .txt file inside, and paste its full contents into a new repository secret named **DEBUG_KEYSTORE_BASE64**."
+            echo ""
+            echo "Keep a copy of that file somewhere safe (for example a password manager). If it is lost, installed apps can no longer be updated in place."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload key (base64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: permanent-signing-key-base64
+          path: debug.keystore.base64.txt
+          retention-days: 1
