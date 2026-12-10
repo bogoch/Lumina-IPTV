@@ -15,6 +15,12 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.PreferencesRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MatchReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -95,8 +101,10 @@ object MatchReminderManager {
     }
 
     /**
-     * Schedules a Play-compliant local reminder using setAndAllowWhileIdle (requires zero
-     * restricted SCHEDULE_EXACT_ALARM permission).
+     * Schedules a reminder 5 minutes before [startTimeMs]. Uses an exact alarm when the app may
+     * (USE_EXACT_ALARM / SCHEDULE_EXACT_ALARM), so the reminder isn't delayed by Doze; otherwise
+     * falls back to an inexact alarm. Alarms are lost on reboot and force-stop, so
+     * [rescheduleAll] re-creates them from the saved reminder list.
      */
     fun scheduleReminder(
         context: Context,
@@ -127,8 +135,37 @@ object MatchReminderManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        val scheduledExact = canExact && runCatching {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+        }.isSuccess
+        if (!scheduledExact) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+        }
         return true
+    }
+
+    /**
+     * Re-creates the alarms of all saved reminders that haven't started yet. Called after boot,
+     * after an app update and on app start (a force-stop also clears alarms). Scheduling is
+     * idempotent: the same reminder key maps to the same PendingIntent.
+     */
+    suspend fun rescheduleAll(context: Context): Int {
+        val appContext = context.applicationContext
+        val records = PreferencesRepository(appContext).scheduledReminderRecords.first()
+        val now = System.currentTimeMillis()
+        var count = 0
+        records.filter { it.startTimeMs > now }.forEach { record ->
+            val ok = scheduleReminder(
+                context = appContext,
+                channelName = record.channelName,
+                programTitle = record.programTitle,
+                streamId = record.streamId,
+                startTimeMs = record.startTimeMs
+            )
+            if (ok) count++
+        }
+        return count
     }
 
     fun cancelReminder(context: Context, reminderKey: String) {
@@ -144,6 +181,31 @@ object MatchReminderManager {
         if (pendingIntent != null) {
             alarmManager.cancel(pendingIntent)
             pendingIntent.cancel()
+        }
+    }
+}
+
+/** Restores reminder alarms after a reboot, an app update or a clock/time-zone change. */
+class ReminderRestoreReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_LOCKED_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            "android.intent.action.QUICKBOOT_POWERON" -> Unit
+            else -> return
+        }
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                MatchReminderManager.rescheduleAll(context)
+            } catch (_: Exception) {
+                // Locked boot: preferences aren't readable until unlock; BOOT_COMPLETED follows.
+            } finally {
+                pending.finish()
+            }
         }
     }
 }

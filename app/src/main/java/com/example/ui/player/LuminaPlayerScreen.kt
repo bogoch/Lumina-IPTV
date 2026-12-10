@@ -530,7 +530,12 @@ fun LuminaPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (latestIsTrueLive && latestAutoReconnect && reconnectAttempts < 4) {
+                // Network drops and stalls are retried for as long as the viewer stays on the
+                // channel. Errors that won't fix themselves (stream gone, no access, unplayable
+                // format) get a few tries, then show the error.
+                val permanent = error.errorCode in PERMANENT_STREAM_ERRORS
+                val maxAttempts = if (permanent) 3 else Int.MAX_VALUE
+                if (latestIsTrueLive && latestAutoReconnect && reconnectAttempts < maxAttempts) {
                     reconnectAttempts += 1
                     isReconnecting = true
                     isBuffering = true
@@ -552,11 +557,21 @@ fun LuminaPlayerScreen(
         }
     }
 
+    PlayerMediaSession(player = exoPlayer, sessionId = "lumina_player")
+
+    PauseWhenBackgrounded(
+        players = remember(exoPlayer) { listOf(exoPlayer) },
+        isLive = isTrueLive,
+        keepPlayingInBackground = { isAudioOnlyMode }
+    )
+
     // Silent Auto-Reconnect loop for live stream hiccups
     LaunchedEffect(isReconnecting, reconnectAttempts, request.streamUrl) {
-        if (isReconnecting && reconnectAttempts in 1..4) {
-            delay(reconnectAttempts * 1500L)
+        if (isReconnecting && reconnectAttempts >= 1) {
+            delay((reconnectAttempts * 1500L).coerceAtMost(15_000L))
             if (isReconnecting) {
+                // Rejoin at the live edge, not where the stream broke off.
+                exoPlayer.seekToDefaultPosition()
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = true
             }
@@ -983,7 +998,7 @@ fun LuminaPlayerScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "השידור נקטע — מתחבר מחדש ($reconnectAttempts/4)...",
+                        text = "השידור נקטע. מתחבר מחדש (ניסיון $reconnectAttempts)...",
                         style = MaterialTheme.typography.labelLarge,
                         color = PlatinumText
                     )
@@ -2110,3 +2125,15 @@ fun LuminaPlayerScreen(
         }
     }
 }
+
+/** Playback errors that retrying the same URL won't fix. */
+private val PERMANENT_STREAM_ERRORS = setOf(
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+    PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+)

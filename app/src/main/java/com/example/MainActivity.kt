@@ -21,6 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.example.data.iptv.MatchReminderManager
+import kotlinx.coroutines.launch
 import com.example.data.cloud.authStateFlow
 import com.example.ui.LuminaAuthenticatedRoot
 import com.example.ui.auth.AuthScreen
@@ -38,6 +41,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Alarms are cleared by a force-stop or a reboot; restore saved reminders.
+        lifecycleScope.launch { runCatching { MatchReminderManager.rescheduleAll(applicationContext) } }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
