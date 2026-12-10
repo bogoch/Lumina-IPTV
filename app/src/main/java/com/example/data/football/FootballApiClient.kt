@@ -733,8 +733,15 @@ class FootballApiClient(
                 )
             )
         }
-        // Newest first: while the match is live the latest event is what matters.
-        return out.sortedByDescending { it.clockSeconds }
+        // Newest first: while the match is live the latest event is what matters. ESPN lists events
+        // oldest first, so the feed order breaks ties (stoppage time keeps the clock at 45:00).
+        return out.withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<MatchTimelineEvent>> { it.value.period }
+                    .thenByDescending { it.value.clockSeconds }
+                    .thenByDescending { it.index }
+            )
+            .map { it.value }
     }
 
     private fun translateStatusHe(
