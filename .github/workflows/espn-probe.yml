@@ -7,9 +7,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for d in 20261205 20261206 20261207 20261208 20261209 20261210 20261211 20261212 20261213 20261214 20261215; do
-            echo "== isr.1 $d"
-            curl -s "https://site.api.espn.com/apis/site/v2/sports/soccer/isr.1/scoreboard?dates=$d" | jq -c '{n:(.events|length), league:.leagues[0].name, ev:[.events[]?|{d:.date,n:.shortName,s:.status.type.state}]}'
+          for d in 20250201 20250405 20250517 20250823 20250920 20251018 20251122 20260117 20260307 20260425 20260829 20261003 20261107 20261128; do
+            echo "== isr.1 $d $(curl -s "https://site.api.espn.com/apis/site/v2/sports/soccer/isr.1/scoreboard?dates=$d" | jq -c '[.events|length, (.events[0].shortName//"")]')"
           done
-          echo "== isr.1 no date"
-          curl -s "https://site.api.espn.com/apis/site/v2/sports/soccer/isr.1/scoreboard" | jq -c '{n:(.events|length), league:.leagues[0].name, cal:(.leagues[0].calendar|length), ev:[.events[]?|{d:.date,n:.shortName}]}'
+          echo "== isr range $(curl -s "https://site.api.espn.com/apis/site/v2/sports/soccer/isr.1/scoreboard?dates=20251201-20261231&limit=500" | jq -c '[.events|length, (.events[-1].date//""), (.events[-1].shortName//"")]')"
+          echo "== isr seasons $(curl -s "https://sports.core.api.espn.com/v2/sports/soccer/leagues/isr.1/seasons" | jq -c '[.count, [.items[]?."$ref"][0:3]]')"
+          echo "== tsdb search $(curl -s "https://www.thesportsdb.com/api/v1/json/3/search_all_leagues.php?c=Israel&s=Soccer" | jq -c '[.countries[]?|{id:.idLeague,n:.strLeague,cur:.strCurrentSeason}]')"
+          echo "== tsdb day $(curl -s "https://www.thesportsdb.com/api/v1/json/3/eventsday.php?d=2026-12-12&s=Soccer" | jq -c '[.events[]?|select(.strCountry=="Israel")|{l:.strLeague,h:.strHomeTeam,a:.strAwayTeam,t:.strTimestamp}]')"
+          echo "== tsdb next $(curl -s "https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=4644" | jq -c '[.events[]?|{l:.strLeague,h:.strHomeTeam,a:.strAwayTeam,t:.strTimestamp}][0:5]')"
+          echo "== tsdb past $(curl -s "https://www.thesportsdb.com/api/v1/json/3/eventspastleague.php?id=4644" | jq -c '[.events[]?|{l:.strLeague,h:.strHomeTeam,a:.strAwayTeam,t:.strTimestamp,s:.intHomeScore}][0:5]')"
