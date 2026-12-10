@@ -123,7 +123,7 @@ fun PlayerMatchStatsDrawer(
         mutableStateOf(!antiSpoilerMode)
     }
 
-    val displayedFixture = details?.fixture ?: activeFixture ?: liveFixtures.firstOrNull()
+    val displayedFixture = activeFixture?.let { fx -> details?.fixture?.takeIf { it.eventId == fx.eventId } ?: fx }
     val parallelMatches = remember(liveFixtures, displayedFixture?.eventId) {
         liveFixtures.filter { it.isLive && it.eventId != displayedFixture?.eventId }
     }
@@ -254,7 +254,7 @@ fun PlayerMatchStatsDrawer(
         }
 
         // Quick match switcher strip if multiple fixtures exist today
-        if (liveFixtures.size > 1) {
+        if (liveFixtures.size > 1 || (displayedFixture == null && liveFixtures.isNotEmpty())) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -386,8 +386,12 @@ fun PlayerMatchStatsDrawer(
             if (displayedFixture == null) {
                 item {
                     DrawerHintBox(
-                        title = "אין משחק פעיל משויך כרגע",
-                        subtitle = "היכנס דרך \"מרכז כדורגל חי\" במסך הבית או רענן את רשימת המשחקים."
+                        title = "לא זיהינו איזה משחק משודר בערוץ הזה",
+                        subtitle = if (liveFixtures.isNotEmpty()) {
+                            "בחר את המשחק מהרשימה למעלה, והוא יישמר כל עוד תישאר בערוץ."
+                        } else {
+                            "אין כרגע משחקים חיים. אפשר לרענן או להיכנס דרך \"מרכז כדורגל חי\"."
+                        }
                     )
                 }
             } else {

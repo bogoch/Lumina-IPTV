@@ -357,12 +357,9 @@ fun LuminaPlayerScreen(
     // Auto-refresh live match stats every 35s while the Match Stats drawer is open
     LaunchedEffect(showMatchStatsDrawer, activeMatchFixture?.eventId) {
         if (showMatchStatsDrawer) {
-            if (activeMatchFixture == null && liveFixtures.isNotEmpty()) {
-                val initial = liveFixtures.firstOrNull { it.isLive } ?: liveFixtures.first()
-                onSelectMatchForStats(initial)
-            } else if (activeMatchFixture != null) {
-                onRefreshMatchStats()
-            }
+            // Detects the match airing on this channel (or refreshes the chosen one). If nothing
+            // matches, the drawer asks the viewer to pick a match instead of guessing.
+            onRefreshMatchStats()
             while (showMatchStatsDrawer) {
                 delay(35_000L)
                 if (activeMatchFixture?.isLive == true) {
