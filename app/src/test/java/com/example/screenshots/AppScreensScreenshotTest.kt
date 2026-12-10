@@ -272,7 +272,8 @@ class AppScreensScreenshotTest {
             aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
             nowNext = findNowNext(ch.epgChannelId), findNowNext = findNowNext, onChangeAspectRatio = {},
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
-            onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main
+            onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
+            onSaveProgress = { _, _, _ -> }, onClose = {}
         )
     }
 
