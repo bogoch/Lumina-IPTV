@@ -1,0 +1,1076 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.cloud.PlaylistType
+import com.example.data.iptv.ChannelNameCleaner
+import com.example.data.iptv.IsraeliChannelDictionary
+import com.example.data.iptv.SyncProgress
+import com.example.data.iptv.XtreamAccountInfo
+import com.example.data.local.AutoSyncInterval
+import com.example.data.local.BufferProfile
+import com.example.data.local.DisplayModePreference
+import com.example.data.local.SubtitleColorPref
+import com.example.data.local.SubtitleSizePref
+import com.example.data.local.SubtitleStylePrefs
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.LuminaFilterPill
+import com.example.ui.components.SyncProgressBanner
+import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianGlassBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.SlateMutedText
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    userEmail: String,
+    userDisplayName: String,
+    playlists: List<PlaylistProfile>,
+    activePlaylist: PlaylistProfile?,
+    accountInfo: XtreamAccountInfo?,
+    syncProgress: SyncProgress,
+    displayModePref: DisplayModePreference,
+    isHardwareTv: Boolean,
+    cleanChannelNames: Boolean,
+    autoSyncInterval: AutoSyncInterval,
+    autoSyncWifiOnly: Boolean,
+    lastLocalSyncMs: Long,
+    pinnedCategoriesCount: Int,
+    hiddenCategoriesCount: Int,
+    channelCount: Int,
+    vodCount: Int,
+    seriesCount: Int,
+    onAddProvider: () -> Unit,
+    onEditProvider: (PlaylistProfile) -> Unit,
+    onSelectProvider: (PlaylistProfile) -> Unit,
+    onDeleteProvider: (PlaylistProfile) -> Unit,
+    onSyncNow: () -> Unit,
+    onRefreshEpg: () -> Unit,
+    onChangeDisplayMode: (DisplayModePreference) -> Unit,
+    onToggleCleanChannelNames: (Boolean) -> Unit,
+    onChangeAutoSyncInterval: (AutoSyncInterval) -> Unit,
+    onToggleAutoSyncWifiOnly: (Boolean) -> Unit,
+    onOpenCategoryManager: () -> Unit,
+    onSignOut: () -> Unit,
+    bufferProfile: BufferProfile = BufferProfile.BALANCED,
+    autoReconnect: Boolean = true,
+    autoPlayLastChannel: Boolean = false,
+    subtitleStyle: SubtitleStylePrefs = SubtitleStylePrefs(),
+    epgTimeOffsetMinutes: Int = 0,
+    extraEpgUrl: String = "",
+    epgMatchedCount: Int = 0,
+    onChangeBufferProfile: (BufferProfile) -> Unit = {},
+    onToggleAutoReconnect: (Boolean) -> Unit = {},
+    onToggleAutoPlayLastChannel: (Boolean) -> Unit = {},
+    onChangeSubtitleSize: (SubtitleSizePref) -> Unit = {},
+    onChangeSubtitleColor: (SubtitleColorPref) -> Unit = {},
+    onToggleSubtitleDarkBg: (Boolean) -> Unit = {},
+    onChangeEpgTimeOffset: (Int) -> Unit = {},
+    onSaveExtraEpgUrl: (String) -> Unit = {},
+    antiSpoilerMode: Boolean = false,
+    preferIsraeliStreams: Boolean = true,
+    followedLeaguesCount: Int = 0,
+    followedTeamsCount: Int = 0,
+    onToggleAntiSpoilerMode: (Boolean) -> Unit = {},
+    onTogglePreferIsraeliStreams: (Boolean) -> Unit = {},
+    onOpenFootballCenter: () -> Unit = {},
+    hebrewChannelNames: Boolean = true,
+    autoIsraeliEpg: Boolean = true,
+    lastEpgSources: String = "",
+    onToggleHebrewChannelNames: (Boolean) -> Unit = {},
+    onToggleAutoIsraeliEpg: (Boolean) -> Unit = {}
+) {
+    val isTv = LocalIsTvMode.current
+    val hPad = if (isTv) 32.dp else 16.dp
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = hPad,
+            end = hPad,
+            top = 14.dp,
+            bottom = if (isTv) 48.dp else 96.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "settings_title") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "הגדרות וספקי IPTV",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = PlatinumText
+                )
+                Text(
+                    text = "Lumina TV • גרסה ${BuildConfig.VERSION_NAME} (בנייה ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SlateMutedText,
+                    modifier = Modifier.testTag("settings_app_version_text")
+                )
+            }
+        }
+
+        item(key = "settings_sync") {
+            SyncProgressBanner(syncProgress = syncProgress)
+        }
+
+        // 1. Android TV / Form-Factor Display Mode Card
+        item(key = "settings_tv_mode") {
+            SettingsSectionCard(
+                title = "תצוגת טלוויזיה (Android TV / 10-Foot UI)",
+                subtitle = if (isHardwareTv) {
+                    "זוהה מכשיר Android TV — מצב טלוויזיה פעיל אוטומטית"
+                } else {
+                    "ניתן להפעיל מצב טלוויזיה לבדיקה או לשימוש בשלט גם מטאבלט"
+                }
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DisplayModePreference.entries.forEach { mode ->
+                        LuminaFilterPill(
+                            label = when (mode) {
+                                DisplayModePreference.AUTO -> "אוטומטי"
+                                DisplayModePreference.TV -> "טלוויזיה (TV)"
+                                DisplayModePreference.TOUCH -> "טלפון/מגע"
+                            },
+                            selected = displayModePref == mode,
+                            onClick = { onChangeDisplayMode(mode) },
+                            testTag = "display_mode_${mode.name.lowercase()}"
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1a. Football Matchday, Anti-Spoiler & Israeli Streams Card
+        item(key = "settings_football_prefs") {
+            SettingsSectionCard(
+                title = "כדורגל חי, ספוילרים ועדיפות שידור",
+                subtitle = "$followedLeaguesCount ליגות • $followedTeamsCount קבוצות במעקב • נתוני משחקים בזמן אמת ללא מפתח API"
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VisibilityOff,
+                        contentDescription = null,
+                        tint = CinemaGold
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "מצב מניעת ספוילרים",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        Text(
+                            text = "מסתיר תוצאות וגולים עד שתלחץ לחשיפה (מתאים לדיליי שידורי IPTV)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMutedText
+                        )
+                    }
+                    Switch(
+                        checked = antiSpoilerMode,
+                        onCheckedChange = onToggleAntiSpoilerMode,
+                        modifier = Modifier.testTag("toggle_anti_spoiler")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SportsSoccer,
+                        contentDescription = null,
+                        tint = Color(0xFF10B981)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "העדפת ערוצים ישראליים במשחקים 🇮🇱",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        Text(
+                            text = "מציג בראש הרשימה את ספורט 5, ספורט 1-4 ו-ONE לפני שידורים זרים",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMutedText
+                        )
+                    }
+                    Switch(
+                        checked = preferIsraeliStreams,
+                        onCheckedChange = onTogglePreferIsraeliStreams,
+                        modifier = Modifier.testTag("toggle_prefer_israeli")
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onOpenFootballCenter,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_open_football_button")
+                ) {
+                    Icon(Icons.Filled.SportsSoccer, contentDescription = null, tint = Color(0xFF10B981))
+                    Spacer(Modifier.width(8.dp))
+                    Text("פתח מרכז כדורגל ובחר ליגות/קבוצות")
+                }
+            }
+        }
+
+        // 1b. Smart Display & Category Manager Card
+        item(key = "settings_smart_catalog") {
+            SettingsSectionCard(
+                title = "חוויית צפייה וניהול קטגוריות",
+                subtitle = "נקה שמות ערוצים רועשים והצמד או הסתר קטגוריות מיותרות בענן"
+            ) {
+                // Clean channel names toggle with live preview
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoFixHigh,
+                        contentDescription = null,
+                        tint = CinemaGold
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ניקוי שמות ערוצים אוטומטי",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        val sampleRaw = "IL | VIP RAW: YES SPORT 5 PLUS FHD"
+                        val preview = IsraeliChannelDictionary.formatDisplayName(
+                            rawName = sampleRaw,
+                            categoryName = "IL Sports",
+                            cleanNames = cleanChannelNames,
+                            hebrewIsraeliNames = hebrewChannelNames
+                        )
+                        Text(
+                            text = "תצוגה: $preview",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (cleanChannelNames || hebrewChannelNames) CinemaGold else SlateMutedText
+                        )
+                    }
+                    Switch(
+                        checked = cleanChannelNames,
+                        onCheckedChange = onToggleCleanChannelNames,
+                        modifier = Modifier.testTag("toggle_clean_channel_names")
+                    )
+                }
+
+                // Hebrew display names for recognized Israeli channels toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Translate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "הצג שמות ערוצים ישראליים בעברית",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        Text(
+                            text = "מציג ספורט 5, ספורט 1-4, כאן 11, קשת 12, yes ו-HOT בעברית (עם חיפוש בעברית)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMutedText
+                        )
+                    }
+                    Switch(
+                        checked = hebrewChannelNames,
+                        onCheckedChange = onToggleHebrewChannelNames,
+                        modifier = Modifier.testTag("toggle_hebrew_channel_names")
+                    )
+                }
+
+                // Category manager button
+                if (activePlaylist != null) {
+                    OutlinedButton(
+                        onClick = onOpenCategoryManager,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_category_manager_button")
+                    ) {
+                        Icon(Icons.Filled.Tune, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "נהל קטגוריות ($pinnedCategoriesCount מוצמדות • $hiddenCategoriesCount מוסתרות)"
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1c. Auto-Sync Frequency & Data-Saver Card
+        item(key = "settings_auto_sync") {
+            val lastSyncText = if (lastLocalSyncMs > 0L) {
+                val formatted = SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(lastLocalSyncMs))
+                "סנכרון אחרון במכשיר: $formatted"
+            } else {
+                "שלוט בתדירות הרענון האוטומטי כדי לחסוך בחבילת הגלישה"
+            }
+            SettingsSectionCard(
+                title = "רענון קטלוג אוטומטי (חיסכון בנתונים)",
+                subtitle = lastSyncText
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AutoSyncInterval.entries.forEach { interval ->
+                        LuminaFilterPill(
+                            label = interval.labelHe,
+                            selected = autoSyncInterval == interval,
+                            onClick = { onChangeAutoSyncInterval(interval) },
+                            testTag = "auto_sync_${interval.name.lowercase()}"
+                        )
+                    }
+                }
+
+                if (autoSyncInterval != AutoSyncInterval.MANUAL) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(ObsidianSurfaceElevated)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Wifi,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "רענון אוטומטי ב-Wi-Fi בלבד",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PlatinumText
+                            )
+                            Text(
+                                text = "מונע הורדת קטלוג אוטומטית על גבי רשת סלולרית",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMutedText
+                            )
+                        }
+                        Switch(
+                            checked = autoSyncWifiOnly,
+                            onCheckedChange = onToggleAutoSyncWifiOnly,
+                            modifier = Modifier.testTag("toggle_auto_sync_wifi_only")
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1d. Player Stability, Buffer Profile & Auto-Play Last Channel ("מצב ממיר")
+        item(key = "settings_player_stability") {
+            SettingsSectionCard(
+                title = "נגן, יציבות ומצב ממיר (מומלץ לכדורגל)",
+                subtitle = bufferProfile.descriptionHe
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BufferProfile.entries.forEach { profile ->
+                        LuminaFilterPill(
+                            label = profile.labelHe,
+                            selected = bufferProfile == profile,
+                            onClick = { onChangeBufferProfile(profile) },
+                            testTag = "buffer_profile_${profile.name.lowercase()}"
+                        )
+                    }
+                }
+
+                // Auto-Reconnect toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Speed,
+                        contentDescription = null,
+                        tint = Color(0xFF10B981)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "חיבור מחדש אוטומטי בשידור חי",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        Text(
+                            text = "מתקן אוטומטית ניתוקים רגעיים בזמן משחקים בלי להציג מסך שגיאה",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMutedText
+                        )
+                    }
+                    Switch(
+                        checked = autoReconnect,
+                        onCheckedChange = onToggleAutoReconnect,
+                        modifier = Modifier.testTag("toggle_auto_reconnect")
+                    )
+                }
+
+                // Auto-Play Last Channel toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LiveTv,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "פתיחה אוטומטית על הערוץ האחרון (מצב ממיר)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        Text(
+                            text = "מפעיל מיד את ערוץ השידור החי האחרון עם פתיחת האפליקציה",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMutedText
+                        )
+                    }
+                    Switch(
+                        checked = autoPlayLastChannel,
+                        onCheckedChange = onToggleAutoPlayLastChannel,
+                        modifier = Modifier.testTag("toggle_auto_play_last")
+                    )
+                }
+            }
+        }
+
+        // 1e. Subtitle Styling with Live Preview
+        item(key = "settings_subtitles") {
+            SettingsSectionCard(
+                title = "עיצוב כתוביות",
+                subtitle = "התאם גודל, צבע ורקע לקריאה נוחה בטלפון ובמסך טלוויזיה גדול"
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SubtitleSizePref.entries.forEach { sz ->
+                        LuminaFilterPill(
+                            label = sz.labelHe,
+                            selected = subtitleStyle.size == sz,
+                            onClick = { onChangeSubtitleSize(sz) },
+                            testTag = "sub_size_${sz.name.lowercase()}"
+                        )
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SubtitleColorPref.entries.forEach { col ->
+                        LuminaFilterPill(
+                            label = col.labelHe,
+                            selected = subtitleStyle.color == col,
+                            accentGold = col == SubtitleColorPref.YELLOW,
+                            onClick = { onChangeSubtitleColor(col) },
+                            testTag = "sub_color_${col.name.lowercase()}"
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ClosedCaption,
+                        contentDescription = null,
+                        tint = CinemaGold
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "תיבת רקע כהה מאחורי הכתוביות",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        Text(
+                            text = "משפר חדות וקריאות על רקע בהיר כמו מגרש כדורגל",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMutedText
+                        )
+                    }
+                    Switch(
+                        checked = subtitleStyle.darkBackground,
+                        onCheckedChange = onToggleSubtitleDarkBg,
+                        modifier = Modifier.testTag("toggle_subtitle_bg")
+                    )
+                }
+
+                // Live Preview Box
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianCanvas)
+                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp))
+                        .padding(vertical = 16.dp, horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "שער אדיר בדקה ה-90! איזו דרמה!",
+                        color = Color(subtitleStyle.color.argb),
+                        fontSize = subtitleStyle.size.spSize.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (subtitleStyle.darkBackground) Color.Black.copy(alpha = 0.72f)
+                                else Color.Transparent
+                            )
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // 1f. EPG Tuning: Coverage, Time-Shift Offset & Optional Backup XMLTV URL
+        item(key = "settings_epg_tuning") {
+            var backupEpgInput by remember(extraEpgUrl) { mutableStateOf(extraEpgUrl) }
+            val coverageText = if (channelCount > 0) {
+                "כיסוי נוכחי: $epgMatchedCount מתוך $channelCount ערוצים עם לוח שידורים"
+            } else {
+                "כוונן הפרשי שעות או הוסף מקור XMLTV משלים להשלמת ערוצים חסרים"
+            }
+
+            SettingsSectionCard(
+                title = "שיפור לוח השידורים (EPG)",
+                subtitle = coverageText
+            ) {
+                // Built-in automatic public Israeli XMLTV EPG feed
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Public,
+                        contentDescription = null,
+                        tint = Color(0xFF10B981)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "השלם לוח שידורים ישראלי אוטומטית (EPG)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        Text(
+                            text = "מושך לוח שידורים ישראלי מלא בעברית (ספורט 5, ספורט 1-4, ONE, 11–14, yes, HOT) גם אם הספק לא מספק",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMutedText
+                        )
+                    }
+                    Switch(
+                        checked = autoIsraeliEpg,
+                        onCheckedChange = onToggleAutoIsraeliEpg,
+                        modifier = Modifier.testTag("toggle_auto_israeli_epg")
+                    )
+                }
+
+                // Time-shift offset stepper (-24h .. +24h in 30-min increments + 1-tap presets)
+                val absMin = abs(epgTimeOffsetMinutes)
+                val hrs = absMin / 60
+                val mins = absMin % 60
+                val sign = when {
+                    epgTimeOffsetMinutes > 0 -> "+"
+                    epgTimeOffsetMinutes < 0 -> "-"
+                    else -> ""
+                }
+                val offsetDisplay = if (epgTimeOffsetMinutes == 0) {
+                    "ללא הזזה (0:00)"
+                } else {
+                    String.format(Locale.US, "%s%d:%02d שעות", sign, hrs, mins)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Schedule,
+                            contentDescription = null,
+                            tint = CinemaGold
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "תיקון שעות ותאריך EPG (Time-Shift)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PlatinumText
+                            )
+                            Text(
+                                text = offsetDisplay,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (epgTimeOffsetMinutes == 0) SlateMutedText else CinemaGold
+                            )
+                        }
+                        IconButton(
+                            onClick = { onChangeEpgTimeOffset((epgTimeOffsetMinutes - 30).coerceAtLeast(-1440)) },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("epg_offset_minus")
+                        ) {
+                            Icon(Icons.Filled.Remove, contentDescription = "הפחת 30 דקות", tint = PlatinumText)
+                        }
+                        IconButton(
+                            onClick = { onChangeEpgTimeOffset((epgTimeOffsetMinutes + 30).coerceAtMost(1440)) },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("epg_offset_plus")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "הוסף 30 דקות", tint = PlatinumText)
+                        }
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val presets = listOf(
+                            -1440 to "-24 שעות",
+                            -120 to "-2 שעות",
+                            0 to "רגיל (0)",
+                            120 to "+2 שעות",
+                            1440 to "+24 שעות"
+                        )
+                        presets.forEach { (minutes, label) ->
+                            LuminaFilterPill(
+                                label = label,
+                                selected = epgTimeOffsetMinutes == minutes,
+                                onClick = { onChangeEpgTimeOffset(minutes) },
+                                testTag = "epg_offset_preset_$minutes"
+                            )
+                        }
+                    }
+                }
+
+                // External Backup XMLTV URLs (supports multiple comma/newline separated feeds)
+                OutlinedTextField(
+                    value = backupEpgInput,
+                    onValueChange = { backupEpgInput = it },
+                    label = { Text("כתובות XMLTV משלימות (ניתן כמה, מופרדות בפסיק או שורה)") },
+                    placeholder = { Text("https://example.com/il-epg.xml.gz, https://example.com/sports.xml.gz") },
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("extra_epg_url_input")
+                )
+
+                Button(
+                    onClick = { onSaveExtraEpgUrl(backupEpgInput) },
+                    enabled = !syncProgress.isSyncing,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = PlatinumText
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("save_extra_epg_button")
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("שמור ועדכן לוח שידורים (EPG)")
+                }
+
+                if (lastEpgSources.isNotBlank()) {
+                    Text(
+                        text = "מקורות EPG פעילים: $lastEpgSources",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMutedText,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianCanvas.copy(alpha = 0.7f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("epg_sources_diagnostics")
+                    )
+                }
+            }
+        }
+
+        // 2. Active Catalog Stats & Quick Actions
+        if (activePlaylist != null) {
+            item(key = "settings_active_stats") {
+                SettingsSectionCard(
+                    title = "סטטוס ספק פעיל: ${activePlaylist.name}",
+                    subtitle = "$channelCount ערוצים • $vodCount סרטים • $seriesCount סדרות"
+                ) {
+                    if (accountInfo != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianSurfaceElevated)
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "סטטוס: ${accountInfo.status} • תוקף: ${accountInfo.expiryDateFormatted}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CinemaGold
+                            )
+                            Text(
+                                text = "חיבורים: ${accountInfo.activeConnections}/${accountInfo.maxConnections}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMutedText
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onSyncNow,
+                            enabled = !syncProgress.isSyncing,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = PlatinumText
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("sync_catalog_button")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("רענן קטלוג")
+                        }
+                        OutlinedButton(
+                            onClick = onRefreshEpg,
+                            enabled = !syncProgress.isSyncing,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("sync_epg_button")
+                        ) {
+                            Icon(Icons.Filled.Tv, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("עדכן EPG")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. IPTV Providers List (Cloud Synced)
+        item(key = "settings_providers_hdr") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "ספקי ה-IPTV שלך (מסונכרן בענן)",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = PlatinumText
+                )
+                Button(
+                    onClick = onAddProvider,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .testTag("settings_add_provider_button")
+                        .height(44.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("הוסף ספק")
+                }
+            }
+        }
+
+        items(playlists, key = { "pl_row_${it.id}" }) { pl ->
+            val isSelected = pl.id == activePlaylist?.id
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .luminaInteractive(
+                        shape = RoundedCornerShape(16.dp),
+                        tvScale = 1.02f,
+                        unfocusedBorderColor = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            ObsidianGlassBorder
+                        },
+                        onClick = { onSelectProvider(pl) }
+                    )
+                    .background(ObsidianSurface)
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.Tv,
+                    contentDescription = null,
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else SlateMutedText,
+                    modifier = Modifier.size(26.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = pl.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PlatinumText
+                    )
+                    val typeLabel = when (pl.playlistType) {
+                        PlaylistType.XTREAM -> "Xtream Codes • ${pl.username}"
+                        PlaylistType.M3U_URL -> "M3U URL"
+                        PlaylistType.M3U_LOCAL -> "קובץ M3U מקומי"
+                    }
+                    Text(
+                        text = typeLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateMutedText
+                    )
+                }
+                IconButton(
+                    onClick = { onEditProvider(pl) },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = "ערוך ספק", tint = SlateMutedText)
+                }
+                IconButton(
+                    onClick = { onDeleteProvider(pl) },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = "מחק ספק", tint = LiveCrimson)
+                }
+            }
+        }
+
+        // 4. Google Cloud Account Card
+        item(key = "settings_account") {
+            SettingsSectionCard(
+                title = "חשבון Google וסנכרון ענן",
+                subtitle = "הספקים, המועדפים והיסטוריית הצפייה נשמרים ומסונכרנים בין הטלפון ל-Android TV"
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = userDisplayName.ifBlank { "משתמש Google" },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                        if (userEmail.isNotBlank()) {
+                            Text(
+                                text = userEmail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMutedText
+                            )
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onSignOut,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("sign_out_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = null,
+                        tint = LiveCrimson
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("התנתק מחשבון Google", color = LiveCrimson)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    subtitle: String,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(ObsidianSurface)
+            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = PlatinumText
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = SlateMutedText
+            )
+        }
+        content()
+    }
+}

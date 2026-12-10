@@ -1,0 +1,561 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Splitscreen
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.data.cloud.MediaContentType
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.iptv.SportsHubData
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.ui.components.CategoryChipRow
+import com.example.ui.components.ChannelCard
+import com.example.ui.components.EmptyProviderHero
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.LuminaFilterPill
+import com.example.ui.components.SimpleEmptyState
+import com.example.ui.components.luminaInteractive
+import com.example.ui.components.sortChannelsByFavoriteOrder
+import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.ObsidianGlassBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.favoriteCompositeKey
+
+private enum class LiveViewMode(val label: String) {
+    LIST("רשימה"),
+    GRID("גריד"),
+    EPG("לוח שידורים")
+}
+
+@Composable
+fun LiveTvScreen(
+    activePlaylist: PlaylistProfile?,
+    channels: List<CachedChannelEntity>,
+    categories: List<String>,
+    favoriteKeys: Set<String>,
+    epgMap: Map<String, List<CachedEpgEntity>>,
+    isGridModePref: Boolean,
+    findNowNext: (String) -> EpgNowNext,
+    onAddProvider: () -> Unit,
+    onRefreshEpg: () -> Unit,
+    onToggleGridMode: (Boolean) -> Unit,
+    onOpenMultiView: () -> Unit,
+    onOpenCategoryManager: () -> Unit,
+    onPlayChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
+    onPlayCatchup: (CachedChannelEntity, CachedEpgEntity) -> Unit,
+    onOpenArchive: (CachedChannelEntity) -> Unit,
+    onToggleFavorite: (CachedChannelEntity) -> Unit,
+    sportsHub: SportsHubData = SportsHubData(),
+    scheduledReminderKeys: Set<String> = emptySet(),
+    favoriteChannelOrder: List<String> = emptyList(),
+    onMoveFavorite: (String, Boolean) -> Unit = { _, _ -> },
+    onResetFavoriteOrder: () -> Unit = {},
+    onOpenChannelSchedule: (CachedChannelEntity) -> Unit = {},
+    onOpenChannelQuickActions: (CachedChannelEntity) -> Unit = {},
+    onOpenFootballCenter: () -> Unit = {},
+    onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> }
+) {
+    if (activePlaylist == null) {
+        EmptyProviderHero(onAddProviderClick = onAddProvider)
+        return
+    }
+
+    val isTv = LocalIsTvMode.current
+    val hPad = if (isTv) 32.dp else 16.dp
+    var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
+    var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
+    var isReorderingFavorites by remember(activePlaylist.id) { mutableStateOf(false) }
+    var showEpgGrid by remember { mutableStateOf(false) }
+
+    val activeViewMode = when {
+        favoritesOnly && isReorderingFavorites -> LiveViewMode.LIST
+        showEpgGrid -> LiveViewMode.EPG
+        isGridModePref -> LiveViewMode.GRID
+        else -> LiveViewMode.LIST
+    }
+
+    val filteredChannels = remember(channels, selectedCategory, favoritesOnly, favoriteKeys, favoriteChannelOrder) {
+        val base = channels.filter { ch ->
+            when {
+                favoritesOnly -> favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys
+                selectedCategory != null -> ch.categoryName == selectedCategory
+                else -> true
+            }
+        }
+        if (favoritesOnly) sortChannelsByFavoriteOrder(base, favoriteChannelOrder) else base
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Header Bar with Multi-View, Category Manager & Refresh EPG actions
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = hPad, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "שידור חי",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = PlatinumText
+                )
+                Text(
+                    text = "${filteredChannels.size} ערוצים • ${activePlaylist.name}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateMutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(
+                    onClick = onOpenFootballCenter,
+                    modifier = Modifier
+                        .testTag("live_football_center_button")
+                        .size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SportsSoccer,
+                        contentDescription = "מרכז כדורגל חי",
+                        tint = androidx.compose.ui.graphics.Color(0xFF10B981)
+                    )
+                }
+                if (channels.size >= 2) {
+                    IconButton(
+                        onClick = onOpenMultiView,
+                        modifier = Modifier
+                            .testTag("live_multiview_button")
+                            .size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Splitscreen,
+                            contentDescription = "מסך מפוצל (Multi-View)",
+                            tint = ElectricSapphire
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenCategoryManager,
+                    modifier = Modifier
+                        .testTag("live_category_manager_button")
+                        .size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = "ניהול קטגוריות",
+                        tint = SlateMutedText
+                    )
+                }
+                IconButton(
+                    onClick = onRefreshEpg,
+                    modifier = Modifier
+                        .testTag("refresh_epg_button")
+                        .size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "רענן לוח שידורים",
+                        tint = SlateMutedText
+                    )
+                }
+            }
+        }
+
+        // 3-Way View Switcher: List / Visual Logo Grid / Classic EPG Time-Grid (Portrait-safe LazyRow)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = hPad, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(LiveViewMode.entries) { mode ->
+                LuminaFilterPill(
+                    label = mode.label,
+                    selected = activeViewMode == mode,
+                    onClick = {
+                        when (mode) {
+                            LiveViewMode.LIST -> {
+                                showEpgGrid = false
+                                onToggleGridMode(false)
+                            }
+                            LiveViewMode.GRID -> {
+                                showEpgGrid = false
+                                onToggleGridMode(true)
+                            }
+                            LiveViewMode.EPG -> {
+                                showEpgGrid = true
+                            }
+                        }
+                    },
+                    testTag = "live_mode_${mode.name.lowercase()}"
+                )
+            }
+        }
+
+        CategoryChipRow(
+            categories = categories,
+            selectedCategory = selectedCategory,
+            favoritesSelected = favoritesOnly,
+            onSelectAll = { selectedCategory = null; favoritesOnly = false; isReorderingFavorites = false },
+            onSelectFavorites = { favoritesOnly = true; selectedCategory = null },
+            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; isReorderingFavorites = false }
+        )
+
+        if (favoritesOnly && filteredChannels.size >= 2) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = hPad, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LuminaFilterPill(
+                    label = if (isReorderingFavorites) "סיום סידור ✓" else "סדר מועדפים ↕",
+                    selected = isReorderingFavorites,
+                    accentGold = true,
+                    onClick = { isReorderingFavorites = !isReorderingFavorites },
+                    testTag = "live_reorder_favorites_toggle"
+                )
+                if (favoriteChannelOrder.isNotEmpty()) {
+                    LuminaFilterPill(
+                        label = "איפוס סדר",
+                        selected = false,
+                        onClick = onResetFavoriteOrder,
+                        testTag = "live_reset_favorites_order"
+                    )
+                }
+            }
+        }
+
+        if (filteredChannels.isEmpty()) {
+            SimpleEmptyState(
+                title = if (favoritesOnly) "אין עדיין ערוצים מועדפים" else "לא נמצאו ערוצים",
+                description = if (favoritesOnly) {
+                    "לחץ על סמל הלב ליד כל ערוץ כדי לשמור אותו לגישה מהירה בכל המכשירים."
+                } else {
+                    "רענן את הספק בהגדרות או בדוק את הקטגוריות המוסתרות."
+                }
+            )
+            return
+        }
+
+        when (activeViewMode) {
+            LiveViewMode.EPG -> {
+                EpgGridView(
+                    channels = filteredChannels,
+                    epgMap = epgMap,
+                    scheduledReminderKeys = scheduledReminderKeys,
+                    onPlayChannel = { ch -> onPlayChannel(ch, filteredChannels) },
+                    onPlayCatchup = onPlayCatchup,
+                    onOpenArchive = onOpenArchive,
+                    onOpenChannelSchedule = onOpenChannelSchedule,
+                    onLongClickChannel = onOpenChannelQuickActions,
+                    onToggleReminder = onToggleReminder,
+                    horizontalPadding = hPad,
+                    isTv = isTv
+                )
+            }
+
+            LiveViewMode.GRID -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = if (isTv) 186.dp else 148.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = hPad,
+                        end = hPad,
+                        top = 8.dp,
+                        bottom = if (isTv) 48.dp else 96.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filteredChannels, key = { "grid_${it.uid}" }) { channel ->
+                        ChannelLogoGridCard(
+                            channel = channel,
+                            nowNext = findNowNext(channel.streamId),
+                            isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys,
+                            onClick = { onPlayChannel(channel, filteredChannels) },
+                            onLongClick = { onOpenChannelQuickActions(channel) },
+                            onOpenSchedule = { onOpenChannelSchedule(channel) },
+                            onOpenArchive = { onOpenArchive(channel) },
+                            onToggleFavorite = { onToggleFavorite(channel) }
+                        )
+                    }
+                }
+            }
+
+            LiveViewMode.LIST -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = hPad,
+                        end = hPad,
+                        top = 8.dp,
+                        bottom = if (isTv) 48.dp else 96.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(filteredChannels, key = { _, ch -> ch.uid }) { idx, channel ->
+                        ChannelCard(
+                            channel = channel,
+                            nowNext = findNowNext(channel.streamId),
+                            isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys,
+                            onClick = { onPlayChannel(channel, filteredChannels) },
+                            onLongClick = { onOpenChannelQuickActions(channel) },
+                            onOpenArchive = { onOpenArchive(channel) },
+                            onOpenSchedule = { onOpenChannelSchedule(channel) },
+                            onToggleFavorite = { onToggleFavorite(channel) },
+                            isReordering = favoritesOnly && isReorderingFavorites,
+                            canMoveUp = idx > 0,
+                            canMoveDown = idx < filteredChannels.lastIndex,
+                            onMoveUp = { onMoveFavorite(channel.streamId, true) },
+                            onMoveDown = { onMoveFavorite(channel.streamId, false) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelLogoGridCard(
+    channel: CachedChannelEntity,
+    nowNext: EpgNowNext,
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onOpenSchedule: () -> Unit,
+    onOpenArchive: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val curProg = nowNext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .luminaInteractive(
+                shape = RoundedCornerShape(18.dp),
+                tvScale = 1.05f,
+                unfocusedBorderColor = ObsidianGlassBorder,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .background(ObsidianSurface)
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ObsidianSurfaceElevated)
+        ) {
+            if (channel.logoUrl.isNotBlank()) {
+                AsyncImage(
+                    model = channel.logoUrl,
+                    contentDescription = channel.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.LiveTv,
+                    contentDescription = channel.name,
+                    tint = ElectricSapphire,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .align(Alignment.Center)
+                )
+            }
+
+            if (channel.tvArchive) {
+                Surface(
+                    color = ObsidianSurface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .luminaInteractive(
+                            shape = RoundedCornerShape(8.dp),
+                            unfocusedBorderColor = CinemaGold.copy(alpha = 0.6f),
+                            onClick = onOpenArchive
+                        )
+                        .testTag("grid_archive_button_${channel.streamId}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.History,
+                            contentDescription = "פתח ארכיון",
+                            tint = CinemaGold,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "ארכיון",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CinemaGold
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(ObsidianSurface.copy(alpha = 0.72f))
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = "מועדפים",
+                    tint = if (isFavorite) CinemaGold else PlatinumText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Text(
+            text = channel.name,
+            style = MaterialTheme.typography.titleSmall,
+            color = PlatinumText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Text(
+            text = curProg?.title ?: channel.categoryName,
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (curProg != null) {
+            LinearProgressIndicator(
+                progress = { nowNext.progressFraction() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = LiveCrimson,
+                trackColor = ObsidianSurfaceElevated,
+                strokeCap = StrokeCap.Round
+            )
+        } else {
+            Spacer(Modifier.height(3.dp))
+        }
+
+        // Clear, thumb-friendly Schedule button directly on every Grid card
+        Surface(
+            color = if (curProg != null) ElectricSapphire.copy(alpha = 0.16f) else ObsidianSurfaceElevated,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 38.dp)
+                .testTag("grid_schedule_button_${channel.streamId}")
+                .luminaInteractive(
+                    shape = RoundedCornerShape(10.dp),
+                    unfocusedBorderColor = if (curProg != null) ElectricSapphire.copy(alpha = 0.5f) else ObsidianGlassBorder,
+                    onClick = onOpenSchedule
+                )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CalendarMonth,
+                    contentDescription = "לוח שידורים מלא",
+                    tint = if (curProg != null) ElectricSapphire else SlateMutedText,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.size(5.dp))
+                Text(
+                    text = "לוח שידורים",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (curProg != null) PlatinumText else SlateMutedText,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}

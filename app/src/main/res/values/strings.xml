@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">Lumina TV</string>
+    <string name="tagline">חוויית IPTV קולנועית לטלפון ולטלוויזיה</string>
+    <string name="sign_in_google">התחבר עם Google</string>
+    <string name="sign_out">התנתק</string>
+    <string name="nav_home">בית</string>
+    <string name="nav_live">שידור חי</string>
+    <string name="nav_movies">סרטים</string>
+    <string name="nav_series">סדרות</string>
+    <string name="nav_search">חיפוש</string>
+    <string name="nav_settings">הגדרות</string>
+    <string name="live_badge">שידור חי</string>
+    <string name="epg_guide">לוח שידורים</string>
+    <string name="channels_list">ערוצים</string>
+    <string name="add_provider">הוסף ספק IPTV</string>
+    <string name="sync_now">רענן קטלוג</string>
+    <string name="continue_watching">המשך צפייה</string>
+    <string name="favorite_channels">ערוצים מועדפים</string>
+    <string name="favorites_only">מועדפים</string>
+    <string name="all_categories">הכל</string>
+    <string name="watch_now">צפה עכשיו</string>
+    <string name="resume_watching">המשך צפייה</string>
+    <string name="now_playing">משודר כעת</string>
+    <string name="up_next">הבא בתור</string>
+    <string name="audio_and_subtitles">שמע וכתוביות</string>
+    <string name="aspect_ratio">יחס מסך</string>
+    <string name="tv_mode_title">תצוגת טלוויזיה (Android TV)</string>
+    <string name="search_hint">חפש ערוצים, סרטים או סדרות...</string>
+</resources>

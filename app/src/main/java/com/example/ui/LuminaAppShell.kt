@@ -1,0 +1,1039 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.data.cloud.MediaContentType
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.cloud.signOutGoogle
+import com.example.data.football.FootballFixture
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.data.local.DisplayModePreference
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.luminaInteractive
+import com.example.ui.player.LuminaPlayerScreen
+import com.example.ui.player.MultiViewPlayerScreen
+import com.example.ui.providers.CatchupArchiveDialog
+import com.example.ui.providers.CategoryManagerDialog
+import com.example.ui.providers.ProviderSetupDialog
+import com.example.ui.screens.ChannelQuickActionsDialog
+import com.example.ui.screens.ChannelScheduleDialog
+import com.example.ui.screens.DetailOverlayScreen
+import com.example.ui.screens.FootballCenterDialog
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LiveTvScreen
+import com.example.ui.screens.MatchStreamPickerDialog
+import com.example.ui.screens.MoviesScreen
+import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SeriesScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianGlassBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.CatchupDialogState
+import com.example.viewmodel.DetailOverlayState
+import com.example.viewmodel.LuminaViewModel
+import com.example.viewmodel.favoriteCompositeKey
+import com.google.firebase.auth.FirebaseUser
+
+enum class LuminaTab(
+    val labelHe: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val tag: String
+) {
+    HOME("בית", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+    LIVE("שידור חי", Icons.Filled.LiveTv, Icons.Outlined.LiveTv, "nav_live"),
+    MOVIES("סרטים", Icons.Filled.Movie, Icons.Outlined.Movie, "nav_movies"),
+    SERIES("סדרות", Icons.Filled.Tv, Icons.Outlined.Tv, "nav_series"),
+    SEARCH("חיפוש", Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
+    SETTINGS("הגדרות", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
+}
+
+@Composable
+fun LuminaAuthenticatedRoot(
+    currentUser: FirebaseUser,
+    isHardwareTv: Boolean
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val luminaViewModel: LuminaViewModel = viewModel(
+        key = currentUser.uid,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val databaseId = app.getString(R.string.firestore_database_id)
+                LuminaViewModel.create(app, databaseId, currentUser.uid)
+            }
+        }
+    )
+
+    val displayModePref by luminaViewModel.displayModePref.collectAsStateWithLifecycle()
+    val aspectRatioPref by luminaViewModel.aspectRatioPref.collectAsStateWithLifecycle()
+    val cleanChannelNamesPref by luminaViewModel.cleanChannelNamesPref.collectAsStateWithLifecycle()
+    val hebrewChannelNamesPref by luminaViewModel.hebrewChannelNamesPref.collectAsStateWithLifecycle()
+    val autoIsraeliEpgPref by luminaViewModel.autoIsraeliEpgPref.collectAsStateWithLifecycle()
+    val liveChannelGridModePref by luminaViewModel.liveChannelGridModePref.collectAsStateWithLifecycle()
+    val autoSyncIntervalPref by luminaViewModel.autoSyncIntervalPref.collectAsStateWithLifecycle()
+    val autoSyncWifiOnlyPref by luminaViewModel.autoSyncWifiOnlyPref.collectAsStateWithLifecycle()
+    val lastLocalSyncMsPref by luminaViewModel.lastLocalSyncMsPref.collectAsStateWithLifecycle()
+    val bufferProfilePref by luminaViewModel.bufferProfilePref.collectAsStateWithLifecycle()
+    val autoReconnectPref by luminaViewModel.autoReconnectPref.collectAsStateWithLifecycle()
+    val autoPlayLastChannelPref by luminaViewModel.autoPlayLastChannelPref.collectAsStateWithLifecycle()
+    val subtitleStylePref by luminaViewModel.subtitleStylePref.collectAsStateWithLifecycle()
+    val epgTimeOffsetMinutesPref by luminaViewModel.epgTimeOffsetMinutesPref.collectAsStateWithLifecycle()
+    val extraEpgUrlPref by luminaViewModel.extraEpgUrlPref.collectAsStateWithLifecycle()
+    val lastEpgSourcesPref by luminaViewModel.lastEpgSourcesPref.collectAsStateWithLifecycle()
+    val scheduledReminderKeys by luminaViewModel.scheduledReminderKeys.collectAsStateWithLifecycle()
+    val epgMatchedCount by luminaViewModel.epgMatchedChannelCount.collectAsStateWithLifecycle()
+    val sportsHub by luminaViewModel.sportsHubData.collectAsStateWithLifecycle()
+    val fixtureBroadcasters by luminaViewModel.fixtureBroadcasters.collectAsStateWithLifecycle()
+    val followedLeaguesPref by luminaViewModel.followedLeaguesPref.collectAsStateWithLifecycle()
+    val followedTeamsPref by luminaViewModel.followedTeamsPref.collectAsStateWithLifecycle()
+    val antiSpoilerModePref by luminaViewModel.antiSpoilerModePref.collectAsStateWithLifecycle()
+    val preferIsraeliStreamsPref by luminaViewModel.preferIsraeliStreamsPref.collectAsStateWithLifecycle()
+    val footballDayOffset by luminaViewModel.footballDayOffset.collectAsStateWithLifecycle()
+    val footballFixtures by luminaViewModel.footballFixtures.collectAsStateWithLifecycle()
+    val footballLoading by luminaViewModel.footballLoading.collectAsStateWithLifecycle()
+    val pendingStreamPicker by luminaViewModel.pendingStreamPicker.collectAsStateWithLifecycle()
+    val activeMatchFixture by luminaViewModel.activeMatchFixture.collectAsStateWithLifecycle()
+    val activeMatchDetails by luminaViewModel.activeMatchDetails.collectAsStateWithLifecycle()
+    val activeMatchDetailsLoading by luminaViewModel.activeMatchDetailsLoading.collectAsStateWithLifecycle()
+    val currentBackupChannels by luminaViewModel.currentBackupChannels.collectAsStateWithLifecycle()
+    val watchedMovieKeys by luminaViewModel.watchedMovieKeys.collectAsStateWithLifecycle()
+    val watchedEpisodeKeys by luminaViewModel.watchedEpisodeKeys.collectAsStateWithLifecycle()
+    val playlists by luminaViewModel.playlists.collectAsStateWithLifecycle()
+    val activePlaylist by luminaViewModel.activePlaylist.collectAsStateWithLifecycle()
+    val pinnedCategories by luminaViewModel.pinnedCategories.collectAsStateWithLifecycle()
+    val hiddenCategories by luminaViewModel.hiddenCategories.collectAsStateWithLifecycle()
+    val allCatalogCategories by luminaViewModel.allCatalogCategories.collectAsStateWithLifecycle()
+    val favoriteKeys by luminaViewModel.favoriteKeys.collectAsStateWithLifecycle()
+    val watchHistory by luminaViewModel.watchHistory.collectAsStateWithLifecycle()
+    val liveChannels by luminaViewModel.liveChannels.collectAsStateWithLifecycle()
+    val zapChannelList by luminaViewModel.zapChannelList.collectAsStateWithLifecycle()
+    val liveCategories by luminaViewModel.liveCategories.collectAsStateWithLifecycle()
+    val vodMovies by luminaViewModel.vodMovies.collectAsStateWithLifecycle()
+    val vodCategories by luminaViewModel.vodCategories.collectAsStateWithLifecycle()
+    val seriesList by luminaViewModel.seriesList.collectAsStateWithLifecycle()
+    val seriesCategories by luminaViewModel.seriesCategories.collectAsStateWithLifecycle()
+    val epgByChannel by luminaViewModel.epgByChannelId.collectAsStateWithLifecycle()
+    val syncProgress by luminaViewModel.syncProgress.collectAsStateWithLifecycle()
+    val accountInfo by luminaViewModel.accountInfo.collectAsStateWithLifecycle()
+    val activePlayback by luminaViewModel.activePlayback.collectAsStateWithLifecycle()
+    val multiViewChannels by luminaViewModel.multiViewChannels.collectAsStateWithLifecycle()
+    val detailOverlay by luminaViewModel.detailOverlay.collectAsStateWithLifecycle()
+    val catchupDialogState by luminaViewModel.catchupDialogState.collectAsStateWithLifecycle()
+    val searchQuery by luminaViewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchChannels by luminaViewModel.searchChannelResults.collectAsStateWithLifecycle()
+    val searchEpg by luminaViewModel.searchEpgResults.collectAsStateWithLifecycle()
+    val searchVod by luminaViewModel.searchVodResults.collectAsStateWithLifecycle()
+    val searchSeries by luminaViewModel.searchSeriesResults.collectAsStateWithLifecycle()
+    val previousLiveChannel by luminaViewModel.previousLiveChannel.collectAsStateWithLifecycle()
+    val favoriteChannelOrderPref by luminaViewModel.favoriteChannelOrderPref.collectAsStateWithLifecycle()
+    val cloudError by luminaViewModel.cloudError.collectAsStateWithLifecycle()
+    val statusBanner by luminaViewModel.statusBanner.collectAsStateWithLifecycle()
+
+    val effectiveTvMode = when (displayModePref) {
+        DisplayModePreference.AUTO -> isHardwareTv
+        DisplayModePreference.TV -> true
+        DisplayModePreference.TOUCH -> false
+    }
+
+    var currentTab by rememberSaveable { mutableStateOf(LuminaTab.HOME) }
+    var showProviderDialog by remember { mutableStateOf(false) }
+    var editingProvider by remember { mutableStateOf<PlaylistProfile?>(null) }
+    var showCategoryManager by remember { mutableStateOf(false) }
+    var showFootballCenter by remember { mutableStateOf(false) }
+    var scheduleDialogChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
+    var quickActionsChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
+    var pendingReminder by remember { mutableStateOf<Pair<CachedChannelEntity, CachedEpgEntity>?>(null) }
+    var pendingFixtureReminder by remember { mutableStateOf<FootballFixture?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingReminder
+        val pendingFx = pendingFixtureReminder
+        pendingReminder = null
+        pendingFixtureReminder = null
+        if (granted) {
+            if (pending != null) {
+                luminaViewModel.toggleMatchReminder(context, pending.first, pending.second)
+            }
+            if (pendingFx != null) {
+                luminaViewModel.toggleFixtureReminder(context, pendingFx)
+            }
+        }
+    }
+
+    fun requestOrToggleMatchReminder(channel: CachedChannelEntity, program: CachedEpgEntity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingReminder = channel to program
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        luminaViewModel.toggleMatchReminder(context, channel, program)
+    }
+
+    fun requestOrToggleFixtureReminder(fixture: FootballFixture) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingFixtureReminder = fixture
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        luminaViewModel.toggleFixtureReminder(context, fixture)
+    }
+
+    LaunchedEffect(cloudError, statusBanner) {
+        val msg = cloudError ?: statusBanner
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            luminaViewModel.clearBanners()
+        }
+    }
+
+    // Back press on secondary tabs returns cleanly to HOME
+    BackHandler(
+        enabled = activePlayback == null &&
+            multiViewChannels.isEmpty() &&
+            detailOverlay == DetailOverlayState.None &&
+            currentTab != LuminaTab.HOME
+    ) {
+        currentTab = LuminaTab.HOME
+    }
+
+    CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianCanvas)
+        ) {
+            // 1. Main Adaptive Shell (Phone BottomBar / Tablet Rail / Android TV 10-Foot Side Rail)
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useSideRail = effectiveTvMode || maxWidth >= 700.dp
+
+                Scaffold(
+                    containerColor = ObsidianCanvas,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    bottomBar = {
+                        if (!useSideRail) {
+                            LuminaBottomNavigationBar(
+                                currentTab = currentTab,
+                                onSelectTab = { currentTab = it }
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        if (useSideRail) {
+                            LuminaSideNavigationRail(
+                                currentTab = currentTab,
+                                isTvMode = effectiveTvMode,
+                                onSelectTab = { currentTab = it }
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            // Compact Phone Top Bar (Search & Settings quick buttons)
+                            if (!useSideRail && currentTab != LuminaTab.SEARCH && currentTab != LuminaTab.SETTINGS) {
+                                PhoneTopBrandBar(
+                                    activeProviderName = activePlaylist?.name,
+                                    onSearchClick = { currentTab = LuminaTab.SEARCH },
+                                    onSettingsClick = { currentTab = LuminaTab.SETTINGS }
+                                )
+                            }
+
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                when (currentTab) {
+                                    LuminaTab.HOME -> HomeScreen(
+                                        activePlaylist = activePlaylist,
+                                        syncProgress = syncProgress,
+                                        channels = liveChannels,
+                                        vodMovies = vodMovies,
+                                        seriesList = seriesList,
+                                        favoriteKeys = favoriteKeys,
+                                        watchHistory = watchHistory,
+                                        epgMap = epgByChannel,
+                                        findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
+                                        onAddProvider = {
+                                            editingProvider = null
+                                            showProviderDialog = true
+                                        },
+                                        onPlayChannel = { ch -> luminaViewModel.playLiveChannel(ch) },
+                                        onOpenMovie = luminaViewModel::openMovieDetails,
+                                        onOpenSeries = luminaViewModel::openSeriesDetails,
+                                        onResumeProgress = luminaViewModel::resumeWatchProgress,
+                                        onToggleFavorite = luminaViewModel::toggleFavorite,
+                                        onNavigateToLive = { currentTab = LuminaTab.LIVE },
+                                        onNavigateToMovies = { currentTab = LuminaTab.MOVIES },
+                                        onNavigateToSeries = { currentTab = LuminaTab.SERIES },
+                                        sportsHub = sportsHub,
+                                        footballFixtures = footballFixtures,
+                                        followedTeams = followedTeamsPref,
+                                        antiSpoilerMode = antiSpoilerModePref,
+                                        watchedMovieKeys = watchedMovieKeys,
+                                        favoriteChannelOrder = favoriteChannelOrderPref,
+                                        onOpenChannelQuickActions = { ch -> quickActionsChannel = ch },
+                                        onOpenFootballCenter = {
+                                            showFootballCenter = true
+                                            luminaViewModel.refreshFootballFixtures(footballDayOffset)
+                                        },
+                                        onOpenSportsMultiView = luminaViewModel::openSportsMultiView
+                                    )
+
+                                    LuminaTab.LIVE -> LiveTvScreen(
+                                        activePlaylist = activePlaylist,
+                                        channels = liveChannels,
+                                        categories = liveCategories,
+                                        favoriteKeys = favoriteKeys,
+                                        epgMap = epgByChannel,
+                                        isGridModePref = liveChannelGridModePref,
+                                        findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
+                                        onAddProvider = {
+                                            editingProvider = null
+                                            showProviderDialog = true
+                                        },
+                                        onRefreshEpg = luminaViewModel::refreshEpg,
+                                        onToggleGridMode = luminaViewModel::setLiveChannelGridMode,
+                                        onOpenMultiView = { luminaViewModel.openMultiView() },
+                                        onOpenCategoryManager = { showCategoryManager = true },
+                                        onPlayChannel = { ch, contextList ->
+                                            luminaViewModel.playLiveChannel(ch, contextList)
+                                        },
+                                        onPlayCatchup = luminaViewModel::playCatchupProgram,
+                                        onOpenArchive = luminaViewModel::openCatchupArchive,
+                                        onToggleFavorite = { ch ->
+                                            luminaViewModel.toggleFavorite(
+                                                MediaContentType.LIVE,
+                                                ch.streamId,
+                                                ch.name,
+                                                ch.categoryName,
+                                                ch.logoUrl,
+                                                ch.streamUrl
+                                            )
+                                        },
+                                        sportsHub = sportsHub,
+                                        scheduledReminderKeys = scheduledReminderKeys,
+                                        favoriteChannelOrder = favoriteChannelOrderPref,
+                                        onMoveFavorite = luminaViewModel::moveFavoriteChannel,
+                                        onResetFavoriteOrder = luminaViewModel::resetFavoriteChannelOrder,
+                                        onOpenChannelSchedule = { ch -> scheduleDialogChannel = ch },
+                                        onOpenChannelQuickActions = { ch -> quickActionsChannel = ch },
+                                        onOpenFootballCenter = {
+                                            showFootballCenter = true
+                                            luminaViewModel.refreshFootballFixtures(footballDayOffset)
+                                        },
+                                        onToggleReminder = ::requestOrToggleMatchReminder
+                                    )
+
+                                    LuminaTab.MOVIES -> MoviesScreen(
+                                        activePlaylist = activePlaylist,
+                                        movies = vodMovies,
+                                        categories = vodCategories,
+                                        favoriteKeys = favoriteKeys,
+                                        watchedMovieKeys = watchedMovieKeys,
+                                        onAddProvider = {
+                                            editingProvider = null
+                                            showProviderDialog = true
+                                        },
+                                        onOpenCategoryManager = { showCategoryManager = true },
+                                        onOpenMovie = luminaViewModel::openMovieDetails
+                                    )
+
+                                    LuminaTab.SERIES -> SeriesScreen(
+                                        activePlaylist = activePlaylist,
+                                        seriesList = seriesList,
+                                        categories = seriesCategories,
+                                        favoriteKeys = favoriteKeys,
+                                        onAddProvider = {
+                                            editingProvider = null
+                                            showProviderDialog = true
+                                        },
+                                        onOpenCategoryManager = { showCategoryManager = true },
+                                        onOpenSeries = luminaViewModel::openSeriesDetails
+                                    )
+
+                                    LuminaTab.SEARCH -> SearchScreen(
+                                        query = searchQuery,
+                                        channelResults = searchChannels,
+                                        epgResults = searchEpg,
+                                        vodResults = searchVod,
+                                        seriesResults = searchSeries,
+                                        favoriteKeys = favoriteKeys,
+                                        scheduledReminderKeys = scheduledReminderKeys,
+                                        findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
+                                        onQueryChange = luminaViewModel::updateSearchQuery,
+                                        onPlayChannel = { ch -> luminaViewModel.playLiveChannel(ch) },
+                                        onToggleChannelFavorite = { ch ->
+                                            luminaViewModel.toggleFavorite(
+                                                MediaContentType.LIVE,
+                                                ch.streamId,
+                                                ch.name,
+                                                ch.categoryName,
+                                                ch.logoUrl,
+                                                ch.streamUrl
+                                            )
+                                        },
+                                        onOpenChannelSchedule = { ch -> scheduleDialogChannel = ch },
+                                        onOpenChannelQuickActions = { ch -> quickActionsChannel = ch },
+                                        onToggleProgramReminder = ::requestOrToggleMatchReminder,
+                                        onOpenMovie = luminaViewModel::openMovieDetails,
+                                        onOpenSeries = luminaViewModel::openSeriesDetails
+                                    )
+
+                                    LuminaTab.SETTINGS -> SettingsScreen(
+                                        userEmail = currentUser.email.orEmpty(),
+                                        userDisplayName = currentUser.displayName.orEmpty(),
+                                        playlists = playlists,
+                                        activePlaylist = activePlaylist,
+                                        accountInfo = accountInfo,
+                                        syncProgress = syncProgress,
+                                        displayModePref = displayModePref,
+                                        isHardwareTv = isHardwareTv,
+                                        cleanChannelNames = cleanChannelNamesPref,
+                                        autoSyncInterval = autoSyncIntervalPref,
+                                        autoSyncWifiOnly = autoSyncWifiOnlyPref,
+                                        lastLocalSyncMs = lastLocalSyncMsPref,
+                                        pinnedCategoriesCount = pinnedCategories.size,
+                                        hiddenCategoriesCount = hiddenCategories.size,
+                                        channelCount = liveChannels.size,
+                                        vodCount = vodMovies.size,
+                                        seriesCount = seriesList.size,
+                                        onAddProvider = {
+                                            editingProvider = null
+                                            showProviderDialog = true
+                                        },
+                                        onEditProvider = { pl ->
+                                            editingProvider = pl
+                                            showProviderDialog = true
+                                        },
+                                        onSelectProvider = luminaViewModel::selectActiveProvider,
+                                        onDeleteProvider = luminaViewModel::deleteProvider,
+                                        onSyncNow = { luminaViewModel.syncProvider() },
+                                        onRefreshEpg = luminaViewModel::refreshEpg,
+                                        onChangeDisplayMode = luminaViewModel::setDisplayMode,
+                                        onToggleCleanChannelNames = luminaViewModel::setCleanChannelNames,
+                                        onChangeAutoSyncInterval = luminaViewModel::setAutoSyncInterval,
+                                        onToggleAutoSyncWifiOnly = luminaViewModel::setAutoSyncWifiOnly,
+                                        onOpenCategoryManager = { showCategoryManager = true },
+                                        onSignOut = {
+                                            signOutGoogle(credentialManager, scope)
+                                        },
+                                        bufferProfile = bufferProfilePref,
+                                        autoReconnect = autoReconnectPref,
+                                        autoPlayLastChannel = autoPlayLastChannelPref,
+                                        subtitleStyle = subtitleStylePref,
+                                        epgTimeOffsetMinutes = epgTimeOffsetMinutesPref,
+                                        extraEpgUrl = extraEpgUrlPref,
+                                        epgMatchedCount = epgMatchedCount,
+                                        onChangeBufferProfile = luminaViewModel::setBufferProfile,
+                                        onToggleAutoReconnect = luminaViewModel::setAutoReconnect,
+                                        onToggleAutoPlayLastChannel = luminaViewModel::setAutoPlayLastChannel,
+                                        onChangeSubtitleSize = luminaViewModel::setSubtitleSize,
+                                        onChangeSubtitleColor = luminaViewModel::setSubtitleColor,
+                                        onToggleSubtitleDarkBg = luminaViewModel::setSubtitleDarkBackground,
+                                        onChangeEpgTimeOffset = luminaViewModel::setEpgTimeOffsetMinutes,
+                                        onSaveExtraEpgUrl = luminaViewModel::setExtraEpgUrlAndRefresh,
+                                        antiSpoilerMode = antiSpoilerModePref,
+                                        preferIsraeliStreams = preferIsraeliStreamsPref,
+                                        followedLeaguesCount = followedLeaguesPref.size,
+                                        followedTeamsCount = followedTeamsPref.size,
+                                        onToggleAntiSpoilerMode = luminaViewModel::setAntiSpoilerMode,
+                                        onTogglePreferIsraeliStreams = luminaViewModel::setPreferIsraeliStreams,
+                                        onOpenFootballCenter = {
+                                            showFootballCenter = true
+                                            luminaViewModel.refreshFootballFixtures(footballDayOffset)
+                                        },
+                                        hebrewChannelNames = hebrewChannelNamesPref,
+                                        autoIsraeliEpg = autoIsraeliEpgPref,
+                                        lastEpgSources = lastEpgSourcesPref,
+                                        onToggleHebrewChannelNames = luminaViewModel::setHebrewChannelNames,
+                                        onToggleAutoIsraeliEpg = luminaViewModel::setAutoIsraeliEpg
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Movie / Series Detail Fullscreen Overlay
+            if (detailOverlay != DetailOverlayState.None) {
+                DetailOverlayScreen(
+                    state = detailOverlay,
+                    watchHistory = watchHistory,
+                    favoriteKeys = favoriteKeys,
+                    watchedMovieKeys = watchedMovieKeys,
+                    watchedEpisodeKeys = watchedEpisodeKeys,
+                    onBack = luminaViewModel::dismissDetails,
+                    onPlayMovie = luminaViewModel::playMovie,
+                    onPlayEpisode = { series, ep, seasons ->
+                        luminaViewModel.playSeriesEpisode(series, ep, seasons)
+                    },
+                    onToggleMovieFavorite = { vod ->
+                        luminaViewModel.toggleFavorite(
+                            MediaContentType.MOVIE,
+                            vod.streamId,
+                            vod.name,
+                            vod.categoryName,
+                            vod.posterUrl,
+                            vod.streamUrl
+                        )
+                    },
+                    onToggleSeriesFavorite = { show ->
+                        luminaViewModel.toggleFavorite(
+                            MediaContentType.SERIES,
+                            show.seriesId,
+                            show.name,
+                            show.categoryName,
+                            show.posterUrl,
+                            ""
+                        )
+                    },
+                    onToggleMovieWatched = luminaViewModel::toggleMovieWatched,
+                    onToggleEpisodeWatched = luminaViewModel::toggleEpisodeWatched
+                )
+            }
+
+            // 3. Fullscreen Media3 Cinema Player Overlay
+            val playback = activePlayback
+            if (playback != null) {
+                val favType = if (playback.contentType == MediaContentType.EPISODE) {
+                    MediaContentType.SERIES
+                } else {
+                    playback.contentType
+                }
+                val favKey = if (playback.contentType == MediaContentType.EPISODE) {
+                    playback.seriesId.ifBlank { playback.itemKey }
+                } else {
+                    playback.itemKey
+                }
+                LuminaPlayerScreen(
+                    request = playback,
+                    contextChannels = zapChannelList,
+                    allLiveChannels = liveChannels,
+                    favoriteKeys = favoriteKeys,
+                    aspectRatioMode = aspectRatioPref,
+                    isFavorite = favoriteCompositeKey(favType, favKey) in favoriteKeys,
+                    nowNext = luminaViewModel.findNowNextForChannel(
+                        epgChannelId = playback.itemKey,
+                        epgMap = epgByChannel,
+                        fallbackKey = playback.epgChannelId
+                    ),
+                    findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
+                    onChangeAspectRatio = luminaViewModel::setAspectRatio,
+                    onToggleFavorite = {
+                        luminaViewModel.toggleFavorite(
+                            favType,
+                            favKey,
+                            playback.title,
+                            playback.subtitle,
+                            playback.posterUrl,
+                            playback.streamUrl
+                        )
+                    },
+                    onSelectChannel = { ch, contextList ->
+                        luminaViewModel.playLiveChannel(ch, contextList)
+                    },
+                    onZapChannel = luminaViewModel::zapChannel,
+                    onPlayNextEpisode = luminaViewModel::playNextEpisode,
+                    onOpenMultiView = { luminaViewModel.openMultiView() },
+                    supportsCatchup = playback.contentType == MediaContentType.LIVE &&
+                        !playback.isCatchup &&
+                        liveChannels.any { it.streamId == playback.itemKey && it.tvArchive },
+                    onOpenCatchupArchive = {
+                        luminaViewModel.openCatchupArchiveByStreamId(playback.itemKey)
+                    },
+                    bufferProfile = bufferProfilePref,
+                    autoReconnectEnabled = autoReconnectPref,
+                    subtitleStyle = subtitleStylePref,
+                    backupChannels = currentBackupChannels,
+                    liveFixtures = footballFixtures,
+                    activeMatchFixture = activeMatchFixture,
+                    activeMatchDetails = activeMatchDetails,
+                    activeMatchDetailsLoading = activeMatchDetailsLoading,
+                    antiSpoilerMode = antiSpoilerModePref,
+                    onToggleAntiSpoilerMode = luminaViewModel::setAntiSpoilerMode,
+                    onSwitchBackupChannel = luminaViewModel::switchToBackupChannel,
+                    onSelectMatchForStats = luminaViewModel::selectActiveMatchForPlayer,
+                    onRefreshMatchStats = luminaViewModel::refreshActiveMatchDetails,
+                    onOpenParallelFixture = luminaViewModel::onFixtureWatchClicked,
+                    onAddParallelToMultiView = luminaViewModel::addParallelMatchToMultiView,
+                    previousChannel = previousLiveChannel,
+                    onSwitchPreviousChannel = luminaViewModel::switchToPreviousChannel,
+                    favoriteChannelOrder = favoriteChannelOrderPref,
+                    channelSchedulePrograms = remember(epgByChannel, playback.itemKey, playback.epgChannelId) {
+                        epgByChannel[playback.itemKey]?.takeIf { it.isNotEmpty() }
+                            ?: epgByChannel[playback.epgChannelId]?.takeIf { playback.epgChannelId.isNotBlank() && it.isNotEmpty() }
+                            ?: emptyList()
+                    },
+                    scheduledReminderKeys = scheduledReminderKeys,
+                    onPlayCatchupProgram = { prog ->
+                        val activeCh = liveChannels.firstOrNull { it.streamId == playback.itemKey }
+                        if (activeCh != null) {
+                            luminaViewModel.playCatchupProgram(activeCh, prog)
+                        }
+                    },
+                    onToggleProgramReminder = { prog ->
+                        val activeCh = liveChannels.firstOrNull { it.streamId == playback.itemKey }
+                        if (activeCh != null) {
+                            requestOrToggleMatchReminder(activeCh, prog)
+                        }
+                    },
+                    onSaveProgress = luminaViewModel::savePlaybackProgress,
+                    onClose = luminaViewModel::closePlayer
+                )
+            }
+
+            // 4. Multi-View Split-Screen Live Player Overlay
+            if (multiViewChannels.size >= 2) {
+                MultiViewPlayerScreen(
+                    channels = multiViewChannels,
+                    allChannels = liveChannels,
+                    onReplaceChannel = luminaViewModel::setMultiViewSlot,
+                    onPromoteToFullscreen = luminaViewModel::promoteMultiViewChannel,
+                    onClose = luminaViewModel::closeMultiView
+                )
+            }
+
+            // 5. Cloud-Synced Category Manager Dialog
+            if (showCategoryManager) {
+                CategoryManagerDialog(
+                    allCategories = allCatalogCategories,
+                    pinnedCategories = pinnedCategories,
+                    hiddenCategories = hiddenCategories,
+                    onTogglePin = luminaViewModel::togglePinCategory,
+                    onToggleHide = luminaViewModel::toggleHideCategory,
+                    onResetAll = luminaViewModel::resetCategoryPreferences,
+                    onDismiss = { showCategoryManager = false }
+                )
+            }
+
+            // 5b. Catch-Up Archive Picker Dialog
+            if (catchupDialogState != CatchupDialogState.None) {
+                CatchupArchiveDialog(
+                    state = catchupDialogState,
+                    onPlayProgram = luminaViewModel::playCatchupProgram,
+                    onPlayManualOffset = { ch, hours ->
+                        luminaViewModel.playManualCatchupOffset(ch, hours)
+                    },
+                    onDismiss = luminaViewModel::dismissCatchupArchive
+                )
+            }
+
+            // 5c. Football & Sports Match Center Modal
+            if (showFootballCenter) {
+                FootballCenterDialog(
+                    sportsHub = sportsHub,
+                    fixtures = footballFixtures,
+                    fixturesLoading = footballLoading,
+                    dayOffset = footballDayOffset,
+                    followedLeagues = followedLeaguesPref,
+                    followedTeams = followedTeamsPref,
+                    antiSpoilerMode = antiSpoilerModePref,
+                    preferIsraeliStreams = preferIsraeliStreamsPref,
+                    scheduledReminderKeys = scheduledReminderKeys,
+                    onSelectDayOffset = luminaViewModel::refreshFootballFixtures,
+                    onRefreshFixtures = { luminaViewModel.refreshFootballFixtures(footballDayOffset) },
+                    onToggleLeague = luminaViewModel::toggleFollowedLeague,
+                    onToggleTeam = luminaViewModel::toggleFollowedTeam,
+                    onSetAntiSpoilerMode = luminaViewModel::setAntiSpoilerMode,
+                    onSetPreferIsraeliStreams = luminaViewModel::setPreferIsraeliStreams,
+                    onWatchFixture = { fx ->
+                        showFootballCenter = false
+                        luminaViewModel.onFixtureWatchClicked(fx)
+                    },
+                    onToggleFixtureReminder = ::requestOrToggleFixtureReminder,
+                    onPlayChannel = { ch, sportsList ->
+                        luminaViewModel.playLiveChannel(ch, sportsList)
+                    },
+                    onOpenSportsMultiView = luminaViewModel::openSportsMultiView,
+                    onDismiss = { showFootballCenter = false },
+                    fixtureBroadcasters = fixtureBroadcasters
+                )
+            }
+
+            // 5d. Ranked Football Stream Picker Dialog (when a match has multiple candidate streams)
+            val streamPicker = pendingStreamPicker
+            if (streamPicker != null) {
+                MatchStreamPickerDialog(
+                    resolution = streamPicker,
+                    onSelectChannel = { ch ->
+                        val backups = streamPicker.candidates.map { it.channel }
+                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, backups)
+                    },
+                    onDismiss = luminaViewModel::dismissStreamPicker
+                )
+            }
+
+            // 5e. Shared Full 24h Channel Schedule Dialog (accessible from Live TV, Search, Quick Menu)
+            scheduleDialogChannel?.let { ch ->
+                val chPrograms = remember(epgByChannel, ch.streamId, ch.epgChannelId) {
+                    epgByChannel[ch.streamId]?.takeIf { it.isNotEmpty() }
+                        ?: epgByChannel[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
+                        ?: emptyList()
+                }
+                ChannelScheduleDialog(
+                    channel = ch,
+                    programs = chPrograms,
+                    scheduledReminderKeys = scheduledReminderKeys,
+                    onPlayLive = { luminaViewModel.playLiveChannel(ch) },
+                    onPlayCatchup = { prog -> luminaViewModel.playCatchupProgram(ch, prog) },
+                    onToggleReminder = { prog -> requestOrToggleMatchReminder(ch, prog) },
+                    onDismiss = { scheduleDialogChannel = null }
+                )
+            }
+
+            // 5f. Shared Long-Press / TV-Menu Quick Actions Dialog (accessible from Home, Live TV, Search)
+            quickActionsChannel?.let { ch ->
+                ChannelQuickActionsDialog(
+                    channel = ch,
+                    nowNext = luminaViewModel.findNowNextForChannel(
+                        epgChannelId = ch.streamId,
+                        epgMap = epgByChannel,
+                        fallbackKey = ch.epgChannelId
+                    ),
+                    isFavorite = favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys,
+                    canMultiView = liveChannels.size >= 2,
+                    onWatchLive = { luminaViewModel.playLiveChannel(ch) },
+                    onOpenSchedule = { scheduleDialogChannel = ch },
+                    onOpenArchive = { luminaViewModel.openCatchupArchive(ch) },
+                    onToggleFavorite = {
+                        luminaViewModel.toggleFavorite(
+                            MediaContentType.LIVE,
+                            ch.streamId,
+                            ch.name,
+                            ch.categoryName,
+                            ch.logoUrl,
+                            ch.streamUrl
+                        )
+                    },
+                    onOpenMultiView = { luminaViewModel.openMultiView(ch) },
+                    onDismiss = { quickActionsChannel = null }
+                )
+            }
+
+            // 6. Add / Edit IPTV Provider Modal
+            if (showProviderDialog) {
+                ProviderSetupDialog(
+                    initialProfile = editingProvider,
+                    onDismiss = { showProviderDialog = false },
+                    onSubmit = { name, type, serverUrl, username, password, epgUrl, localUri, editingId ->
+                        luminaViewModel.addOrUpdateProvider(
+                            name = name,
+                            type = type,
+                            serverUrl = serverUrl,
+                            username = username,
+                            password = password,
+                            epgUrl = epgUrl,
+                            localFileUri = localUri,
+                            editingId = editingId,
+                            onComplete = { ok ->
+                                if (ok) showProviderDialog = false
+                            }
+                        )
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneTopBrandBar(
+    activeProviderName: String?,
+    onSearchClick: () -> Unit,
+    onSettingsClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_icon_lumina_1796849843762),
+                contentDescription = "Lumina TV",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+            )
+            Column {
+                Text(
+                    text = "LUMINA TV",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PlatinumText
+                )
+                if (!activeProviderName.isNullOrBlank()) {
+                    Text(
+                        text = activeProviderName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateMutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onSearchClick,
+                modifier = Modifier
+                    .testTag("top_search_button")
+                    .size(48.dp)
+            ) {
+                Icon(Icons.Filled.Search, contentDescription = "חיפוש", tint = PlatinumText)
+            }
+            IconButton(
+                onClick = onSettingsClick,
+                modifier = Modifier
+                    .testTag("top_settings_button")
+                    .size(48.dp)
+            ) {
+                Icon(Icons.Filled.Settings, contentDescription = "הגדרות", tint = PlatinumText)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LuminaBottomNavigationBar(
+    currentTab: LuminaTab,
+    onSelectTab: (LuminaTab) -> Unit
+) {
+    val primaryTabs = listOf(LuminaTab.HOME, LuminaTab.LIVE, LuminaTab.MOVIES, LuminaTab.SERIES)
+    NavigationBar(
+        containerColor = ObsidianSurface.copy(alpha = 0.96f),
+        contentColor = PlatinumText,
+        tonalElevation = 8.dp,
+        modifier = Modifier
+            .border(width = 0.5.dp, color = ObsidianGlassBorder)
+            .navigationBarsPadding()
+    ) {
+        primaryTabs.forEach { tab ->
+            val selected = currentTab == tab
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelectTab(tab) },
+                icon = {
+                    Icon(
+                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                        contentDescription = tab.labelHe
+                    )
+                },
+                label = {
+                    Text(
+                        text = tab.labelHe,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = SlateMutedText,
+                    unselectedTextColor = SlateMutedText
+                ),
+                modifier = Modifier.testTag(tab.tag)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LuminaSideNavigationRail(
+    currentTab: LuminaTab,
+    isTvMode: Boolean,
+    onSelectTab: (LuminaTab) -> Unit
+) {
+    val railWidth = if (isTvMode) 210.dp else 92.dp
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(railWidth)
+            .background(ObsidianSurface)
+            .border(width = 1.dp, color = ObsidianGlassBorder)
+            .padding(
+                horizontal = if (isTvMode) 18.dp else 10.dp,
+                vertical = if (isTvMode) 28.dp else 16.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = if (isTvMode) Alignment.Start else Alignment.CenterHorizontally
+    ) {
+        // Brand Badge
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_icon_lumina_1796849843762),
+                contentDescription = "Lumina TV",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+            )
+            if (isTvMode) {
+                Text(
+                    text = "LUMINA TV",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PlatinumText
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        LuminaTab.entries.forEach { tab ->
+            val selected = currentTab == tab
+            Row(
+                modifier = Modifier
+                    .testTag(tab.tag)
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .luminaInteractive(
+                        shape = RoundedCornerShape(14.dp),
+                        tvScale = 1.05f,
+                        unfocusedBorderColor = if (selected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                        } else {
+                            Color.Transparent
+                        },
+                        onClick = { onSelectTab(tab) }
+                    )
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else Color.Transparent
+                    )
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (isTvMode) Arrangement.spacedBy(14.dp) else Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                    contentDescription = tab.labelHe,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else SlateMutedText,
+                    modifier = Modifier.size(24.dp)
+                )
+                if (isTvMode) {
+                    Text(
+                        text = tab.labelHe,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (selected) PlatinumText else SlateMutedText,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}

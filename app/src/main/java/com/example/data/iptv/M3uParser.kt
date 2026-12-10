@@ -1,0 +1,189 @@
+package com.example.data.iptv
+
+import android.content.Context
+import android.net.Uri
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedSeriesEntity
+import com.example.data.local.CachedVodEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
+
+data class M3uParseResult(
+    val channels: List<CachedChannelEntity>,
+    val vod: List<CachedVodEntity>,
+    val series: List<CachedSeriesEntity>,
+    val discoveredEpgUrl: String
+)
+
+class M3uParser(
+    private val okHttpClient: OkHttpClient = XtreamClient.defaultIptvOkHttpClient()
+) {
+    private val attrRegex = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
+
+    suspend fun parseFromUrl(playlistId: String, m3uUrl: String): M3uParseResult =
+        withContext(Dispatchers.IO) {
+            val normalized = XtreamClient.normalizeServerUrl(m3uUrl)
+            val request = Request.Builder().url(normalized).get().build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("לא ניתן להוריד את רשימת ה-M3U (קוד שגיאה ${response.code}).")
+                }
+                val stream = response.body?.byteStream()
+                    ?: throw IOException("קובץ ה-M3U שהתקבל ריק.")
+                parseInputStream(playlistId, stream)
+            }
+        }
+
+    suspend fun parseFromContentUri(
+        context: Context,
+        playlistId: String,
+        uri: Uri
+    ): M3uParseResult = withContext(Dispatchers.IO) {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IOException("לא ניתן לפתוח את קובץ ה-M3U שנבחר.")
+        stream.use { parseInputStream(playlistId, it) }
+    }
+
+    fun parseInputStream(playlistId: String, inputStream: InputStream): M3uParseResult {
+        val channels = mutableListOf<CachedChannelEntity>()
+        val vod = mutableListOf<CachedVodEntity>()
+        val series = mutableListOf<CachedSeriesEntity>()
+        var discoveredEpgUrl = ""
+
+        val reader = BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8))
+        var pendingName = ""
+        var pendingLogo = ""
+        var pendingGroup = "כללי"
+        var pendingTvgId = ""
+        var pendingExtInf = false
+        var index = 0
+
+        reader.forEachLine { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty()) return@forEachLine
+
+            if (line.startsWith("#EXTM3U", ignoreCase = true)) {
+                val attrs = extractAttributes(line)
+                discoveredEpgUrl = attrs["url-tvg"]
+                    ?: attrs["x-tvg-url"]
+                    ?: attrs["tvg-url"]
+                    ?: discoveredEpgUrl
+                return@forEachLine
+            }
+
+            if (line.startsWith("#EXTINF", ignoreCase = true)) {
+                val attrs = extractAttributes(line)
+                pendingTvgId = attrs["tvg-id"].orEmpty().trim()
+                pendingLogo = attrs["tvg-logo"].orEmpty().trim()
+                pendingGroup = attrs["group-title"].orEmpty().trim().ifBlank { "כללי" }
+                val commaIdx = line.lastIndexOf(',')
+                val fallbackName = attrs["tvg-name"].orEmpty().trim()
+                pendingName = if (commaIdx in 0 until line.length - 1) {
+                    line.substring(commaIdx + 1).trim()
+                } else {
+                    fallbackName
+                }.ifBlank { "Channel ${index + 1}" }
+                pendingExtInf = true
+                return@forEachLine
+            }
+
+            if (line.startsWith("#")) return@forEachLine
+
+            if (pendingExtInf && (line.startsWith("http://", true) ||
+                    line.startsWith("https://", true) ||
+                    line.startsWith("rtmp://", true) ||
+                    line.startsWith("rtsp://", true))
+            ) {
+                index++
+                val lowerUrl = line.lowercase()
+                val lowerGroup = pendingGroup.lowercase()
+                val isMovie = lowerUrl.contains("/movie/") ||
+                    lowerUrl.endsWith(".mp4") ||
+                    lowerUrl.endsWith(".mkv") ||
+                    lowerUrl.endsWith(".avi") ||
+                    lowerGroup.contains("vod") ||
+                    lowerGroup.contains("movie") ||
+                    lowerGroup.contains("סרטים")
+                val isSeries = lowerUrl.contains("/series/") ||
+                    lowerGroup.contains("series") ||
+                    lowerGroup.contains("סדרות")
+
+                val itemKey = "m3u_$index"
+                when {
+                    isSeries -> {
+                        series.add(
+                            CachedSeriesEntity(
+                                uid = "${playlistId}_series_$itemKey",
+                                playlistId = playlistId,
+                                seriesId = itemKey,
+                                name = pendingName,
+                                categoryName = pendingGroup,
+                                posterUrl = pendingLogo,
+                                backdropUrl = pendingLogo,
+                                plot = "",
+                                genre = pendingGroup,
+                                rating = "",
+                                releaseDate = "",
+                                directStreamUrl = line
+                            )
+                        )
+                    }
+                    isMovie -> {
+                        val ext = line.substringAfterLast('.', "mp4").take(5)
+                        vod.add(
+                            CachedVodEntity(
+                                uid = "${playlistId}_vod_$itemKey",
+                                playlistId = playlistId,
+                                streamId = itemKey,
+                                name = pendingName,
+                                categoryName = pendingGroup,
+                                posterUrl = pendingLogo,
+                                streamUrl = line,
+                                containerExtension = ext,
+                                rating = "",
+                                addedTimestamp = index.toLong()
+                            )
+                        )
+                    }
+                    else -> {
+                        channels.add(
+                            CachedChannelEntity(
+                                uid = "${playlistId}_live_$itemKey",
+                                playlistId = playlistId,
+                                streamId = itemKey,
+                                number = index,
+                                name = pendingName,
+                                categoryName = pendingGroup,
+                                logoUrl = pendingLogo,
+                                streamUrl = line,
+                                epgChannelId = pendingTvgId
+                            )
+                        )
+                    }
+                }
+                pendingExtInf = false
+            }
+        }
+
+        return M3uParseResult(
+            channels = channels,
+            vod = vod,
+            series = series,
+            discoveredEpgUrl = discoveredEpgUrl.split(",").firstOrNull()?.trim().orEmpty()
+        )
+    }
+
+    private fun extractAttributes(line: String): Map<String, String> {
+        val result = HashMap<String, String>()
+        attrRegex.findAll(line).forEach { match ->
+            result[match.groupValues[1].lowercase()] = match.groupValues[2]
+        }
+        return result
+    }
+}

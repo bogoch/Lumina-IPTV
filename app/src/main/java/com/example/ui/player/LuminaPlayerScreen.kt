@@ -1,0 +1,1602 @@
+package com.example.ui.player
+
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Rational
+import android.util.TypedValue
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import com.example.data.cloud.MediaContentType
+import com.example.data.cloud.findActivity
+import com.example.data.football.FootballFixture
+import com.example.data.football.FootballMatchDetails
+import com.example.data.iptv.XtreamClient
+import com.example.data.local.AspectRatioMode
+import com.example.data.local.BufferProfile
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.data.local.SubtitleStylePrefs
+import com.example.ui.components.LiveBadge
+import com.example.ui.components.LocalAutoPipSetter
+import com.example.ui.components.LocalIsInPipMode
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.formatTimeHm
+import com.example.ui.components.formatTimeRangeHm
+import com.example.ui.components.luminaInteractive
+import com.example.ui.screens.ChannelScheduleDialog
+import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianGlassBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.PlaybackRequest
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+@OptIn(UnstableApi::class)
+@Composable
+fun LuminaPlayerScreen(
+    request: PlaybackRequest,
+    contextChannels: List<CachedChannelEntity>,
+    allLiveChannels: List<CachedChannelEntity>,
+    favoriteKeys: Set<String>,
+    aspectRatioMode: AspectRatioMode,
+    isFavorite: Boolean,
+    nowNext: EpgNowNext,
+    findNowNext: (String) -> EpgNowNext,
+    onChangeAspectRatio: (AspectRatioMode) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onSelectChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
+    onZapChannel: (Int) -> Unit,
+    onPlayNextEpisode: () -> Unit,
+    onOpenMultiView: () -> Unit,
+    supportsCatchup: Boolean = false,
+    onOpenCatchupArchive: () -> Unit = {},
+    bufferProfile: BufferProfile = BufferProfile.BALANCED,
+    autoReconnectEnabled: Boolean = true,
+    subtitleStyle: SubtitleStylePrefs = SubtitleStylePrefs(),
+    backupChannels: List<CachedChannelEntity> = emptyList(),
+    liveFixtures: List<FootballFixture> = emptyList(),
+    activeMatchFixture: FootballFixture? = null,
+    activeMatchDetails: FootballMatchDetails? = null,
+    activeMatchDetailsLoading: Boolean = false,
+    antiSpoilerMode: Boolean = false,
+    onToggleAntiSpoilerMode: (Boolean) -> Unit = {},
+    onSwitchBackupChannel: (CachedChannelEntity) -> Unit = {},
+    onSelectMatchForStats: (FootballFixture) -> Unit = {},
+    onRefreshMatchStats: () -> Unit = {},
+    onOpenParallelFixture: (FootballFixture) -> Unit = {},
+    onAddParallelToMultiView: (FootballFixture) -> Unit = {},
+    previousChannel: CachedChannelEntity? = null,
+    onSwitchPreviousChannel: () -> Unit = {},
+    favoriteChannelOrder: List<String> = emptyList(),
+    channelSchedulePrograms: List<CachedEpgEntity> = emptyList(),
+    scheduledReminderKeys: Set<String> = emptySet(),
+    onPlayCatchupProgram: (CachedEpgEntity) -> Unit = {},
+    onToggleProgramReminder: (CachedEpgEntity) -> Unit = {},
+    onSaveProgress: (PlaybackRequest, Long, Long) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isTv = LocalIsTvMode.current
+    val isInPipMode = LocalIsInPipMode.current
+    val setAutoPip = LocalAutoPipSetter.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val isTrueLive = request.contentType == MediaContentType.LIVE && !request.isCatchup
+    val isSeekable = !isTrueLive
+    val latestRequest by rememberUpdatedState(request)
+    val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val latestOnClose by rememberUpdatedState(onClose)
+    val latestOnPlayNextEpisode by rememberUpdatedState(onPlayNextEpisode)
+    val latestAutoReconnect by rememberUpdatedState(autoReconnectEnabled)
+    val latestIsTrueLive by rememberUpdatedState(isTrueLive)
+
+    var showControls by remember { mutableStateOf(true) }
+    var showChannelDrawer by remember { mutableStateOf(false) }
+    var showMatchStatsDrawer by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var showTracksDialog by remember { mutableStateOf(false) }
+    var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var isForcedLandscape by remember { mutableStateOf(false) }
+    var isLocked by remember { mutableStateOf(false) }
+    var showUnlockButton by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(true) }
+
+    // Enable automatic Picture-in-Picture on phone when actively playing video
+    LaunchedEffect(isTv, isPlaying) {
+        setAutoPip(!isTv && isPlaying)
+    }
+    DisposableEffect(Unit) {
+        onDispose { setAutoPip(false) }
+    }
+    var isBuffering by remember { mutableStateOf(true) }
+    var playbackEnded by remember(request.streamUrl) { mutableStateOf(false) }
+    var errorText by remember(request.streamUrl) { mutableStateOf<String?>(null) }
+    var reconnectAttempts by remember(request.streamUrl) { mutableIntStateOf(0) }
+    var isReconnecting by remember(request.streamUrl) { mutableStateOf(false) }
+    var currentPosMs by remember(request.streamUrl) { mutableLongStateOf(request.startPositionMs) }
+    var durationMs by remember(request.streamUrl) { mutableLongStateOf(0L) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
+    var interactionCounter by remember { mutableLongStateOf(0L) }
+    var streamQuality by remember(request.streamUrl) { mutableStateOf(StreamQualityInfo()) }
+    var gestureHud by remember { mutableStateOf<GestureHudState>(GestureHudState.None) }
+    var gestureTick by remember { mutableLongStateOf(0L) }
+    var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
+    var nextEpisodeDismissed by remember(request.streamUrl) { mutableStateOf(false) }
+    var nextEpisodeCountdown by remember(request.streamUrl) { mutableIntStateOf(10) }
+
+    val rootFocusRequester = remember { FocusRequester() }
+
+    // True immersive fullscreen: keep screen awake and hide status bar (battery/notifications) & nav bar
+    DisposableEffect(activity, view, lifecycleOwner) {
+        val window = activity?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val prevCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window?.attributes?.layoutInDisplayCutoutMode
+        } else null
+        val prevBrightness = window?.attributes?.screenBrightness
+
+        fun applyImmersiveMode() {
+            if (window == null) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+
+        applyImmersiveMode()
+
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                applyImmersiveMode()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (isForcedLandscape) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (window != null) {
+                window.attributes = window.attributes.apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && prevCutoutMode != null) {
+                        layoutInDisplayCutoutMode = prevCutoutMode
+                    }
+                    if (prevBrightness != null) {
+                        screenBrightness = prevBrightness
+                    }
+                }
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // Re-assert immersive fullscreen whenever dialogs close
+    LaunchedEffect(
+        showTracksDialog,
+        showSleepTimerDialog,
+        showChannelDrawer,
+        showMatchStatsDrawer,
+        showMoreMenu,
+        showBackupDialog
+    ) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (!showTracksDialog && !showSleepTimerDialog && !showMoreMenu && !showBackupDialog) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Auto-refresh live match stats every 35s while the Match Stats drawer is open
+    LaunchedEffect(showMatchStatsDrawer, activeMatchFixture?.eventId) {
+        if (showMatchStatsDrawer) {
+            if (activeMatchFixture == null && liveFixtures.isNotEmpty()) {
+                val initial = liveFixtures.firstOrNull { it.isLive } ?: liveFixtures.first()
+                onSelectMatchForStats(initial)
+            } else if (activeMatchFixture != null) {
+                onRefreshMatchStats()
+            }
+            while (showMatchStatsDrawer) {
+                delay(35_000L)
+                if (activeMatchFixture?.isLive == true) {
+                    onRefreshMatchStats()
+                }
+            }
+        }
+    }
+
+    val okHttpClient = remember { XtreamClient.defaultIptvOkHttpClient() }
+    val exoPlayer = remember(context, bufferProfile) {
+        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                bufferProfile.minBufferMs,
+                bufferProfile.maxBufferMs,
+                bufferProfile.bufferForPlaybackMs,
+                bufferProfile.bufferForPlaybackAfterRebufferMs
+            )
+            .build()
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setLoadControl(loadControl)
+            .build()
+    }
+
+    // Bind playback listener, stream quality telemetry, and lifecycle cleanup
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                playbackEnded = playbackState == Player.STATE_ENDED
+                if (playbackState == Player.STATE_READY) {
+                    errorText = null
+                    isReconnecting = false
+                    reconnectAttempts = 0
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    streamQuality = streamQuality.copy(
+                        width = videoSize.width,
+                        height = videoSize.height
+                    )
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                var fps = streamQuality.frameRate
+                var channels = streamQuality.audioChannels
+                var width = streamQuality.width
+                var height = streamQuality.height
+                for (group in tracks.groups) {
+                    if (!group.isSelected) continue
+                    for (i in 0 until group.length) {
+                        if (!group.isTrackSelected(i)) continue
+                        val fmt = group.getTrackFormat(i)
+                        if (group.type == C.TRACK_TYPE_VIDEO) {
+                            if (fmt.frameRate > 0f) fps = fmt.frameRate
+                            if (fmt.width > 0) width = fmt.width
+                            if (fmt.height > 0) height = fmt.height
+                        } else if (group.type == C.TRACK_TYPE_AUDIO) {
+                            if (fmt.channelCount > 0) channels = fmt.channelCount
+                        }
+                    }
+                }
+                streamQuality = StreamQualityInfo(width, height, fps, channels)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (latestIsTrueLive && latestAutoReconnect && reconnectAttempts < 4) {
+                    reconnectAttempts += 1
+                    isReconnecting = true
+                    isBuffering = true
+                    errorText = null
+                } else {
+                    isReconnecting = false
+                    isBuffering = false
+                    errorText = "לא ניתן לנגן את הזרם כרגע (${error.errorCodeName}). בדוק חיבור רשת, נסה שוב או פתח בנגן חיצוני."
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            latestOnSaveProgress(latestRequest, pos, dur)
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    // Silent Auto-Reconnect loop for live stream hiccups
+    LaunchedEffect(isReconnecting, reconnectAttempts, request.streamUrl) {
+        if (isReconnecting && reconnectAttempts in 1..4) {
+            delay(reconnectAttempts * 1500L)
+            if (isReconnecting) {
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = true
+            }
+        }
+    }
+
+    // Load media whenever streamUrl or exoPlayer changes (including fast channel zapping & Next Episode!)
+    LaunchedEffect(exoPlayer, request.streamUrl) {
+        errorText = null
+        isReconnecting = false
+        reconnectAttempts = 0
+        isBuffering = true
+        playbackEnded = false
+        val mediaItem = MediaItem.fromUri(request.streamUrl)
+        exoPlayer.setMediaItem(mediaItem)
+        exoPlayer.prepare()
+        if (isSeekable && request.startPositionMs > 5_000L) {
+            exoPlayer.seekTo(request.startPositionMs)
+        }
+        exoPlayer.playWhenReady = true
+        if (!isLocked) {
+            showControls = true
+            interactionCounter++
+        }
+    }
+
+    // Periodic UI progress update & cloud progress sync for VOD/Episodes
+    LaunchedEffect(exoPlayer, request.streamUrl) {
+        var tick = 0
+        while (true) {
+            delay(1000L)
+            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            tick++
+            if (isSeekable && !request.isCatchup && tick % 15 == 0 && isPlaying && durationMs > 0L) {
+                onSaveProgress(request, currentPosMs, durationMs)
+            }
+        }
+    }
+
+    // Sleep timer countdown
+    LaunchedEffect(sleepTimerRemainingSec != null) {
+        while (sleepTimerRemainingSec != null) {
+            delay(1000L)
+            val rem = sleepTimerRemainingSec ?: break
+            if (rem <= 1) {
+                sleepTimerRemainingSec = null
+                exoPlayer.pause()
+                latestOnSaveProgress(
+                    latestRequest,
+                    exoPlayer.currentPosition.coerceAtLeast(0L),
+                    exoPlayer.duration.coerceAtLeast(0L)
+                )
+                latestOnClose()
+                break
+            } else {
+                sleepTimerRemainingSec = rem - 1
+            }
+        }
+    }
+
+    // Next-Episode countdown trigger & auto-advance
+    val showNextEpisodeCard = request.nextEpisode != null &&
+        !nextEpisodeDismissed &&
+        !isLocked &&
+        (playbackEnded || (durationMs > 60_000L && (durationMs - currentPosMs) in 1L..25_000L))
+
+    LaunchedEffect(showNextEpisodeCard, request.streamUrl) {
+        if (showNextEpisodeCard) {
+            nextEpisodeCountdown = 10
+            while (nextEpisodeCountdown > 0) {
+                delay(1000L)
+                nextEpisodeCountdown--
+            }
+            if (!nextEpisodeDismissed) {
+                latestOnPlayNextEpisode()
+            }
+        }
+    }
+
+    // Auto-hide gesture HUD pill
+    LaunchedEffect(gestureTick) {
+        if (gestureHud !is GestureHudState.None) {
+            delay(950L)
+            gestureHud = GestureHudState.None
+        }
+    }
+
+    // Auto-hide unlock pill when locked
+    LaunchedEffect(isLocked, showUnlockButton) {
+        if (isLocked && showUnlockButton) {
+            delay(3000L)
+            showUnlockButton = false
+        }
+    }
+
+    // Auto-hide main HUD after 4.5s idle
+    LaunchedEffect(
+        showControls,
+        showChannelDrawer,
+        showMatchStatsDrawer,
+        showScheduleDialog,
+        showMoreMenu,
+        showBackupDialog,
+        showTracksDialog,
+        showSleepTimerDialog,
+        interactionCounter
+    ) {
+        if (showControls &&
+            !showChannelDrawer &&
+            !showMatchStatsDrawer &&
+            !showScheduleDialog &&
+            !showMoreMenu &&
+            !showBackupDialog &&
+            !showTracksDialog &&
+            !showSleepTimerDialog &&
+            isPlaying
+        ) {
+            delay(4500L)
+            showControls = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { rootFocusRequester.requestFocus() }
+    }
+
+    fun handleBackAction() {
+        when {
+            isLocked -> {
+                showUnlockButton = true
+            }
+            showScheduleDialog -> showScheduleDialog = false
+            showMoreMenu -> showMoreMenu = false
+            showBackupDialog -> showBackupDialog = false
+            showTracksDialog -> showTracksDialog = false
+            showSleepTimerDialog -> showSleepTimerDialog = false
+            showMatchStatsDrawer -> showMatchStatsDrawer = false
+            showChannelDrawer -> showChannelDrawer = false
+            showControls && isTv -> showControls = false
+            else -> {
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                onSaveProgress(request, pos, dur)
+                onClose()
+            }
+        }
+    }
+
+    BackHandler(onBack = ::handleBackAction)
+
+    val resizeMode = when (aspectRatioMode) {
+        AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        AspectRatioMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        AspectRatioMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (isLocked) {
+                    showUnlockButton = true
+                    return@onPreviewKeyEvent true
+                }
+                interactionCounter++
+                when (keyEvent.key) {
+                    Key.ChannelUp -> {
+                        if (isTrueLive) {
+                            onZapChannel(1)
+                            true
+                        } else false
+                    }
+                    Key.ChannelDown -> {
+                        if (isTrueLive) {
+                            onZapChannel(-1)
+                            true
+                        } else false
+                    }
+                    Key.DirectionUp -> {
+                        if (!showControls && !showChannelDrawer && isTrueLive) {
+                            onZapChannel(1)
+                            true
+                        } else false
+                    }
+                    Key.DirectionDown -> {
+                        if (!showControls && !showChannelDrawer && isTrueLive) {
+                            onZapChannel(-1)
+                            true
+                        } else false
+                    }
+                    Key.DirectionLeft -> {
+                        if (!showControls && !showChannelDrawer && isTrueLive) {
+                            showChannelDrawer = true
+                            true
+                        } else false
+                    }
+                    Key.DirectionCenter, Key.Enter -> {
+                        if (!showControls && !showChannelDrawer) {
+                            showControls = true
+                            true
+                        } else false
+                    }
+                    Key.MediaPlayPause -> {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        showControls = true
+                        true
+                    }
+                    else -> false
+                }
+            }
+            // Touch Gestures: tap to toggle HUD, double-tap left/right to seek ±10s, vertical drag left/right for brightness/volume
+            .pointerInput(isLocked, isSeekable, showChannelDrawer, isTv) {
+                detectTapGestures(
+                    onTap = {
+                        if (isLocked) {
+                            showUnlockButton = !showUnlockButton
+                        } else if (showChannelDrawer) {
+                            showChannelDrawer = false
+                        } else {
+                            showControls = !showControls
+                            interactionCounter++
+                        }
+                    },
+                    onDoubleTap = { offset ->
+                        if (isLocked || isTv || showChannelDrawer || !isSeekable) return@detectTapGestures
+                        val isLeftSide = offset.x < (size.width / 2f)
+                        val deltaMs = if (isLeftSide) -10_000L else 10_000L
+                        val maxPos = durationMs.coerceAtLeast(exoPlayer.currentPosition)
+                        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, maxPos)
+                        exoPlayer.seekTo(target)
+                        currentPosMs = target
+                        gestureHud = GestureHudState.SeekDelta(if (isLeftSide) -10 else 10)
+                        gestureTick++
+                    }
+                )
+            }
+            .pointerInput(isLocked, showChannelDrawer, isTv) {
+                if (isTv) return@pointerInput
+                var draggingBrightness = false
+                var currentBrightness = 0.5f
+                var currentVolumeFrac = 0.5f
+
+                detectVerticalDragGestures(
+                    onDragStart = { startOffset ->
+                        if (isLocked || showChannelDrawer) return@detectVerticalDragGestures
+                        draggingBrightness = startOffset.x < (size.width / 2f)
+                        if (draggingBrightness) {
+                            val winBright = activity?.window?.attributes?.screenBrightness ?: -1f
+                            currentBrightness = if (winBright in 0f..1f) {
+                                winBright
+                            } else {
+                                runCatching {
+                                    Settings.System.getInt(
+                                        context.contentResolver,
+                                        Settings.System.SCREEN_BRIGHTNESS
+                                    ) / 255f
+                                }.getOrDefault(0.5f)
+                            }
+                        } else if (audioManager != null) {
+                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            currentVolumeFrac = curVol.toFloat() / maxVol.toFloat()
+                        }
+                    },
+                    onVerticalDrag = { _, dragAmount ->
+                        if (isLocked || showChannelDrawer) return@detectVerticalDragGestures
+                        val sensitivity = (size.height * 0.65f).coerceAtLeast(240f)
+                        val delta = -dragAmount / sensitivity
+                        if (draggingBrightness) {
+                            currentBrightness = (currentBrightness + delta).coerceIn(0.03f, 1f)
+                            activity?.window?.let { win ->
+                                win.attributes = win.attributes.apply {
+                                    screenBrightness = currentBrightness
+                                }
+                            }
+                            gestureHud = GestureHudState.Brightness(currentBrightness)
+                            gestureTick++
+                        } else if (audioManager != null) {
+                            currentVolumeFrac = (currentVolumeFrac + delta).coerceIn(0f, 1f)
+                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            val targetVol = (currentVolumeFrac * maxVol).roundToInt().coerceIn(0, maxVol)
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                            gestureHud = GestureHudState.Volume(currentVolumeFrac)
+                            gestureTick++
+                        }
+                    }
+                )
+            }
+    ) {
+        val isPortraitLayout = maxHeight > maxWidth
+        val isWidePlayerBar = maxWidth >= 600.dp
+
+        fun toggleOrientation() {
+            val next = !isForcedLandscape
+            isForcedLandscape = next
+            activity?.requestedOrientation = if (next) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+
+        fun applySubtitleStyle(playerView: PlayerView, style: SubtitleStylePrefs) {
+            playerView.subtitleView?.apply {
+                setApplyEmbeddedStyles(false)
+                setApplyEmbeddedFontSizes(false)
+                setStyle(
+                    CaptionStyleCompat(
+                        style.color.argb,
+                        if (style.darkBackground) android.graphics.Color.argb(180, 0, 0, 0)
+                        else android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                        CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                        android.graphics.Color.BLACK,
+                        null
+                    )
+                )
+                setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, style.size.spSize)
+            }
+        }
+
+        fun openInExternalPlayer() {
+            exoPlayer.pause()
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse(request.streamUrl), "video/*")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(Intent.createChooser(intent, "בחר נגן חיצוני (VLC / MX)"))
+            }
+        }
+
+        // Media3 Video Surface
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = false
+                    this.resizeMode = resizeMode
+                    applySubtitleStyle(this, subtitleStyle)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { playerView ->
+                if (playerView.player !== exoPlayer) {
+                    playerView.player = exoPlayer
+                }
+                playerView.resizeMode = resizeMode
+                applySubtitleStyle(playerView, subtitleStyle)
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Buffering Indicator
+        if (isBuffering && errorText == null && !isReconnecting) {
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(54.dp)
+                    .align(Alignment.Center)
+            )
+        }
+
+        // Subtle Auto-Reconnect Glass Pill
+        AnimatedVisibility(
+            visible = isReconnecting && errorText == null && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 24.dp)
+        ) {
+            Surface(
+                color = ObsidianSurface.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(999.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = CinemaGold,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "השידור נקטע — מתחבר מחדש ($reconnectAttempts/4)...",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PlatinumText
+                    )
+                }
+            }
+        }
+
+        // Gesture Feedback HUD (Brightness / Volume / Double-Tap ±10s)
+        if (!isInPipMode) {
+            GestureHudOverlay(
+                state = gestureHud,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        // Stream Error Overlay with Retry & External Player Fallback
+        if (errorText != null && !isInPipMode) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+                    .widthIn(max = 440.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ObsidianSurface.copy(alpha = 0.94f))
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "שגיאה בניגון השידור",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = PlatinumText
+                )
+                Text(
+                    text = errorText!!,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMutedText
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            errorText = null
+                            reconnectAttempts = 0
+                            isReconnecting = false
+                            isBuffering = true
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = PlatinumText
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("נסה שוב")
+                    }
+                    Button(
+                        onClick = { openInExternalPlayer() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ObsidianSurfaceElevated,
+                            contentColor = PlatinumText
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("נגן חיצוני")
+                    }
+                }
+            }
+        }
+
+        // Screen Lock Floating Unlock Pill
+        AnimatedVisibility(
+            visible = isLocked && showUnlockButton && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 20.dp)
+        ) {
+            Surface(
+                color = ObsidianSurface.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(999.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .testTag("player_unlock_button")
+                    .luminaInteractive(
+                        shape = RoundedCornerShape(999.dp),
+                        onClick = {
+                            isLocked = false
+                            showUnlockButton = false
+                            showControls = true
+                            interactionCounter++
+                        }
+                    )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = "שחרר נעילת מסך",
+                        tint = CinemaGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "המסך נעול • הקש לשחרור",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PlatinumText
+                    )
+                }
+            }
+        }
+
+        // Auto-Hiding Cinema Glass HUD (completely hidden in PiP so video stays crystal clean)
+        AnimatedVisibility(
+            visible = showControls && !showChannelDrawer && !showMatchStatsDrawer && !showScheduleDialog && !isLocked && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to ObsidianCanvas.copy(alpha = 0.92f),
+                            0.36f to Color.Transparent,
+                            0.65f to Color.Transparent,
+                            1.0f to ObsidianCanvas.copy(alpha = 0.94f)
+                        )
+                    )
+                    .safeDrawingPadding()
+                    .padding(horizontal = if (isTv) 36.dp else 12.dp, vertical = 12.dp)
+            ) {
+                // CLEAN PORTRAIT-SAFE TOP BAR (Max 4-5 concise icons + More Menu sheet!)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PlayerHudIconButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "חזרה",
+                            onClick = {
+                                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                                onSaveProgress(request, pos, dur)
+                                onClose()
+                            },
+                            testTag = "player_back_button"
+                        )
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isTrueLive) LiveBadge()
+                                Text(
+                                    text = request.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = PlatinumText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (request.subtitle.isNotBlank()) {
+                                Text(
+                                    text = request.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateMutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // 1. Live Match Stats & Lineups Drawer Trigger (⚽)
+                        if (isTrueLive) {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.SportsSoccer,
+                                contentDescription = "סטטיסטיקה והרכבים בזמן אמת",
+                                tint = Color(0xFF10B981),
+                                onClick = {
+                                    interactionCounter++
+                                    showMatchStatsDrawer = true
+                                },
+                                testTag = "player_match_stats_button"
+                            )
+                        }
+
+                        // 2. Quick Backup Stream Failover Switcher (when alternates exist)
+                        if (isTrueLive && backupChannels.isNotEmpty()) {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.SwapHoriz,
+                                contentDescription = "החלף מקור / גיבוי",
+                                tint = CinemaGold,
+                                onClick = {
+                                    interactionCounter++
+                                    showBackupDialog = true
+                                },
+                                testTag = "player_backup_stream_button"
+                            )
+                        }
+
+                        // 3. On wide landscape/TV, keep Favorite & Rotate right on top bar
+                        if (isWidePlayerBar && !request.isCatchup) {
+                            PlayerHudIconButton(
+                                icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = "מועדפים",
+                                tint = if (isFavorite) CinemaGold else PlatinumText,
+                                onClick = {
+                                    interactionCounter++
+                                    onToggleFavorite()
+                                },
+                                testTag = "player_favorite_button"
+                            )
+                        }
+
+                        if (!isTv && isWidePlayerBar) {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.ScreenRotation,
+                                contentDescription = "סובב מסך",
+                                tint = if (isForcedLandscape) MaterialTheme.colorScheme.primary else PlatinumText,
+                                onClick = {
+                                    interactionCounter++
+                                    toggleOrientation()
+                                },
+                                testTag = "player_rotate_button"
+                            )
+                        }
+
+                        // 4. Quick Zap Channels Drawer (on Live)
+                        if (isTrueLive && allLiveChannels.isNotEmpty()) {
+                            PlayerHudIconButton(
+                                icon = Icons.AutoMirrored.Filled.List,
+                                contentDescription = "מגירת ערוצים מהירה",
+                                onClick = {
+                                    interactionCounter++
+                                    showChannelDrawer = true
+                                },
+                                testTag = "player_quick_zap_button"
+                            )
+                        }
+
+                        // 5. Sleek More Options Menu (holds Rotate, Favorite, Tracks, Aspect, Catch-Up, Multi-View, Sleep, Lock, PiP, External)
+                        PlayerHudIconButton(
+                            icon = Icons.Filled.MoreVert,
+                            contentDescription = "עוד אפשרויות נגן",
+                            onClick = {
+                                interactionCounter++
+                                showMoreMenu = true
+                            },
+                            testTag = "player_more_options_button"
+                        )
+                    }
+
+                    // Stream Quality & Sleep Timer Badges
+                    StreamQualityBadgeRow(
+                        quality = streamQuality,
+                        sleepTimerRemainingSec = sleepTimerRemainingSec,
+                        isCatchup = request.isCatchup
+                    )
+                }
+
+                // CENTER PLAYBACK CONTROLS (Always LTR so Previous/Rewind is left and Next/Forward is right)
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isTrueLive) {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.SkipPrevious,
+                                contentDescription = "ערוץ קודם",
+                                size = 56.dp,
+                                testTag = "player_prev_channel_button",
+                                onClick = {
+                                    interactionCounter++
+                                    onZapChannel(-1)
+                                }
+                            )
+                        } else {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.Replay10,
+                                contentDescription = "אחורה 10 שניות",
+                                size = 56.dp,
+                                onClick = {
+                                    interactionCounter++
+                                    exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                                }
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .testTag("player_play_pause_button")
+                                .size(68.dp)
+                                .luminaInteractive(
+                                    shape = CircleShape,
+                                    tvScale = 1.12f,
+                                    unfocusedBorderColor = PlatinumText.copy(alpha = 0.45f),
+                                    onClick = {
+                                        interactionCounter++
+                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                    }
+                                )
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "השהה" else "נגן",
+                                tint = PlatinumText,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+
+                        if (isTrueLive) {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.SkipNext,
+                                contentDescription = "ערוץ הבא",
+                                size = 56.dp,
+                                testTag = "player_next_channel_button",
+                                onClick = {
+                                    interactionCounter++
+                                    onZapChannel(1)
+                                }
+                            )
+                        } else {
+                            PlayerHudIconButton(
+                                icon = Icons.Filled.Forward10,
+                                contentDescription = "קדימה 10 שניות",
+                                size = 56.dp,
+                                onClick = {
+                                    interactionCounter++
+                                    val target = (exoPlayer.currentPosition + 10_000L)
+                                        .coerceAtMost(durationMs.coerceAtLeast(exoPlayer.currentPosition))
+                                    exoPlayer.seekTo(target)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // BOTTOM BAR: Live EPG Now/Next OR VOD/Catch-Up Timeline Slider
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isTrueLive) {
+                        val curProg = nowNext.current
+                        val nextProg = nowNext.next
+
+                        // Instant 1-Tap Previous Channel Recall + Full Schedule shortcut row
+                        if (previousChannel != null && previousChannel.streamId != request.itemKey) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = ObsidianSurface.copy(alpha = 0.88f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .testTag("player_previous_channel_recall")
+                                        .luminaInteractive(
+                                            shape = RoundedCornerShape(999.dp),
+                                            tvScale = 1.06f,
+                                            unfocusedBorderColor = CinemaGold.copy(alpha = 0.7f),
+                                            onClick = {
+                                                interactionCounter++
+                                                onSwitchPreviousChannel()
+                                            }
+                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.History,
+                                            contentDescription = "חזרה לערוץ הקודם",
+                                            tint = CinemaGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "חזור אל ${previousChannel.name}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = PlatinumText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Tapping the Live EPG card opens the Full 24h Schedule right over the stream!
+                        Surface(
+                            color = ObsidianSurface.copy(alpha = 0.84f),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("player_epg_schedule_card")
+                                .luminaInteractive(
+                                    shape = RoundedCornerShape(16.dp),
+                                    tvScale = 1.02f,
+                                    unfocusedBorderColor = ObsidianGlassBorder,
+                                    onClick = {
+                                        interactionCounter++
+                                        showScheduleDialog = true
+                                    }
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (curProg != null) {
+                                            "משודר כעת: ${curProg.title}"
+                                        } else {
+                                            "שידור חי פעיל • ${aspectRatioMode.labelHe}"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = PlatinumText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (curProg != null) {
+                                        Text(
+                                            text = formatTimeRangeHm(curProg.startTimeMs, curProg.endTimeMs),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Surface(
+                                        color = ElectricSapphire.copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CalendarMonth,
+                                                contentDescription = "לוח שידורים מלא",
+                                                tint = ElectricSapphire,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "לוח מלא",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = PlatinumText
+                                            )
+                                        }
+                                    }
+                                }
+                                if (curProg != null) {
+                                    LinearProgressIndicator(
+                                        progress = { nowNext.progressFraction() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp)),
+                                        color = LiveCrimson,
+                                        trackColor = ObsidianSurfaceElevated
+                                    )
+                                }
+                                if (nextProg != null) {
+                                    Text(
+                                        text = "הבא בתור (${formatTimeHm(nextProg.startTimeMs)}): ${nextProg.title}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateMutedText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else if (isTv) {
+                                    Text(
+                                        text = "טיפ לשלט: CH+/CH- לזפזופ מהיר • לחץ כאן ללוח שידורים מלא",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateMutedText
+                                    )
+                                } else {
+                                    Text(
+                                        text = "הקש כאן ללוח שידורים מלא • החלק לבהירות/שמע",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateMutedText
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // VOD / Catch-Up Scrub Bar + Playback Speed
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${formatDurationMs(currentPosMs)} / ${formatDurationMs(durationMs)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PlatinumText
+                            )
+                            Surface(
+                                color = ObsidianSurfaceElevated.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.luminaInteractive(
+                                    shape = RoundedCornerShape(10.dp),
+                                    onClick = {
+                                        interactionCounter++
+                                        val nextSpeed = when (playbackSpeed) {
+                                            1f -> 1.25f
+                                            1.25f -> 1.5f
+                                            1.5f -> 2f
+                                            else -> 1f
+                                        }
+                                        playbackSpeed = nextSpeed
+                                        exoPlayer.playbackParameters = PlaybackParameters(nextSpeed)
+                                    }
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Speed,
+                                        contentDescription = "מהירות ניגון",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "${playbackSpeed}x",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PlatinumText
+                                    )
+                                }
+                            }
+                        }
+
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Slider(
+                                value = if (durationMs > 0L) {
+                                    (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                                } else 0f,
+                                onValueChange = { frac ->
+                                    interactionCounter++
+                                    val target = (frac * durationMs).toLong()
+                                    currentPosMs = target
+                                    exoPlayer.seekTo(target)
+                                },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = ObsidianSurfaceElevated
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // NEXT-EPISODE AUTO-PLAY OVERLAY CARD
+        AnimatedVisibility(
+            visible = showNextEpisodeCard && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .safeDrawingPadding()
+                .padding(end = 20.dp, bottom = if (showControls) 112.dp else 24.dp)
+        ) {
+            request.nextEpisode?.let { nextInfo ->
+                NextEpisodeCountdownCard(
+                    nextEpisode = nextInfo,
+                    secondsRemaining = nextEpisodeCountdown,
+                    onPlayNow = { onPlayNextEpisode() },
+                    onDismiss = { nextEpisodeDismissed = true }
+                )
+            }
+        }
+
+        // SMART QUICK-ZAP CHANNEL DRAWER OVERLAY
+        AnimatedVisibility(
+            visible = showChannelDrawer && isTrueLive && !isLocked && !isInPipMode,
+            enter = slideInHorizontally(initialOffsetX = { if (isRtl) -it else it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { if (isRtl) -it else it }) + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            SmartQuickZapDrawer(
+                activeChannelId = request.itemKey,
+                contextChannels = contextChannels,
+                allChannels = allLiveChannels,
+                favoriteKeys = favoriteKeys,
+                favoriteChannelOrder = favoriteChannelOrder,
+                findNowNext = findNowNext,
+                onSelectChannel = onSelectChannel,
+                onClose = { showChannelDrawer = false }
+            )
+        }
+
+        // LIVE MATCH STATS, EVENTS, LINEUPS & PARALLEL MATCHES DRAWER
+        AnimatedVisibility(
+            visible = showMatchStatsDrawer && isTrueLive && !isLocked && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(if (isPortraitLayout) Alignment.BottomCenter else Alignment.CenterEnd)
+        ) {
+            PlayerMatchStatsDrawer(
+                isPortrait = isPortraitLayout,
+                liveFixtures = liveFixtures,
+                activeFixture = activeMatchFixture,
+                details = activeMatchDetails,
+                loading = activeMatchDetailsLoading,
+                antiSpoilerMode = antiSpoilerMode,
+                onToggleAntiSpoilerMode = onToggleAntiSpoilerMode,
+                onSelectFixture = onSelectMatchForStats,
+                onRefresh = onRefreshMatchStats,
+                onSwitchToParallelFixture = { fx ->
+                    showMatchStatsDrawer = false
+                    onOpenParallelFixture(fx)
+                },
+                onAddParallelToMultiView = { fx ->
+                    showMatchStatsDrawer = false
+                    onAddParallelToMultiView(fx)
+                },
+                onClose = { showMatchStatsDrawer = false }
+            )
+        }
+
+        // IN-PLAYER FULL 24H CHANNEL SCHEDULE OVERLAY (playback keeps running seamlessly!)
+        if (showScheduleDialog && isTrueLive && !isInPipMode) {
+            val activeChannel = remember(allLiveChannels, request.itemKey) {
+                allLiveChannels.firstOrNull { it.streamId == request.itemKey }
+            }
+            if (activeChannel != null) {
+                ChannelScheduleDialog(
+                    channel = activeChannel,
+                    programs = channelSchedulePrograms,
+                    scheduledReminderKeys = scheduledReminderKeys,
+                    onPlayLive = { showScheduleDialog = false },
+                    onPlayCatchup = { prog ->
+                        showScheduleDialog = false
+                        onPlayCatchupProgram(prog)
+                    },
+                    onToggleReminder = onToggleProgramReminder,
+                    onDismiss = { showScheduleDialog = false }
+                )
+            }
+        }
+
+        // PLAYER MORE OPTIONS SHEET (Portrait-safe clean menu)
+        if (showMoreMenu) {
+            PlayerMoreOptionsDialog(
+                isTrueLive = isTrueLive,
+                isCatchup = request.isCatchup,
+                isTv = isTv,
+                isFavorite = isFavorite,
+                isForcedLandscape = isForcedLandscape,
+                aspectRatioMode = aspectRatioMode,
+                supportsCatchup = supportsCatchup,
+                canMultiView = allLiveChannels.size >= 2,
+                canPiP = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null && !isTv,
+                backupCount = backupChannels.size,
+                sleepTimerRemainingSec = sleepTimerRemainingSec,
+                antiSpoilerMode = antiSpoilerMode,
+                onToggleAntiSpoilerMode = onToggleAntiSpoilerMode,
+                onToggleFavorite = onToggleFavorite,
+                onToggleOrientation = ::toggleOrientation,
+                onOpenTracks = { showTracksDialog = true },
+                onCycleAspectRatio = { onChangeAspectRatio(aspectRatioMode.next()) },
+                onOpenCatchup = onOpenCatchupArchive,
+                onOpenMultiView = onOpenMultiView,
+                onOpenBackupStreams = { showBackupDialog = true },
+                onOpenSleepTimer = { showSleepTimerDialog = true },
+                onLockScreen = {
+                    isLocked = true
+                    showControls = false
+                    showUnlockButton = true
+                },
+                onEnterPiP = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+                        runCatching {
+                            activity.enterPictureInPictureMode(
+                                PictureInPictureParams.Builder()
+                                    .setAspectRatio(Rational(16, 9))
+                                    .build()
+                            )
+                        }
+                    }
+                },
+                onOpenExternalPlayer = ::openInExternalPlayer,
+                onDismiss = { showMoreMenu = false }
+            )
+        }
+
+        // BACKUP STREAM SWITCHER DIALOG
+        if (showBackupDialog && backupChannels.isNotEmpty()) {
+            PlayerBackupStreamDialog(
+                currentChannelTitle = request.title,
+                backupChannels = backupChannels,
+                onSelectBackup = onSwitchBackupChannel,
+                onDismiss = { showBackupDialog = false }
+            )
+        }
+
+        // SLEEP TIMER DIALOG
+        if (showSleepTimerDialog) {
+            SleepTimerDialog(
+                remainingSeconds = sleepTimerRemainingSec,
+                onSelectMinutes = { mins ->
+                    sleepTimerRemainingSec = mins?.let { it * 60 }
+                },
+                onDismiss = { showSleepTimerDialog = false }
+            )
+        }
+
+        // AUDIO & SUBTITLE TRACKS DIALOG
+        if (showTracksDialog) {
+            TracksSelectionDialog(
+                player = exoPlayer,
+                onDismiss = { showTracksDialog = false }
+            )
+        }
+    }
+}

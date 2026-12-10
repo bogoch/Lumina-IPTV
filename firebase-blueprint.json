@@ -1,0 +1,216 @@
+{
+  "entities": {
+    "PlaylistProfile": {
+      "title": "PlaylistProfile",
+      "description": "User IPTV provider configuration (Xtream Codes or M3U/M3U8) synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Friendly provider profile name (1-80 chars)."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["XTREAM", "M3U_URL", "M3U_LOCAL"],
+          "description": "IPTV source protocol type."
+        },
+        "serverUrl": {
+          "type": "string",
+          "description": "Xtream base server URL or M3U remote URL."
+        },
+        "username": {
+          "type": "string",
+          "description": "Optional Xtream Codes username."
+        },
+        "password": {
+          "type": "string",
+          "description": "Optional Xtream Codes password."
+        },
+        "epgUrl": {
+          "type": "string",
+          "description": "Optional XMLTV EPG URL."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this provider is the currently selected active playlist."
+        },
+        "lastSyncedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds of last successful catalog sync."
+        },
+        "pinnedCategories": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional user-pinned category names ordered to the top across devices."
+        },
+        "hiddenCategories": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional hidden category names filtered out across devices."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "name", "type", "serverUrl", "active", "createdAt", "updatedAt"]
+    },
+    "FavoriteItem": {
+      "title": "FavoriteItem",
+      "description": "User favorite Live TV channel, Movie, or Series synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "playlistId": {
+          "type": "string",
+          "description": "Owning playlist profile ID."
+        },
+        "itemKey": {
+          "type": "string",
+          "description": "Provider-scoped channel, movie, or series identifier."
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["LIVE", "MOVIE", "SERIES"],
+          "description": "Media type of the favorited item."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the channel or VOD item."
+        },
+        "category": {
+          "type": "string",
+          "description": "Optional category/group name."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "Optional logo or poster artwork URL."
+        },
+        "streamUrl": {
+          "type": "string",
+          "description": "Optional direct stream URL for quick launch."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "playlistId", "itemKey", "contentType", "title", "createdAt", "updatedAt"]
+    },
+    "WatchProgress": {
+      "title": "WatchProgress",
+      "description": "Cross-device playback progress and recent watch history entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "playlistId": {
+          "type": "string",
+          "description": "Owning playlist profile ID."
+        },
+        "itemKey": {
+          "type": "string",
+          "description": "Provider-scoped stream or episode key."
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["LIVE", "MOVIE", "EPISODE"],
+          "description": "Media type of the watched item."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Optional subtitle such as episode label or category."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "Optional poster or channel logo URL."
+        },
+        "streamUrl": {
+          "type": "string",
+          "description": "Stream playback URL."
+        },
+        "positionMs": {
+          "type": "integer",
+          "description": "Saved playback position in milliseconds."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Total media duration in milliseconds (0 for live)."
+        },
+        "seriesId": {
+          "type": "string",
+          "description": "Optional parent series ID for episodes."
+        },
+        "seasonNumber": {
+          "type": "integer",
+          "description": "Optional season number for episodes."
+        },
+        "episodeNumber": {
+          "type": "integer",
+          "description": "Optional episode number for episodes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "playlistId",
+        "itemKey",
+        "contentType",
+        "title",
+        "streamUrl",
+        "positionMs",
+        "durationMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/PlaylistProfile" },
+      "description": "Per-user IPTV provider configurations synced across phones, tablets, and Android TV."
+    },
+    "/users/{userId}/favorites/{favoriteId}": {
+      "schema": { "$ref": "#/entities/FavoriteItem" },
+      "description": "Per-user favorited channels, movies, and series."
+    },
+    "/users/{userId}/watchHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/WatchProgress" },
+      "description": "Per-user continue-watching progress and recent channels."
+    }
+  }
+}

@@ -1,0 +1,670 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Splitscreen
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.cloud.MediaContentType
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.cloud.WatchProgress
+import com.example.data.football.FootballDirectory
+import com.example.data.football.FootballFixture
+import com.example.data.iptv.SportsHubData
+import com.example.data.iptv.SyncProgress
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.data.local.CachedSeriesEntity
+import com.example.data.local.CachedVodEntity
+import com.example.ui.components.CompactChannelTile
+import com.example.ui.components.ContinueWatchingCard
+import com.example.ui.components.EmptyProviderHero
+import com.example.ui.components.HeroSpotlightBanner
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.PosterCard
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.SyncProgressBanner
+import com.example.ui.components.luminaInteractive
+import com.example.ui.components.sortChannelsByFavoriteOrder
+import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.favoriteCompositeKey
+
+private data class HeroSpotlightModel(
+    val contentType: MediaContentType,
+    val itemKey: String,
+    val title: String,
+    val subtitle: String,
+    val badge: String,
+    val isLive: Boolean,
+    val backdropUrl: String,
+    val onPlay: () -> Unit,
+    val onToggleFavorite: () -> Unit
+)
+
+@Composable
+fun HomeScreen(
+    activePlaylist: PlaylistProfile?,
+    syncProgress: SyncProgress,
+    channels: List<CachedChannelEntity>,
+    vodMovies: List<CachedVodEntity>,
+    seriesList: List<CachedSeriesEntity>,
+    favoriteKeys: Set<String>,
+    watchHistory: List<WatchProgress>,
+    epgMap: Map<String, List<CachedEpgEntity>>,
+    findNowNext: (String) -> EpgNowNext,
+    onAddProvider: () -> Unit,
+    onPlayChannel: (CachedChannelEntity) -> Unit,
+    onOpenMovie: (CachedVodEntity) -> Unit,
+    onOpenSeries: (CachedSeriesEntity) -> Unit,
+    onResumeProgress: (WatchProgress) -> Unit,
+    onToggleFavorite: (MediaContentType, String, String, String, String, String) -> Unit,
+    onNavigateToLive: () -> Unit,
+    onNavigateToMovies: () -> Unit,
+    onNavigateToSeries: () -> Unit,
+    sportsHub: SportsHubData = SportsHubData(),
+    footballFixtures: List<FootballFixture> = emptyList(),
+    followedTeams: Set<String> = emptySet(),
+    antiSpoilerMode: Boolean = false,
+    watchedMovieKeys: Set<String> = emptySet(),
+    favoriteChannelOrder: List<String> = emptyList(),
+    onOpenChannelQuickActions: (CachedChannelEntity) -> Unit = {},
+    onOpenFootballCenter: () -> Unit = {},
+    onOpenSportsMultiView: () -> Unit = {}
+) {
+    if (activePlaylist == null) {
+        EmptyProviderHero(onAddProviderClick = onAddProvider)
+        return
+    }
+
+    val isTv = LocalIsTvMode.current
+    val hPad = if (isTv) 32.dp else 20.dp
+    val posterWidth = if (isTv) 168.dp else 136.dp
+
+    val favoriteChannels = remember(channels, favoriteKeys, favoriteChannelOrder) {
+        sortChannelsByFavoriteOrder(
+            channels.filter { favoriteCompositeKey(MediaContentType.LIVE, it.streamId) in favoriteKeys },
+            favoriteChannelOrder
+        )
+    }
+    val recentLiveChannels = remember(watchHistory, channels, activePlaylist.id) {
+        val byId = channels.associateBy { it.streamId }
+        watchHistory
+            .asSequence()
+            .filter {
+                it.playlistId == activePlaylist.id &&
+                    MediaContentType.fromRaw(it.contentType) == MediaContentType.LIVE
+            }
+            .mapNotNull { byId[it.itemKey] }
+            .distinctBy { it.streamId }
+            .take(15)
+            .toList()
+    }
+    val activeHistory = remember(watchHistory, activePlaylist.id) {
+        watchHistory
+            .filter {
+                it.playlistId == activePlaylist.id &&
+                    MediaContentType.fromRaw(it.contentType) != MediaContentType.LIVE
+            }
+            .take(15)
+    }
+
+    // Dynamic focus-driven hero spotlight (updates smoothly as user navigates with Android TV D-Pad!)
+    val defaultHero: HeroSpotlightModel? = remember(vodMovies, channels, favoriteChannels, epgMap) {
+        val firstVod = vodMovies.firstOrNull { it.posterUrl.isNotBlank() } ?: vodMovies.firstOrNull()
+        val firstChannel = favoriteChannels.firstOrNull() ?: channels.firstOrNull()
+        when {
+            firstVod != null -> HeroSpotlightModel(
+                contentType = MediaContentType.MOVIE,
+                itemKey = firstVod.streamId,
+                title = firstVod.name,
+                subtitle = firstVod.categoryName,
+                badge = if (firstVod.rating.isNotBlank()) "★ ${firstVod.rating} • VOD" else "סרט מומלץ",
+                isLive = false,
+                backdropUrl = firstVod.posterUrl,
+                onPlay = { onOpenMovie(firstVod) },
+                onToggleFavorite = {
+                    onToggleFavorite(
+                        MediaContentType.MOVIE,
+                        firstVod.streamId,
+                        firstVod.name,
+                        firstVod.categoryName,
+                        firstVod.posterUrl,
+                        firstVod.streamUrl
+                    )
+                }
+            )
+            firstChannel != null -> {
+                val now = findNowNext(firstChannel.streamId).current
+                HeroSpotlightModel(
+                    contentType = MediaContentType.LIVE,
+                    itemKey = firstChannel.streamId,
+                    title = firstChannel.name,
+                    subtitle = now?.title ?: firstChannel.categoryName,
+                    badge = firstChannel.categoryName,
+                    isLive = true,
+                    backdropUrl = firstChannel.logoUrl,
+                    onPlay = { onPlayChannel(firstChannel) },
+                    onToggleFavorite = {
+                        onToggleFavorite(
+                            MediaContentType.LIVE,
+                            firstChannel.streamId,
+                            firstChannel.name,
+                            firstChannel.categoryName,
+                            firstChannel.logoUrl,
+                            firstChannel.streamUrl
+                        )
+                    }
+                )
+            }
+            else -> null
+        }
+    }
+
+    var focusedHero by remember(activePlaylist.id) { mutableStateOf<HeroSpotlightModel?>(null) }
+    val hero = focusedHero ?: defaultHero
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = if (isTv) 48.dp else 96.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
+    ) {
+        if (hero != null) {
+            item(key = "home_hero") {
+                val heroIsFavorite = favoriteCompositeKey(hero.contentType, hero.itemKey) in favoriteKeys
+                HeroSpotlightBanner(
+                    title = hero.title,
+                    subtitle = hero.subtitle,
+                    badgeText = hero.badge,
+                    isLive = hero.isLive,
+                    backdropUrl = hero.backdropUrl,
+                    isFavorite = heroIsFavorite,
+                    onPlayClick = hero.onPlay,
+                    onFavoriteClick = hero.onToggleFavorite
+                )
+            }
+        }
+
+        item(key = "home_sync_banner") {
+            SyncProgressBanner(syncProgress = syncProgress)
+        }
+
+        // Football & Sports Match Center Quick Banner
+        if (sportsHub.hasAnySportsContent || footballFixtures.isNotEmpty()) {
+            item(key = "home_football_center_banner") {
+                val emerald = Color(0xFF10B981)
+                val liveFixtures = remember(footballFixtures) { footballFixtures.filter { it.isLive } }
+                val featuredFixture = remember(footballFixtures, followedTeams) {
+                    footballFixtures.firstOrNull { it.isLive && FootballDirectory.matchesFollowedTeam(it, followedTeams) }
+                        ?: footballFixtures.firstOrNull { it.isLive }
+                        ?: footballFixtures.firstOrNull { it.isUpcoming && FootballDirectory.matchesFollowedTeam(it, followedTeams) }
+                        ?: footballFixtures.firstOrNull { it.isUpcoming }
+                }
+                val firstLiveEpg = sportsHub.liveMatches.firstOrNull()
+                val subtitleText = when {
+                    featuredFixture != null && featuredFixture.isLive -> {
+                        val scorePart = if (antiSpoilerMode) "בשידור חי" else "${featuredFixture.homeScore}-${featuredFixture.awayScore} (${featuredFixture.statusDetail})"
+                        "חי עכשיו (${liveFixtures.size}): ${featuredFixture.homeTeam} - ${featuredFixture.awayTeam} • $scorePart"
+                    }
+                    featuredFixture != null -> {
+                        "המשחק הבא: ${featuredFixture.homeTeam} נגד ${featuredFixture.awayTeam} (${featuredFixture.leagueNameHe})"
+                    }
+                    firstLiveEpg != null ->
+                        "עכשיו בשידור: ${firstLiveEpg.program.title} (${firstLiveEpg.channel.name})"
+                    else ->
+                        "${sportsHub.sportsChannels.size} ערוצי ספורט • לוח משחקים, הרכבים וסטטיסטיקה בזמן אמת"
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad)
+                        .testTag("home_football_banner")
+                        .luminaInteractive(
+                            shape = RoundedCornerShape(18.dp),
+                            tvScale = 1.03f,
+                            unfocusedBorderColor = emerald.copy(alpha = 0.45f),
+                            onClick = onOpenFootballCenter
+                        )
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    emerald.copy(alpha = 0.22f),
+                                    ElectricSapphire.copy(alpha = 0.14f),
+                                    ObsidianSurface
+                                )
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(emerald.copy(alpha = 0.2f))
+                                .border(1.dp, emerald.copy(alpha = 0.5f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SportsSoccer,
+                                contentDescription = "מרכז כדורגל",
+                                tint = emerald,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "מרכז כדורגל חי",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = PlatinumText,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMutedText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (sportsHub.sportsChannels.size >= 2) {
+                            Surface(
+                                color = ObsidianSurfaceElevated.copy(alpha = 0.9f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .testTag("home_sports_multiview_button")
+                                    .luminaInteractive(
+                                        shape = RoundedCornerShape(12.dp),
+                                        unfocusedBorderColor = emerald.copy(alpha = 0.5f),
+                                        onClick = onOpenSportsMultiView
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Splitscreen,
+                                        contentDescription = "2 משחקים במקביל",
+                                        tint = emerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "2 במקביל",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PlatinumText
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1. Recent Live Channels (Instant 1-Tap Return to Recently Watched Channels!)
+        if (recentLiveChannels.isNotEmpty()) {
+            item(key = "home_recent_channels") {
+                SectionHeader(
+                    title = "ערוצים אחרונים",
+                    subtitle = "חזרה מיידית לערוצים שצפית בהם לאחרונה",
+                    actionLabel = "כל הערוצים",
+                    onActionClick = onNavigateToLive
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(recentLiveChannels, key = { "recent_ch_${it.uid}" }) { ch ->
+                        val nowTitle = findNowNext(ch.streamId).current?.title
+                        CompactChannelTile(
+                            channel = ch,
+                            nowTitle = nowTitle,
+                            onClick = { onPlayChannel(ch) },
+                            onLongClick = { onOpenChannelQuickActions(ch) },
+                            onFocused = {
+                                if (isTv) {
+                                    focusedHero = HeroSpotlightModel(
+                                        contentType = MediaContentType.LIVE,
+                                        itemKey = ch.streamId,
+                                        title = ch.name,
+                                        subtitle = nowTitle ?: ch.categoryName,
+                                        badge = "ערוץ אחרון • ${ch.categoryName}",
+                                        isLive = true,
+                                        backdropUrl = ch.logoUrl,
+                                        onPlay = { onPlayChannel(ch) },
+                                        onToggleFavorite = {
+                                            onToggleFavorite(
+                                                MediaContentType.LIVE,
+                                                ch.streamId,
+                                                ch.name,
+                                                ch.categoryName,
+                                                ch.logoUrl,
+                                                ch.streamUrl
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Continue Watching (VOD & Series synced across phone & Android TV!)
+        if (activeHistory.isNotEmpty()) {
+            item(key = "home_continue_watching") {
+                SectionHeader(
+                    title = "המשך צפייה",
+                    subtitle = "מסונכרן אוטומטית בין כל המכשירים שלך"
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(activeHistory, key = { "hist_${it.id}" }) { progress ->
+                        ContinueWatchingCard(
+                            item = progress,
+                            onClick = { onResumeProgress(progress) },
+                            onFocused = {
+                                if (isTv) {
+                                    val rawType = MediaContentType.fromRaw(progress.contentType)
+                                    val isLive = rawType == MediaContentType.LIVE
+                                    val favType = if (rawType == MediaContentType.EPISODE) {
+                                        MediaContentType.SERIES
+                                    } else {
+                                        rawType
+                                    }
+                                    val favKey = if (rawType == MediaContentType.EPISODE) {
+                                        progress.seriesId.ifBlank { progress.itemKey }
+                                    } else {
+                                        progress.itemKey
+                                    }
+                                    focusedHero = HeroSpotlightModel(
+                                        contentType = favType,
+                                        itemKey = favKey,
+                                        title = progress.title,
+                                        subtitle = progress.subtitle,
+                                        badge = if (isLive) "ערוץ אחרון" else "המשך צפייה",
+                                        isLive = isLive,
+                                        backdropUrl = progress.posterUrl,
+                                        onPlay = { onResumeProgress(progress) },
+                                        onToggleFavorite = {
+                                            onToggleFavorite(
+                                                favType,
+                                                favKey,
+                                                progress.title,
+                                                progress.subtitle,
+                                                progress.posterUrl,
+                                                progress.streamUrl
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Favorite Live Channels
+        if (favoriteChannels.isNotEmpty()) {
+            item(key = "home_fav_channels") {
+                SectionHeader(
+                    title = "ערוצים מועדפים",
+                    actionLabel = "כל הערוצים",
+                    onActionClick = onNavigateToLive
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(favoriteChannels.take(20), key = { "fav_ch_${it.uid}" }) { ch ->
+                        val nowTitle = findNowNext(ch.streamId).current?.title
+                        CompactChannelTile(
+                            channel = ch,
+                            nowTitle = nowTitle,
+                            onClick = { onPlayChannel(ch) },
+                            onLongClick = { onOpenChannelQuickActions(ch) },
+                            onFocused = {
+                                if (isTv) {
+                                    focusedHero = HeroSpotlightModel(
+                                        contentType = MediaContentType.LIVE,
+                                        itemKey = ch.streamId,
+                                        title = ch.name,
+                                        subtitle = nowTitle ?: ch.categoryName,
+                                        badge = ch.categoryName,
+                                        isLive = true,
+                                        backdropUrl = ch.logoUrl,
+                                        onPlay = { onPlayChannel(ch) },
+                                        onToggleFavorite = {
+                                            onToggleFavorite(
+                                                MediaContentType.LIVE,
+                                                ch.streamId,
+                                                ch.name,
+                                                ch.categoryName,
+                                                ch.logoUrl,
+                                                ch.streamUrl
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Live TV Quick Strip
+        if (channels.isNotEmpty()) {
+            item(key = "home_live_strip") {
+                SectionHeader(
+                    title = "שידור חי עכשיו",
+                    subtitle = "${channels.size} ערוצים זמינים",
+                    actionLabel = "לוח שידורים",
+                    onActionClick = onNavigateToLive
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(channels.take(24), key = { "live_strip_${it.uid}" }) { ch ->
+                        val nowTitle = findNowNext(ch.streamId).current?.title
+                        CompactChannelTile(
+                            channel = ch,
+                            nowTitle = nowTitle,
+                            onClick = { onPlayChannel(ch) },
+                            onLongClick = { onOpenChannelQuickActions(ch) },
+                            onFocused = {
+                                if (isTv) {
+                                    focusedHero = HeroSpotlightModel(
+                                        contentType = MediaContentType.LIVE,
+                                        itemKey = ch.streamId,
+                                        title = ch.name,
+                                        subtitle = nowTitle ?: ch.categoryName,
+                                        badge = ch.categoryName,
+                                        isLive = true,
+                                        backdropUrl = ch.logoUrl,
+                                        onPlay = { onPlayChannel(ch) },
+                                        onToggleFavorite = {
+                                            onToggleFavorite(
+                                                MediaContentType.LIVE,
+                                                ch.streamId,
+                                                ch.name,
+                                                ch.categoryName,
+                                                ch.logoUrl,
+                                                ch.streamUrl
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Latest Movies Carousel
+        if (vodMovies.isNotEmpty()) {
+            item(key = "home_movies_strip") {
+                SectionHeader(
+                    title = "סרטים שנוספו לאחרונה",
+                    subtitle = "${vodMovies.size} סרטים בספרייה",
+                    actionLabel = "לכל הסרטים",
+                    onActionClick = onNavigateToMovies
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(vodMovies.take(25), key = { "vod_strip_${it.uid}" }) { movie ->
+                        PosterCard(
+                            title = movie.name,
+                            subtitle = movie.categoryName,
+                            posterUrl = movie.posterUrl,
+                            rating = movie.rating,
+                            isFavorite = favoriteCompositeKey(MediaContentType.MOVIE, movie.streamId) in favoriteKeys,
+                            isWatched = movie.streamId in watchedMovieKeys,
+                            cardWidth = posterWidth,
+                            onClick = { onOpenMovie(movie) },
+                            onFocused = {
+                                if (isTv) {
+                                    focusedHero = HeroSpotlightModel(
+                                        contentType = MediaContentType.MOVIE,
+                                        itemKey = movie.streamId,
+                                        title = movie.name,
+                                        subtitle = movie.categoryName,
+                                        badge = if (movie.rating.isNotBlank()) "★ ${movie.rating}" else "סרט",
+                                        isLive = false,
+                                        backdropUrl = movie.posterUrl,
+                                        onPlay = { onOpenMovie(movie) },
+                                        onToggleFavorite = {
+                                            onToggleFavorite(
+                                                MediaContentType.MOVIE,
+                                                movie.streamId,
+                                                movie.name,
+                                                movie.categoryName,
+                                                movie.posterUrl,
+                                                movie.streamUrl
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Series Carousel
+        if (seriesList.isNotEmpty()) {
+            item(key = "home_series_strip") {
+                SectionHeader(
+                    title = "סדרות נבחרות",
+                    subtitle = "${seriesList.size} סדרות בספרייה",
+                    actionLabel = "לכל הסדרות",
+                    onActionClick = onNavigateToSeries
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(seriesList.take(25), key = { "series_strip_${it.uid}" }) { show ->
+                        PosterCard(
+                            title = show.name,
+                            subtitle = show.categoryName,
+                            posterUrl = show.posterUrl,
+                            rating = show.rating,
+                            isFavorite = favoriteCompositeKey(MediaContentType.SERIES, show.seriesId) in favoriteKeys,
+                            cardWidth = posterWidth,
+                            onClick = { onOpenSeries(show) },
+                            onFocused = {
+                                if (isTv) {
+                                    focusedHero = HeroSpotlightModel(
+                                        contentType = MediaContentType.SERIES,
+                                        itemKey = show.seriesId,
+                                        title = show.name,
+                                        subtitle = show.plot.ifBlank { show.categoryName },
+                                        badge = if (show.rating.isNotBlank()) "★ ${show.rating} • סדרה" else "סדרה",
+                                        isLive = false,
+                                        backdropUrl = show.backdropUrl.ifBlank { show.posterUrl },
+                                        onPlay = { onOpenSeries(show) },
+                                        onToggleFavorite = {
+                                            onToggleFavorite(
+                                                MediaContentType.SERIES,
+                                                show.seriesId,
+                                                show.name,
+                                                show.categoryName,
+                                                show.posterUrl,
+                                                ""
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

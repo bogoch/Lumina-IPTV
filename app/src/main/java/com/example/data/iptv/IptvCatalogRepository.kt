@@ -1,0 +1,495 @@
+package com.example.data.iptv
+
+import android.content.Context
+import android.net.Uri
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.cloud.PlaylistType
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.data.local.CachedSeriesEntity
+import com.example.data.local.CachedVodEntity
+import com.example.data.local.IptvDao
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+class IptvCatalogRepository(
+    private val context: Context,
+    private val dao: IptvDao,
+    val xtreamClient: XtreamClient = XtreamClient(),
+    private val m3uParser: M3uParser = M3uParser(xtreamClient.okHttpClient),
+    private val epgParser: XmltvEpgParser = XmltvEpgParser(xtreamClient.okHttpClient)
+) {
+    companion object {
+        const val PUBLIC_ISRAEL_EPG_PRIMARY = "https://epgshare01.online/epgshare01/epg_ripper_IL1.xml.gz"
+        val PUBLIC_ISRAEL_EPG_SUPPLEMENTS = listOf(
+            "iptv-epg" to "https://iptv-epg.org/files/epg-il.xml.gz",
+            "open-epg" to "https://www.open-epg.com/files/israel.xml.gz",
+            "epg.pw" to "https://epg.pw/xmltv/epg_IL.xml.gz",
+            "epg.lat" to "https://epg.lat/files/il.xml.gz",
+            "israel-tv-plus" to "https://dor2500.github.io/israel-tv-plus/epg.xml"
+        )
+    }
+
+    data class EpgRefreshSummary(
+        val totalPrograms: Int,
+        val charltonBucketsCovered: Int,
+        val charltonBucketsTotal: Int,
+        val sourceBreakdown: String = ""
+    )
+    fun observeChannels(playlistId: String): Flow<List<CachedChannelEntity>> =
+        dao.observeChannels(playlistId)
+
+    fun observeChannelCategories(playlistId: String): Flow<List<String>> =
+        dao.observeChannelCategories(playlistId)
+
+    fun observeVod(playlistId: String): Flow<List<CachedVodEntity>> =
+        dao.observeVod(playlistId)
+
+    fun observeVodCategories(playlistId: String): Flow<List<String>> =
+        dao.observeVodCategories(playlistId)
+
+    fun observeSeries(playlistId: String): Flow<List<CachedSeriesEntity>> =
+        dao.observeSeries(playlistId)
+
+    fun observeSeriesCategories(playlistId: String): Flow<List<String>> =
+        dao.observeSeriesCategories(playlistId)
+
+    fun observeEpgWindow(
+        playlistId: String,
+        timeOffsetMinutes: Int = 0
+    ): Flow<List<CachedEpgEntity>> {
+        val now = System.currentTimeMillis()
+        // Shift raw DB query window opposite to the display offset so ±24h Time-Shift always loads
+        // the exact matching programs (3h lookback + 28h ahead around the effective now).
+        val effectiveRawNow = now - timeOffsetMinutes * 60_000L
+        return dao.observeEpgWindow(
+            playlistId = playlistId,
+            windowStartMs = effectiveRawNow - 3L * 60L * 60L * 1000L,
+            windowEndMs = effectiveRawNow + 28L * 60L * 60L * 1000L
+        )
+    }
+
+    fun searchChannels(playlistId: String, query: String): Flow<List<CachedChannelEntity>> =
+        dao.searchChannels(playlistId, query)
+
+    fun searchVod(playlistId: String, query: String): Flow<List<CachedVodEntity>> =
+        dao.searchVod(playlistId, query)
+
+    fun searchSeries(playlistId: String, query: String): Flow<List<CachedSeriesEntity>> =
+        dao.searchSeries(playlistId, query)
+
+    suspend fun hasCachedCatalog(playlistId: String): Boolean =
+        dao.countChannels(playlistId) > 0
+
+    suspend fun deleteLocalCache(playlistId: String) {
+        dao.deleteAllForPlaylist(playlistId)
+    }
+
+    suspend fun syncPlaylist(
+        profile: PlaylistProfile,
+        localFileUri: Uri? = null,
+        extraEpgUrl: String = "",
+        includeIsraeliEpg: Boolean = true,
+        onProgress: (SyncProgress) -> Unit
+    ): Result<XtreamAccountInfo?> {
+        return try {
+            when (profile.playlistType) {
+                PlaylistType.XTREAM -> {
+                    onProgress(SyncProgress(true, "מתחבר לשרת Xtream Codes...", 0.12f))
+                    val accountInfo = xtreamClient.authenticate(
+                        profile.serverUrl,
+                        profile.username,
+                        profile.password
+                    )
+
+                    onProgress(SyncProgress(true, "טוען ערוצי שידור חי...", 0.30f))
+                    val liveChannels = xtreamClient.fetchLiveChannels(
+                        profile.id,
+                        profile.serverUrl,
+                        profile.username,
+                        profile.password
+                    )
+
+                    onProgress(SyncProgress(true, "טוען ספריית סרטים (VOD)...", 0.52f))
+                    val vodMovies = runCatching {
+                        xtreamClient.fetchVodMovies(
+                            profile.id,
+                            profile.serverUrl,
+                            profile.username,
+                            profile.password
+                        )
+                    }.getOrDefault(emptyList())
+
+                    onProgress(SyncProgress(true, "טוען ספריית סדרות...", 0.72f))
+                    val seriesList = runCatching {
+                        xtreamClient.fetchSeriesList(
+                            profile.id,
+                            profile.serverUrl,
+                            profile.username,
+                            profile.password
+                        )
+                    }.getOrDefault(emptyList())
+
+                    onProgress(SyncProgress(true, "שומר קטלוג במטמון המהיר...", 0.84f))
+                    dao.replaceCatalog(profile.id, liveChannels, vodMovies, seriesList)
+
+                    val epgTarget = profile.epgUrl.ifBlank {
+                        XtreamClient.defaultXmltvUrl(
+                            profile.serverUrl,
+                            profile.username,
+                            profile.password
+                        )
+                    }
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), liveChannels, includeIsraeliEpg, onProgress)
+                    onProgress(SyncProgress(false, "", 1f))
+                    Result.success(accountInfo)
+                }
+
+                PlaylistType.M3U_URL -> {
+                    onProgress(SyncProgress(true, "מוריד ומנתח רשימת M3U...", 0.35f))
+                    val parsed = m3uParser.parseFromUrl(profile.id, profile.serverUrl)
+                    onProgress(SyncProgress(true, "שומר ${parsed.channels.size} ערוצים במטמון...", 0.75f))
+                    dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
+
+                    val epgTarget = profile.epgUrl.ifBlank { parsed.discoveredEpgUrl }
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress)
+                    onProgress(SyncProgress(false, "", 1f))
+                    Result.success(null)
+                }
+
+                PlaylistType.M3U_LOCAL -> {
+                    val uri = localFileUri ?: profile.serverUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                        ?: return Result.failure(IllegalArgumentException("יש לבחור קובץ M3U מהמכשיר."))
+                    onProgress(SyncProgress(true, "מנתח קובץ M3U מקומי...", 0.40f))
+                    val parsed = m3uParser.parseFromContentUri(context, profile.id, uri)
+                    onProgress(SyncProgress(true, "שומר ${parsed.channels.size} ערוצים...", 0.78f))
+                    dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
+
+                    val epgTarget = profile.epgUrl.ifBlank { parsed.discoveredEpgUrl }
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress)
+                    onProgress(SyncProgress(false, "", 1f))
+                    Result.success(null)
+                }
+            }
+        } catch (e: Exception) {
+            onProgress(
+                SyncProgress(
+                    isSyncing = false,
+                    stageMessage = "",
+                    fraction = 0f,
+                    errorMessage = e.localizedMessage ?: "סנכרון הספק נכשל."
+                )
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun refreshEpgOnly(
+        profile: PlaylistProfile,
+        channels: List<CachedChannelEntity>,
+        extraEpgUrl: String = "",
+        includeIsraeliEpg: Boolean = true,
+        onProgress: (SyncProgress) -> Unit
+    ): Result<EpgRefreshSummary> {
+        val primaryTarget = when {
+            profile.epgUrl.isNotBlank() -> profile.epgUrl
+            profile.playlistType == PlaylistType.XTREAM -> XtreamClient.defaultXmltvUrl(
+                profile.serverUrl,
+                profile.username,
+                profile.password
+            )
+            else -> ""
+        }
+        val extraList = extraEpgUrl.split('\n', ',').map { it.trim() }.filter { it.isNotBlank() }
+        val urls = (listOf(primaryTarget) + extraList).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (urls.isEmpty() && !includeIsraeliEpg) {
+            return Result.failure(IllegalStateException("לא הוגדרה כתובת EPG לספק זה."))
+        }
+        return try {
+            val summary = syncEpgBestEffort(profile.id, urls, channels, includeIsraeliEpg, onProgress)
+            onProgress(SyncProgress(false, "", 1f))
+            Result.success(summary)
+        } catch (e: Exception) {
+            onProgress(SyncProgress(false, "", 0f, e.localizedMessage))
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Lightweight background Israeli EPG enrichment that appends public Israeli XMLTV schedules
+     * ONLY for uncovered channels (strict per-channel ownership — never overlaps existing schedules).
+     */
+    suspend fun enrichIsraeliEpgQuick(
+        playlistId: String,
+        channels: List<CachedChannelEntity>,
+        existingActiveStreamIds: Set<String> = emptySet()
+    ): Int {
+        if (channels.isEmpty()) return 0
+        val nowMs = System.currentTimeMillis()
+        val claimedStreamIds = existingActiveStreamIds.toMutableSet()
+        val added = linkedMapOf<String, CachedEpgEntity>()
+
+        fun acceptSourceBatch(batch: List<CachedEpgEntity>): Int {
+            val newlyActive = HashSet<String>()
+            for (prog in batch) {
+                if (prog.channelEpgId in claimedStreamIds) continue
+                val dedupKey = "${prog.channelEpgId}::${prog.startTimeMs}"
+                if (added.putIfAbsent(dedupKey, prog) == null && prog.endTimeMs > nowMs) {
+                    newlyActive.add(prog.channelEpgId)
+                }
+            }
+            claimedStreamIds.addAll(newlyActive)
+            return newlyActive.size
+        }
+
+        if (claimedStreamIds.size < 12) {
+            val uncovered = channels.filter { it.streamId !in claimedStreamIds }
+            val primary = runCatching {
+                epgParser.fetchAndParse(playlistId, PUBLIC_ISRAEL_EPG_PRIMARY, uncovered, assumeIsraeliFeed = true)
+            }.getOrDefault(emptyList())
+            acceptSourceBatch(primary)
+        }
+
+        var stillMissing = findMissingIsraeliChannels(channels, claimedStreamIds)
+        if (stillMissing.isNotEmpty()) {
+            for ((_, suppUrl) in PUBLIC_ISRAEL_EPG_SUPPLEMENTS) {
+                val suppBatch = runCatching {
+                    epgParser.fetchAndParse(playlistId, suppUrl, stillMissing, assumeIsraeliFeed = true)
+                }.getOrDefault(emptyList())
+                if (suppBatch.isNotEmpty()) {
+                    acceptSourceBatch(suppBatch)
+                    stillMissing = findMissingIsraeliChannels(channels, claimedStreamIds)
+                    val charltonStillMissing = stillMissing.any {
+                        IsraeliChannelDictionary.isCharltonSportChannel(it.name, it.categoryName)
+                    }
+                    if (stillMissing.isEmpty() || (!charltonStillMissing && stillMissing.size <= 4)) {
+                        break
+                    }
+                }
+            }
+        }
+
+        val toInsert = added.values.toList()
+        if (toInsert.isNotEmpty()) {
+            toInsert.chunked(500).forEach { dao.insertEpgPrograms(it) }
+        }
+        return toInsert.size
+    }
+
+    private fun findMissingIsraeliChannels(
+        channels: List<CachedChannelEntity>,
+        claimedStreamIds: Set<String>
+    ): List<CachedChannelEntity> {
+        return channels.filter { ch ->
+            ch.streamId !in claimedStreamIds &&
+                IsraeliChannelDictionary.hasIsraeliContext(ch.name, ch.categoryName)
+        }
+    }
+
+    /**
+     * Fetches Xtream Short-EPG concurrently (max 4 in-flight) for priority channels
+     * that did not receive schedule data from XMLTV (e.g., favorites and sports channels).
+     */
+    suspend fun fetchShortEpgBatch(
+        profile: PlaylistProfile,
+        channels: List<CachedChannelEntity>
+    ): Map<String, List<CachedEpgEntity>> {
+        if (profile.playlistType != PlaylistType.XTREAM || channels.isEmpty()) return emptyMap()
+        val semaphore = Semaphore(4)
+        return coroutineScope {
+            channels.take(28).map { ch ->
+                async {
+                    semaphore.withPermit {
+                        val fetched = runCatching {
+                            xtreamClient.fetchShortEpgForChannel(
+                                playlistId = profile.id,
+                                channel = ch,
+                                serverUrl = profile.serverUrl,
+                                username = profile.username,
+                                password = profile.password
+                            )
+                        }.getOrDefault(emptyList())
+                        ch to fetched
+                    }
+                }
+            }.awaitAll()
+                .filter { it.second.isNotEmpty() }
+                .associate { (ch, list) -> ch.streamId to list }
+        }
+    }
+
+    private suspend fun syncEpgBestEffort(
+        playlistId: String,
+        epgUrls: List<String>,
+        channels: List<CachedChannelEntity>,
+        includeIsraeliEpg: Boolean,
+        onProgress: (SyncProgress) -> Unit
+    ): EpgRefreshSummary {
+        val validUrls = epgUrls
+            .flatMap { it.split('\n', ',') }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (validUrls.isEmpty() && !includeIsraeliEpg) {
+            return EpgRefreshSummary(0, 0, 0)
+        }
+
+        val nowMs = System.currentTimeMillis()
+        onProgress(SyncProgress(true, "מעדכן מדריך שידורים (EPG)...", 0.88f))
+        val merged = linkedMapOf<String, CachedEpgEntity>()
+        // Strict per-channel ownership: once a channel receives valid active/upcoming programs from
+        // one coherent source, NO later source can inject overlapping/conflicting programs onto it!
+        val claimedStreamIds = HashSet<String>()
+        val sourceStats = mutableListOf<String>()
+
+        fun acceptSourceBatch(sourceName: String, batch: List<CachedEpgEntity>) {
+            val newlyClaimed = HashSet<String>()
+            for (prog in batch) {
+                if (prog.channelEpgId in claimedStreamIds) continue
+                val dedupKey = "${prog.channelEpgId}::${prog.startTimeMs}"
+                merged.putIfAbsent(dedupKey, prog)
+                if (prog.endTimeMs > nowMs) {
+                    newlyClaimed.add(prog.channelEpgId)
+                }
+            }
+            if (newlyClaimed.isNotEmpty()) {
+                claimedStreamIds.addAll(newlyClaimed)
+                sourceStats.add("$sourceName: ${newlyClaimed.size}")
+            }
+        }
+
+        // 1. Built-in Public Israeli XMLTV Feeds (Primary + Gap-Fill Supplements for Sport 1-4 & missing IL)
+        if (includeIsraeliEpg && channels.isNotEmpty()) {
+            onProgress(SyncProgress(true, "מוריד לוח שידורים ישראלי (ספורט וערוצי ישראל)...", 0.89f))
+            val ilPrimary = runCatching {
+                epgParser.fetchAndParse(playlistId, PUBLIC_ISRAEL_EPG_PRIMARY, channels, assumeIsraeliFeed = true)
+            }.getOrDefault(emptyList())
+            acceptSourceBatch("epgshare01", ilPrimary)
+
+            var stillMissing = findMissingIsraeliChannels(channels, claimedStreamIds)
+            if (stillMissing.isNotEmpty()) {
+                onProgress(SyncProgress(true, "משלים לוח שידורים לספורט 1–4 וערוצים ישראליים חסרים...", 0.92f))
+                for ((sourceLabel, suppUrl) in PUBLIC_ISRAEL_EPG_SUPPLEMENTS) {
+                    val suppPrograms = runCatching {
+                        epgParser.fetchAndParse(playlistId, suppUrl, stillMissing, assumeIsraeliFeed = true)
+                    }.getOrDefault(emptyList())
+                    if (suppPrograms.isNotEmpty()) {
+                        acceptSourceBatch(sourceLabel, suppPrograms)
+                        stillMissing = findMissingIsraeliChannels(channels, claimedStreamIds)
+                        val charltonStillMissing = stillMissing.any {
+                            IsraeliChannelDictionary.isCharltonSportChannel(it.name, it.categoryName)
+                        }
+                        if (stillMissing.isEmpty() || (!charltonStillMissing && stillMissing.size <= 4)) {
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Provider XMLTV + User Extra XMLTV Feeds — ONLY for channels not yet claimed!
+        validUrls.forEachIndexed { idx, url ->
+            val remainingChannels = channels.filter { it.streamId !in claimedStreamIds }
+            if (remainingChannels.isEmpty()) return@forEachIndexed
+            onProgress(
+                SyncProgress(
+                    true,
+                    if (idx == 0) "משלב לוח שידורים מהספק..." else "משלב מקור EPG חיצוני נוסף...",
+                    0.95f
+                )
+            )
+            val parsed = runCatching {
+                epgParser.fetchAndParse(playlistId, url, remainingChannels)
+            }.getOrDefault(emptyList())
+            acceptSourceBatch(if (idx == 0) "ספק" else "חיצוני", parsed)
+        }
+
+        val finalPrograms = merged.values.toList()
+        if (finalPrograms.isNotEmpty()) {
+            dao.replaceEpg(playlistId, finalPrograms)
+        }
+
+        val charltonBucketsPresent = HashSet<String>()
+        val charltonBucketsCovered = HashSet<String>()
+        for (ch in channels) {
+            val bucket = IsraeliChannelDictionary.resolveCanonicalBucket(ch.name, ch.categoryName, assumeIsraeliFeed = false)
+            if (bucket != null && bucket in IsraeliChannelDictionary.CHARLTON_BUCKETS) {
+                charltonBucketsPresent.add(bucket)
+                if (ch.streamId in claimedStreamIds) {
+                    charltonBucketsCovered.add(bucket)
+                }
+            }
+        }
+
+        return EpgRefreshSummary(
+            totalPrograms = finalPrograms.size,
+            charltonBucketsCovered = charltonBucketsCovered.size,
+            charltonBucketsTotal = charltonBucketsPresent.size,
+            sourceBreakdown = sourceStats.joinToString(" • ")
+        )
+    }
+
+    suspend fun loadVodDetails(profile: PlaylistProfile, vod: CachedVodEntity): VodDetails {
+        return if (profile.playlistType == PlaylistType.XTREAM) {
+            xtreamClient.fetchVodDetails(vod, profile.serverUrl, profile.username, profile.password)
+        } else {
+            VodDetails(
+                streamId = vod.streamId,
+                title = vod.name,
+                plot = "",
+                cast = "",
+                director = "",
+                genre = vod.categoryName,
+                releaseDate = "",
+                duration = "",
+                rating = vod.rating,
+                posterUrl = vod.posterUrl,
+                backdropUrl = vod.posterUrl,
+                streamUrl = vod.streamUrl
+            )
+        }
+    }
+
+    suspend fun loadSeriesDetails(profile: PlaylistProfile, series: CachedSeriesEntity): SeriesDetails {
+        return if (profile.playlistType == PlaylistType.XTREAM) {
+            xtreamClient.fetchSeriesDetails(series, profile.serverUrl, profile.username, profile.password)
+        } else {
+            val singleEpisode = if (series.directStreamUrl.isNotBlank()) {
+                mapOf(
+                    1 to listOf(
+                        SeriesEpisode(
+                            id = series.seriesId,
+                            episodeNum = 1,
+                            seasonNum = 1,
+                            title = series.name,
+                            plot = series.plot,
+                            duration = "",
+                            thumbnailUrl = series.posterUrl,
+                            containerExtension = "mp4",
+                            streamUrl = series.directStreamUrl
+                        )
+                    )
+                )
+            } else {
+                emptyMap()
+            }
+            SeriesDetails(
+                seriesId = series.seriesId,
+                title = series.name,
+                plot = series.plot,
+                cast = "",
+                director = "",
+                genre = series.genre.ifBlank { series.categoryName },
+                releaseDate = series.releaseDate,
+                rating = series.rating,
+                posterUrl = series.posterUrl,
+                backdropUrl = series.backdropUrl.ifBlank { series.posterUrl },
+                seasons = singleEpisode
+            )
+        }
+    }
+}

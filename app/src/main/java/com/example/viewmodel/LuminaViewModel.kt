@@ -1,0 +1,1887 @@
+package com.example.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.cloud.CloudSyncRepository
+import com.example.data.cloud.FavoriteItem
+import com.example.data.cloud.MediaContentType
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.cloud.PlaylistType
+import com.example.data.cloud.WatchProgress
+import com.example.data.football.FootballApiClient
+import com.example.data.football.FootballDirectory
+import com.example.data.football.FootballFixture
+import com.example.data.football.FootballMatchDetails
+import com.example.data.football.MatchStreamMatcher
+import com.example.data.football.MatchStreamResolution
+import com.example.data.iptv.ChannelNameCleaner
+import com.example.data.iptv.IptvCatalogRepository
+import com.example.data.iptv.IsraeliChannelDictionary
+import com.example.data.iptv.MatchReminderManager
+import com.example.data.iptv.SeriesDetails
+import com.example.data.iptv.SeriesEpisode
+import com.example.data.iptv.SportsHubData
+import com.example.data.iptv.SportsMatchDetector
+import com.example.data.iptv.SyncProgress
+import com.example.data.iptv.VodDetails
+import com.example.data.iptv.XtreamAccountInfo
+import com.example.data.iptv.XtreamClient
+import com.example.data.local.AspectRatioMode
+import com.example.data.local.AutoSyncInterval
+import com.example.data.local.BufferProfile
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.data.local.CachedSeriesEntity
+import com.example.data.local.CachedVodEntity
+import com.example.data.local.DisplayModePreference
+import com.example.data.local.LuminaDatabase
+import com.example.data.local.PreferencesRepository
+import com.example.data.local.SubtitleColorPref
+import com.example.data.local.SubtitleSizePref
+import com.example.data.local.SubtitleStylePrefs
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+fun favoriteCompositeKey(contentType: MediaContentType, itemKey: String): String =
+    "${contentType.name}::$itemKey"
+
+fun favoriteCompositeKey(contentTypeRaw: String, itemKey: String): String =
+    "${contentTypeRaw}::$itemKey"
+
+data class NextEpisodeInfo(
+    val series: CachedSeriesEntity,
+    val episode: SeriesEpisode,
+    val allSeasons: Map<Int, List<SeriesEpisode>>
+)
+
+data class PlaybackRequest(
+    val playlistId: String,
+    val itemKey: String,
+    val contentType: MediaContentType,
+    val title: String,
+    val subtitle: String,
+    val posterUrl: String,
+    val streamUrl: String,
+    val startPositionMs: Long = 0L,
+    val epgChannelId: String = "",
+    val seriesId: String = "",
+    val seasonNumber: Int = 0,
+    val episodeNumber: Int = 0,
+    val isCatchup: Boolean = false,
+    val nextEpisode: NextEpisodeInfo? = null
+)
+
+data class EpgNowNext(
+    val current: CachedEpgEntity?,
+    val next: CachedEpgEntity?
+) {
+    fun progressFraction(nowMs: Long = System.currentTimeMillis()): Float {
+        val cur = current ?: return 0f
+        val span = (cur.endTimeMs - cur.startTimeMs).coerceAtLeast(1L)
+        return ((nowMs - cur.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+    }
+}
+
+data class EpgSearchHit(
+    val channel: CachedChannelEntity,
+    val program: CachedEpgEntity,
+    val isLiveNow: Boolean
+)
+
+sealed interface DetailOverlayState {
+    data object None : DetailOverlayState
+    data class Loading(val title: String) : DetailOverlayState
+    data class Movie(val vod: CachedVodEntity, val details: VodDetails) : DetailOverlayState
+    data class Series(val series: CachedSeriesEntity, val details: SeriesDetails) : DetailOverlayState
+    data class Error(val message: String) : DetailOverlayState
+}
+
+sealed interface CatchupDialogState {
+    data object None : CatchupDialogState
+    data class Loading(val channel: CachedChannelEntity) : CatchupDialogState
+    data class Ready(
+        val channel: CachedChannelEntity,
+        val programs: List<CachedEpgEntity>
+    ) : CatchupDialogState
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LuminaViewModel(
+    private val currentUserId: String,
+    private val cloudRepo: CloudSyncRepository,
+    val catalogRepo: IptvCatalogRepository,
+    private val prefsRepo: PreferencesRepository
+) : ViewModel() {
+
+    companion object {
+        private const val TAG = "LuminaViewModel"
+        private const val STOP_TIMEOUT_MS = 5000L
+        private const val CURRENT_EPG_PARSER_VERSION = 2
+
+        fun create(context: Context, databaseId: String, currentUserId: String): LuminaViewModel {
+            val appCtx = context.applicationContext
+            val db = FirebaseFirestore.getInstance(databaseId)
+            val cloudRepo = CloudSyncRepository(db)
+            val localDb = LuminaDatabase.getInstance(appCtx)
+            val catalogRepo = IptvCatalogRepository(appCtx, localDb.iptvDao())
+            val prefsRepo = PreferencesRepository(appCtx)
+            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo)
+        }
+    }
+
+    private val _cloudError = MutableStateFlow<String?>(null)
+    val cloudError: StateFlow<String?> = _cloudError.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow<String?>(null)
+    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _syncProgress = MutableStateFlow(SyncProgress())
+    val syncProgress: StateFlow<SyncProgress> = _syncProgress.asStateFlow()
+
+    private val _accountInfo = MutableStateFlow<XtreamAccountInfo?>(null)
+    val accountInfo: StateFlow<XtreamAccountInfo?> = _accountInfo.asStateFlow()
+
+    private val _activePlayback = MutableStateFlow<PlaybackRequest?>(null)
+    val activePlayback: StateFlow<PlaybackRequest?> = _activePlayback.asStateFlow()
+
+    private val _detailOverlay = MutableStateFlow<DetailOverlayState>(DetailOverlayState.None)
+    val detailOverlay: StateFlow<DetailOverlayState> = _detailOverlay.asStateFlow()
+
+    private val _catchupDialogState = MutableStateFlow<CatchupDialogState>(CatchupDialogState.None)
+    val catchupDialogState: StateFlow<CatchupDialogState> = _catchupDialogState.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _optimisticFavorites = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val _shortEpgByKey = MutableStateFlow<Map<String, List<CachedEpgEntity>>>(emptyMap())
+    private val _zapContextChannels = MutableStateFlow<List<CachedChannelEntity>?>(null)
+    private val _previousLiveChannel = MutableStateFlow<CachedChannelEntity?>(null)
+    val previousLiveChannel: StateFlow<CachedChannelEntity?> = _previousLiveChannel.asStateFlow()
+    private val _multiViewChannels = MutableStateFlow<List<CachedChannelEntity>>(emptyList())
+    val multiViewChannels: StateFlow<List<CachedChannelEntity>> = _multiViewChannels.asStateFlow()
+
+    val displayModePref: StateFlow<DisplayModePreference> = prefsRepo.displayMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DisplayModePreference.AUTO)
+
+    val aspectRatioPref: StateFlow<AspectRatioMode> = prefsRepo.aspectRatio
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AspectRatioMode.FIT)
+
+    val cleanChannelNamesPref: StateFlow<Boolean> = prefsRepo.cleanChannelNames
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    val hebrewChannelNamesPref: StateFlow<Boolean> = prefsRepo.hebrewChannelNames
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    val autoIsraeliEpgPref: StateFlow<Boolean> = prefsRepo.autoIsraeliEpg
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    val liveChannelGridModePref: StateFlow<Boolean> = prefsRepo.liveChannelGridMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    val autoSyncIntervalPref: StateFlow<AutoSyncInterval> = prefsRepo.autoSyncInterval
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AutoSyncInterval.MANUAL)
+
+    val autoSyncWifiOnlyPref: StateFlow<Boolean> = prefsRepo.autoSyncWifiOnly
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    val lastLocalSyncMsPref: StateFlow<Long> = prefsRepo.lastLocalSyncMs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0L)
+
+    val bufferProfilePref: StateFlow<BufferProfile> = prefsRepo.bufferProfile
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), BufferProfile.BALANCED)
+
+    val autoReconnectPref: StateFlow<Boolean> = prefsRepo.autoReconnect
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    val autoPlayLastChannelPref: StateFlow<Boolean> = prefsRepo.autoPlayLastChannel
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    val subtitleStylePref: StateFlow<SubtitleStylePrefs> = prefsRepo.subtitleStyle
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SubtitleStylePrefs())
+
+    val epgTimeOffsetMinutesPref: StateFlow<Int> = prefsRepo.epgTimeOffsetMinutes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
+
+    val extraEpgUrlPref: StateFlow<String> = prefsRepo.extraEpgUrl
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), "")
+
+    val lastEpgSourcesPref: StateFlow<String> = prefsRepo.lastEpgSources
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), "")
+
+    val favoriteChannelOrderPref: StateFlow<List<String>> = prefsRepo.favoriteChannelOrder
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val scheduledReminderKeys: StateFlow<Set<String>> = prefsRepo.scheduledReminderKeys
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    // --- FOOTBALL MATCHDAY HUB, LIVE STATS & BACKUP STREAMS ---
+
+    private val footballApiClient = FootballApiClient(catalogRepo.xtreamClient.okHttpClient)
+
+    val followedLeaguesPref: StateFlow<Set<String>> = prefsRepo.followedLeagues
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), FootballDirectory.defaultFollowedLeagueSlugs)
+
+    val followedTeamsPref: StateFlow<Set<String>> = prefsRepo.followedTeams
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    val antiSpoilerModePref: StateFlow<Boolean> = prefsRepo.antiSpoilerMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    val preferIsraeliStreamsPref: StateFlow<Boolean> = prefsRepo.preferIsraeliStreams
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    private val _footballDayOffset = MutableStateFlow(0)
+    val footballDayOffset: StateFlow<Int> = _footballDayOffset.asStateFlow()
+
+    private val _footballFixtures = MutableStateFlow<List<FootballFixture>>(emptyList())
+    val footballFixtures: StateFlow<List<FootballFixture>> = _footballFixtures.asStateFlow()
+
+    private val _footballLoading = MutableStateFlow(false)
+    val footballLoading: StateFlow<Boolean> = _footballLoading.asStateFlow()
+
+    private val _pendingStreamPicker = MutableStateFlow<MatchStreamResolution?>(null)
+    val pendingStreamPicker: StateFlow<MatchStreamResolution?> = _pendingStreamPicker.asStateFlow()
+
+    private val _activeMatchFixture = MutableStateFlow<FootballFixture?>(null)
+    val activeMatchFixture: StateFlow<FootballFixture?> = _activeMatchFixture.asStateFlow()
+
+    private val _activeMatchDetails = MutableStateFlow<FootballMatchDetails?>(null)
+    val activeMatchDetails: StateFlow<FootballMatchDetails?> = _activeMatchDetails.asStateFlow()
+
+    private val _activeMatchDetailsLoading = MutableStateFlow(false)
+    val activeMatchDetailsLoading: StateFlow<Boolean> = _activeMatchDetailsLoading.asStateFlow()
+
+    private val _matchBackupChannels = MutableStateFlow<List<CachedChannelEntity>>(emptyList())
+
+    // --- CLOUD STREAMS (TWO-TIER CANCELLATION UNWRAPPING) ---
+
+    val playlists: StateFlow<List<PlaylistProfile>> = cloudRepo.observePlaylists(currentUserId)
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val root = firestoreError ?: error
+            Log.w(TAG, "Failed to observe playlists", root)
+            _cloudError.value = root.message ?: "שגיאה בטעינת ספקי ה-IPTV מהענן"
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val activePlaylist: StateFlow<PlaylistProfile?> = playlists
+        .map { list -> list.firstOrNull { it.active } ?: list.firstOrNull() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    val favorites: StateFlow<List<FavoriteItem>> = cloudRepo.observeFavorites(currentUserId)
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Failed to observe favorites", firestoreError ?: error)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /**
+     * Reactive set of composite favorite keys ("TYPE::itemKey") for the active playlist,
+     * combining Firestore snapshots with immediate optimistic UI overrides so heart icons
+     * and favorite tabs update instantaneously on tap across every screen.
+     */
+    val favoriteKeys: StateFlow<Set<String>> =
+        combine(activePlaylist, favorites, _optimisticFavorites) { pl, cloudFavs, overrides ->
+            val plId = pl?.id ?: return@combine emptySet()
+            val result = cloudFavs
+                .filter { it.playlistId == plId }
+                .map { favoriteCompositeKey(it.contentType, it.itemKey) }
+                .toMutableSet()
+            overrides.forEach { (scopedKey, desiredState) ->
+                val prefix = "$plId::"
+                if (scopedKey.startsWith(prefix)) {
+                    val compositeKey = scopedKey.removePrefix(prefix)
+                    if (desiredState) result.add(compositeKey) else result.remove(compositeKey)
+                }
+            }
+            result.toSet()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    val watchHistory: StateFlow<List<WatchProgress>> = cloudRepo.observeWatchHistory(currentUserId)
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Failed to observe watch history", firestoreError ?: error)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    // --- LOCAL ROOM CACHE STREAMS SCOPED TO ACTIVE PLAYLIST ---
+
+    private val rawLiveChannels: StateFlow<List<CachedChannelEntity>> = activePlaylist
+        .flatMapLatest { pl ->
+            if (pl == null) flowOf(emptyList()) else catalogRepo.observeChannels(pl.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val rawLiveCategories: StateFlow<List<String>> = activePlaylist
+        .flatMapLatest { pl ->
+            if (pl == null) flowOf(emptyList()) else catalogRepo.observeChannelCategories(pl.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val rawVodMovies: StateFlow<List<CachedVodEntity>> = activePlaylist
+        .flatMapLatest { pl ->
+            if (pl == null) flowOf(emptyList()) else catalogRepo.observeVod(pl.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val rawVodCategories: StateFlow<List<String>> = activePlaylist
+        .flatMapLatest { pl ->
+            if (pl == null) flowOf(emptyList()) else catalogRepo.observeVodCategories(pl.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val rawSeriesList: StateFlow<List<CachedSeriesEntity>> = activePlaylist
+        .flatMapLatest { pl ->
+            if (pl == null) flowOf(emptyList()) else catalogRepo.observeSeries(pl.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val rawSeriesCategories: StateFlow<List<String>> = activePlaylist
+        .flatMapLatest { pl ->
+            if (pl == null) flowOf(emptyList()) else catalogRepo.observeSeriesCategories(pl.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    // --- CLOUD-SYNCED PINNED & HIDDEN CATEGORIES + CLEAN CHANNEL NAMES ---
+
+    val pinnedCategories: StateFlow<List<String>> = activePlaylist
+        .map { it?.pinnedCategories.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val hiddenCategories: StateFlow<Set<String>> = activePlaylist
+        .map { it?.hiddenCategories.orEmpty().toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    val allCatalogCategories: StateFlow<List<String>> =
+        combine(rawLiveCategories, rawVodCategories, rawSeriesCategories) { live, vod, ser ->
+            (live + vod + ser).distinct().sorted()
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private fun orderAndFilterCategories(
+        raw: List<String>,
+        pinned: List<String>,
+        hidden: Set<String>
+    ): List<String> {
+        val visible = raw.filter { it !in hidden }
+        val pinnedSet = pinned.toSet()
+        val pinnedOrdered = pinned.filter { it in visible }
+        val rest = visible.filter { it !in pinnedSet }
+        return pinnedOrdered + rest
+    }
+
+    val liveCategories: StateFlow<List<String>> =
+        combine(rawLiveCategories, pinnedCategories, hiddenCategories, ::orderAndFilterCategories)
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val vodCategories: StateFlow<List<String>> =
+        combine(rawVodCategories, pinnedCategories, hiddenCategories, ::orderAndFilterCategories)
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val seriesCategories: StateFlow<List<String>> =
+        combine(rawSeriesCategories, pinnedCategories, hiddenCategories, ::orderAndFilterCategories)
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val liveChannels: StateFlow<List<CachedChannelEntity>> =
+        combine(
+            rawLiveChannels,
+            hiddenCategories,
+            cleanChannelNamesPref,
+            hebrewChannelNamesPref
+        ) { channels, hidden, cleanNames, hebrewNames ->
+            channels
+                .filter { it.categoryName !in hidden }
+                .map { ch ->
+                    val formatted = IsraeliChannelDictionary.formatDisplayName(
+                        rawName = ch.name,
+                        categoryName = ch.categoryName,
+                        cleanNames = cleanNames,
+                        hebrewIsraeliNames = hebrewNames
+                    )
+                    if (formatted != ch.name) ch.copy(name = formatted) else ch
+                }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val vodMovies: StateFlow<List<CachedVodEntity>> =
+        combine(rawVodMovies, hiddenCategories) { movies, hidden ->
+            movies.filter { it.categoryName !in hidden }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val seriesList: StateFlow<List<CachedSeriesEntity>> =
+        combine(rawSeriesList, hiddenCategories) { series, hidden ->
+            series.filter { it.categoryName !in hidden }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val epgPrograms: StateFlow<List<CachedEpgEntity>> =
+        combine(activePlaylist, epgTimeOffsetMinutesPref) { pl, offsetMin -> pl to offsetMin }
+            .flatMapLatest { (pl, offsetMin) ->
+                if (pl == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(pl.id, offsetMin)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val epgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
+        combine(epgPrograms, _shortEpgByKey, epgTimeOffsetMinutesPref) { programs, shortEpg, offsetMin ->
+            val offsetMs = offsetMin * 60_000L
+            fun shift(list: List<CachedEpgEntity>): List<CachedEpgEntity> =
+                if (offsetMs == 0L) list
+                else list.map {
+                    it.copy(
+                        startTimeMs = it.startTimeMs + offsetMs,
+                        endTimeMs = it.endTimeMs + offsetMs
+                    )
+                }
+
+            val grouped = shift(programs)
+                .groupBy { it.channelEpgId }
+                .mapValues { (_, list) -> list.sortedBy { it.startTimeMs } }
+                .toMutableMap()
+            shortEpg.forEach { (key, list) ->
+                if (grouped[key].isNullOrEmpty() && list.isNotEmpty()) {
+                    grouped[key] = shift(list).sortedBy { it.startTimeMs }
+                }
+            }
+            grouped.toMap()
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
+
+    val epgMatchedChannelCount: StateFlow<Int> =
+        combine(liveChannels, epgByChannelId) { channels, epgMap ->
+            if (channels.isEmpty() || epgMap.isEmpty()) 0
+            else channels.count { ch ->
+                !epgMap[ch.streamId].isNullOrEmpty() ||
+                    (ch.epgChannelId.isNotBlank() && !epgMap[ch.epgChannelId].isNullOrEmpty())
+            }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
+
+    val sportsHubData: StateFlow<SportsHubData> =
+        combine(liveChannels, epgByChannelId) { channels, epgMap ->
+            SportsMatchDetector.buildHub(channels, epgMap)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SportsHubData())
+
+    /**
+     * Maps fixture eventId -> confirmed Hebrew broadcaster label (e.g. "ספורט 5 פלוס" / "ספורט 1")
+     * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
+     */
+    val fixtureBroadcasters: StateFlow<Map<String, String>> =
+        combine(_footballFixtures, sportsHubData, epgByChannelId) { fixtures, hub, epgMap ->
+            if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
+                emptyMap()
+            } else {
+                val nowMs = System.currentTimeMillis()
+                buildMap {
+                    for (fx in fixtures) {
+                        val label = MatchStreamMatcher.detectExactBroadcasterLabel(
+                            fixture = fx,
+                            sportsChannels = hub.sportsChannels,
+                            epgByChannelId = epgMap,
+                            nowMs = nowMs
+                        )
+                        if (!label.isNullOrBlank()) {
+                            put(fx.eventId, label)
+                        }
+                    }
+                }
+            }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
+
+    val watchedMovieKeys: StateFlow<Set<String>> =
+        combine(activePlaylist, watchHistory) { pl, history ->
+            val plId = pl?.id ?: return@combine emptySet()
+            history.asSequence()
+                .filter {
+                    it.playlistId == plId &&
+                        it.contentType == MediaContentType.MOVIE.name &&
+                        it.progressFraction >= 0.88f
+                }
+                .map { it.itemKey }
+                .toSet()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    val watchedEpisodeKeys: StateFlow<Set<String>> =
+        combine(activePlaylist, watchHistory) { pl, history ->
+            val plId = pl?.id ?: return@combine emptySet()
+            history.asSequence()
+                .filter {
+                    it.playlistId == plId &&
+                        it.contentType == MediaContentType.EPISODE.name &&
+                        it.progressFraction >= 0.88f
+                }
+                .map { it.itemKey }
+                .toSet()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    // --- GLOBAL SEARCH (BIDIRECTIONAL HEBREW <-> ENGLISH FOR ISRAELI CHANNELS) ---
+
+    val searchChannelResults: StateFlow<List<CachedChannelEntity>> =
+        combine(
+            rawLiveChannels,
+            _searchQuery,
+            hiddenCategories,
+            cleanChannelNamesPref,
+            hebrewChannelNamesPref
+        ) { channels, rawQuery, hidden, cleanNames, hebrewNames ->
+            val q = rawQuery.trim()
+            if (q.length < 2 || channels.isEmpty()) return@combine emptyList()
+            val expandedTerms = IsraeliChannelDictionary.expandSearchTerms(q)
+            channels.asSequence()
+                .filter { it.categoryName !in hidden }
+                .mapNotNull { ch ->
+                    val displayName = IsraeliChannelDictionary.formatDisplayName(
+                        rawName = ch.name,
+                        categoryName = ch.categoryName,
+                        cleanNames = cleanNames,
+                        hebrewIsraeliNames = hebrewNames
+                    )
+                    if (IsraeliChannelDictionary.matchesSearch(ch.name, displayName, ch.categoryName, expandedTerms)) {
+                        if (displayName != ch.name) ch.copy(name = displayName) else ch
+                    } else {
+                        null
+                    }
+                }
+                .take(60)
+                .toList()
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /**
+     * Live & upcoming EPG program search across all visible channels (e.g., searching a team,
+     * show name, or movie airing on TV finds exact channel + airtime + reminder/watch actions).
+     */
+    val searchEpgResults: StateFlow<List<EpgSearchHit>> =
+        combine(liveChannels, epgByChannelId, _searchQuery) { channels, epgMap, rawQuery ->
+            val q = rawQuery.trim().lowercase()
+            if (q.length < 2 || channels.isEmpty() || epgMap.isEmpty()) return@combine emptyList()
+            val nowMs = System.currentTimeMillis()
+            val hits = ArrayList<EpgSearchHit>(32)
+            for (ch in channels) {
+                val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
+                    ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
+                    ?: continue
+                for (prog in progs) {
+                    if (prog.endTimeMs <= nowMs) continue
+                    val titleLow = prog.title.lowercase()
+                    val descLow = prog.description.lowercase()
+                    if (titleLow.contains(q) || descLow.contains(q)) {
+                        val isLive = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
+                        hits.add(EpgSearchHit(channel = ch, program = prog, isLiveNow = isLive))
+                    }
+                }
+            }
+            hits.sortedWith(
+                compareByDescending<EpgSearchHit> { it.isLiveNow }
+                    .thenBy { it.program.startTimeMs }
+            ).take(40)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val searchVodResults: StateFlow<List<CachedVodEntity>> =
+        combine(activePlaylist, _searchQuery, hiddenCategories) { pl, q, hidden ->
+            Triple(pl, q.trim(), hidden)
+        }.flatMapLatest { (pl, q, hidden) ->
+            if (pl == null || q.length < 2) flowOf(emptyList())
+            else catalogRepo.searchVod(pl.id, q).map { list -> list.filter { it.categoryName !in hidden } }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val searchSeriesResults: StateFlow<List<CachedSeriesEntity>> =
+        combine(activePlaylist, _searchQuery, hiddenCategories) { pl, q, hidden ->
+            Triple(pl, q.trim(), hidden)
+        }.flatMapLatest { (pl, q, hidden) ->
+            if (pl == null || q.length < 2) flowOf(emptyList())
+            else catalogRepo.searchSeries(pl.id, q).map { list -> list.filter { it.categoryName !in hidden } }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val currentBackupChannels: StateFlow<List<CachedChannelEntity>> =
+        combine(_activePlayback, liveChannels, _matchBackupChannels) { req, all, explicitBackups ->
+            if (req == null || req.contentType != MediaContentType.LIVE || req.isCatchup) {
+                emptyList()
+            } else {
+                val cur = all.firstOrNull { it.streamId == req.itemKey }
+                val autoSameChannel = if (cur != null) {
+                    MatchStreamMatcher.findBackupStreamsForChannel(cur, all)
+                } else {
+                    emptyList()
+                }
+                (explicitBackups + autoSameChannel)
+                    .distinctBy { it.streamId }
+                    .filter { it.streamId != req.itemKey }
+            }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private var lastAutoSyncedPlaylistId: String? = null
+    private var lastBackgroundEpgEnrichedPlaylistId: String? = null
+    private var hasTriggeredAutoPlay: Boolean = false
+
+    init {
+        // Stagger football fixtures load so cold launch stays instantaneous and responsive
+        viewModelScope.launch {
+            delay(1200L)
+            refreshFootballFixtures(0)
+        }
+
+        // Staggered background EPG enrichment (public Israeli XMLTV + capped Short-EPG)
+        viewModelScope.launch {
+            combine(activePlaylist, rawLiveChannels) { pl, chs -> pl to chs }.collect { (pl, chs) ->
+                if (pl != null &&
+                    chs.isNotEmpty() &&
+                    pl.id != lastBackgroundEpgEnrichedPlaylistId &&
+                    !_syncProgress.value.isSyncing
+                ) {
+                    lastBackgroundEpgEnrichedPlaylistId = pl.id
+                    launch {
+                        delay(2500L)
+                        if (!_syncProgress.value.isSyncing && prefsRepo.autoIsraeliEpg.first()) {
+                            val nowMs = System.currentTimeMillis()
+                            val currentMap = epgByChannelId.value
+                            val activeStreamIds = chs.asSequence()
+                                .filter { ch -> currentMap[ch.streamId]?.any { it.endTimeMs > nowMs } == true }
+                                .map { it.streamId }
+                                .toSet()
+                            val hasLegacyNonStreamIdCache = currentMap.isNotEmpty() && activeStreamIds.isEmpty()
+                            val needsParserUpgrade = prefsRepo.epgParserVersion.first() < CURRENT_EPG_PARSER_VERSION
+                            val hasMissingCharlton = chs.any { ch ->
+                                IsraeliChannelDictionary.isCharltonSportChannel(ch.name, ch.categoryName) &&
+                                    ch.streamId !in activeStreamIds
+                            }
+                            if (hasLegacyNonStreamIdCache || needsParserUpgrade) {
+                                // Upgrade legacy/Eurosport-polluted cache to clean v2.6 EPG once automatically
+                                refreshEpg()
+                            } else if (activeStreamIds.size < 12 || hasMissingCharlton) {
+                                runCatching {
+                                    catalogRepo.enrichIsraeliEpgQuick(pl.id, chs, activeStreamIds)
+                                }
+                            }
+                        }
+                        delay(1500L)
+                        if (pl.playlistType == PlaylistType.XTREAM && !_syncProgress.value.isSyncing) {
+                            prefetchMissingShortEpg(pl, liveChannels.value.ifEmpty { chs })
+                        }
+                    }
+                }
+            }
+        }
+        // Auto-sync policy:
+        // 1. If local cache is completely empty (e.g., new device), populate once automatically.
+        // 2. Otherwise, ONLY auto-refresh when user configured an AutoSyncInterval != MANUAL,
+        //    the chosen interval has elapsed, and (if enabled) device is on Wi-Fi / Ethernet.
+        viewModelScope.launch {
+            activePlaylist.collect { pl ->
+                if (pl != null &&
+                    pl.id != lastAutoSyncedPlaylistId &&
+                    pl.playlistType != PlaylistType.M3U_LOCAL &&
+                    !_syncProgress.value.isSyncing
+                ) {
+                    lastAutoSyncedPlaylistId = pl.id
+                    val hasCache = catalogRepo.hasCachedCatalog(pl.id)
+                    if (!hasCache) {
+                        syncProvider(pl)
+                    } else {
+                        val interval = prefsRepo.autoSyncInterval.first()
+                        if (interval != AutoSyncInterval.MANUAL) {
+                            val wifiOnly = prefsRepo.autoSyncWifiOnly.first()
+                            val lastSyncMs = prefsRepo.lastLocalSyncMs.first()
+                            val elapsedMs = System.currentTimeMillis() - lastSyncMs
+                            val thresholdMs = interval.intervalHours * 3_600_000L
+                            val networkAllowed = !wifiOnly || prefsRepo.isOnWifiOrEthernet()
+                            if (elapsedMs >= thresholdMs && networkAllowed) {
+                                syncProvider(pl)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Auto-play last watched live channel on launch ("מצב ממיר") if enabled in Settings
+        viewModelScope.launch {
+            liveChannels.collect { channels ->
+                if (!hasTriggeredAutoPlay && channels.isNotEmpty()) {
+                    hasTriggeredAutoPlay = true
+                    val autoPlayEnabled = prefsRepo.autoPlayLastChannel.first()
+                    if (autoPlayEnabled && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
+                        val lastId = prefsRepo.lastWatchedChannelId.first()
+                        val targetChannel = channels.firstOrNull { it.streamId == lastId }
+                            ?: watchHistory.value
+                                .firstOrNull { it.contentType == MediaContentType.LIVE.name }
+                                ?.let { hist -> channels.firstOrNull { it.streamId == hist.itemKey } }
+                            ?: channels.firstOrNull()
+                        if (targetChannel != null) {
+                            playLiveChannel(targetChannel)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Reconcile optimistic favorite overrides once Firestore snapshots reflect them
+        viewModelScope.launch {
+            favorites.collect { cloudFavs ->
+                val currentOverrides = _optimisticFavorites.value
+                if (currentOverrides.isEmpty()) return@collect
+                val cloudScopedKeys = cloudFavs
+                    .map { "${it.playlistId}::${favoriteCompositeKey(it.contentType, it.itemKey)}" }
+                    .toSet()
+                val remaining = currentOverrides.filter { (scopedKey, desired) ->
+                    (scopedKey in cloudScopedKeys) != desired
+                }
+                if (remaining.size != currentOverrides.size) {
+                    _optimisticFavorites.value = remaining
+                }
+            }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun clearBanners() {
+        _cloudError.value = null
+        _statusBanner.value = null
+        if (!_syncProgress.value.isSyncing && _syncProgress.value.errorMessage != null) {
+            _syncProgress.value = SyncProgress()
+        }
+    }
+
+    fun setDisplayMode(mode: DisplayModePreference) {
+        viewModelScope.launch { prefsRepo.setDisplayMode(mode) }
+    }
+
+    fun setAspectRatio(mode: AspectRatioMode) {
+        viewModelScope.launch { prefsRepo.setAspectRatio(mode) }
+    }
+
+    fun setCleanChannelNames(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setCleanChannelNames(enabled) }
+    }
+
+    fun setHebrewChannelNames(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setHebrewChannelNames(enabled) }
+    }
+
+    fun setAutoIsraeliEpg(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoIsraeliEpg(enabled)
+            if (enabled && activePlaylist.value != null && !_syncProgress.value.isSyncing) {
+                refreshEpg()
+            }
+        }
+    }
+
+    fun setLiveChannelGridMode(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setLiveChannelGridMode(enabled) }
+    }
+
+    fun setAutoSyncInterval(interval: AutoSyncInterval) {
+        viewModelScope.launch { prefsRepo.setAutoSyncInterval(interval) }
+    }
+
+    fun setAutoSyncWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoSyncWifiOnly(wifiOnly) }
+    }
+
+    fun setBufferProfile(profile: BufferProfile) {
+        viewModelScope.launch { prefsRepo.setBufferProfile(profile) }
+    }
+
+    fun setAutoReconnect(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoReconnect(enabled) }
+    }
+
+    fun setAutoPlayLastChannel(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoPlayLastChannel(enabled) }
+    }
+
+    fun setSubtitleSize(size: SubtitleSizePref) {
+        viewModelScope.launch { prefsRepo.setSubtitleSize(size) }
+    }
+
+    fun setSubtitleColor(color: SubtitleColorPref) {
+        viewModelScope.launch { prefsRepo.setSubtitleColor(color) }
+    }
+
+    fun setSubtitleDarkBackground(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSubtitleDarkBackground(enabled) }
+    }
+
+    fun setEpgTimeOffsetMinutes(offsetMin: Int) {
+        viewModelScope.launch { prefsRepo.setEpgTimeOffsetMinutes(offsetMin) }
+    }
+
+    fun setExtraEpgUrlAndRefresh(url: String) {
+        viewModelScope.launch {
+            prefsRepo.setExtraEpgUrl(url)
+            if (activePlaylist.value != null && !_syncProgress.value.isSyncing) {
+                refreshEpg()
+            } else {
+                _statusBanner.value = "כתובת ה-EPG המשלים נשמרה."
+            }
+        }
+    }
+
+    fun toggleMatchReminder(
+        context: Context,
+        channel: CachedChannelEntity,
+        program: CachedEpgEntity
+    ) {
+        val key = MatchReminderManager.reminderKey(channel.streamId, program.startTimeMs)
+        val currentlyScheduled = key in scheduledReminderKeys.value
+        viewModelScope.launch {
+            if (currentlyScheduled) {
+                MatchReminderManager.cancelReminder(context, key)
+                prefsRepo.removeScheduledReminderKey(key)
+                _statusBanner.value = "התזכורת עבור \"${program.title}\" בוטלה."
+            } else {
+                val scheduled = MatchReminderManager.scheduleReminder(
+                    context = context,
+                    channelName = channel.name,
+                    programTitle = program.title,
+                    streamId = channel.streamId,
+                    startTimeMs = program.startTimeMs
+                )
+                if (scheduled) {
+                    prefsRepo.addScheduledReminderKey(key)
+                    _statusBanner.value = "נקבעה תזכורת 5 דקות לפני \"${program.title}\"."
+                } else {
+                    _statusBanner.value = "השידור כבר התחיל או הסתיים."
+                }
+            }
+        }
+    }
+
+    fun toggleMovieWatched(vod: CachedVodEntity) {
+        val pl = activePlaylist.value ?: return
+        val isWatched = vod.streamId in watchedMovieKeys.value
+        viewModelScope.launch {
+            val existing = watchHistory.value.firstOrNull {
+                it.playlistId == pl.id &&
+                    it.contentType == MediaContentType.MOVIE.name &&
+                    it.itemKey == vod.streamId
+            }
+            if (isWatched) {
+                if (existing != null) {
+                    cloudRepo.deleteWatchHistoryItem(currentUserId, existing.id)
+                }
+                _statusBanner.value = "הסרט \"${vod.name}\" סומן כלא נצפה."
+            } else {
+                val progress = WatchProgress(
+                    userId = currentUserId,
+                    playlistId = pl.id,
+                    itemKey = vod.streamId,
+                    contentType = MediaContentType.MOVIE.name,
+                    title = vod.name,
+                    subtitle = vod.categoryName,
+                    posterUrl = vod.posterUrl,
+                    streamUrl = vod.streamUrl,
+                    positionMs = 3_600_000L,
+                    durationMs = 3_600_000L
+                )
+                cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+                _statusBanner.value = "הסרט \"${vod.name}\" סומן כנצפה ✓"
+            }
+        }
+    }
+
+    fun toggleEpisodeWatched(series: CachedSeriesEntity, episode: SeriesEpisode) {
+        val pl = activePlaylist.value ?: return
+        val isWatched = episode.id in watchedEpisodeKeys.value
+        viewModelScope.launch {
+            val existing = watchHistory.value.firstOrNull {
+                it.playlistId == pl.id &&
+                    it.contentType == MediaContentType.EPISODE.name &&
+                    it.itemKey == episode.id
+            }
+            if (isWatched) {
+                if (existing != null) {
+                    cloudRepo.deleteWatchHistoryItem(currentUserId, existing.id)
+                }
+            } else {
+                val seasonLabel = "עונה ${episode.seasonNum} • פרק ${episode.episodeNum}"
+                val progress = WatchProgress(
+                    userId = currentUserId,
+                    playlistId = pl.id,
+                    itemKey = episode.id,
+                    contentType = MediaContentType.EPISODE.name,
+                    title = series.name,
+                    subtitle = "$seasonLabel — ${episode.title}",
+                    posterUrl = episode.thumbnailUrl.ifBlank { series.posterUrl },
+                    streamUrl = episode.streamUrl,
+                    positionMs = 2_700_000L,
+                    durationMs = 2_700_000L,
+                    seriesId = series.seriesId,
+                    seasonNumber = episode.seasonNum.toLong(),
+                    episodeNumber = episode.episodeNum.toLong()
+                )
+                cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+            }
+        }
+    }
+
+    fun togglePinCategory(category: String) {
+        val pl = activePlaylist.value ?: return
+        val currentPinned = pl.pinnedCategories.toMutableList()
+        val currentHidden = pl.hiddenCategories.toMutableList()
+        if (category in currentPinned) {
+            currentPinned.remove(category)
+        } else {
+            currentPinned.add(0, category)
+            currentHidden.remove(category) // Pinning unhides automatically
+        }
+        saveCategoryPrefs(pl.id, currentPinned, currentHidden)
+    }
+
+    fun toggleHideCategory(category: String) {
+        val pl = activePlaylist.value ?: return
+        val currentPinned = pl.pinnedCategories.toMutableList()
+        val currentHidden = pl.hiddenCategories.toMutableList()
+        if (category in currentHidden) {
+            currentHidden.remove(category)
+        } else {
+            currentHidden.add(category)
+            currentPinned.remove(category)
+        }
+        saveCategoryPrefs(pl.id, currentPinned, currentHidden)
+    }
+
+    fun resetCategoryPreferences() {
+        val pl = activePlaylist.value ?: return
+        saveCategoryPrefs(pl.id, emptyList(), emptyList())
+        _statusBanner.value = "כל הקטגוריות אופסו להצגה מלאה."
+    }
+
+    private fun saveCategoryPrefs(
+        playlistId: String,
+        pinned: List<String>,
+        hidden: List<String>
+    ) {
+        viewModelScope.launch {
+            val res = cloudRepo.updateCategoryPreferences(currentUserId, playlistId, pinned, hidden)
+            if (res.isFailure) {
+                _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "שמירת העדפות הקטגוריות נכשלה."
+            }
+        }
+    }
+
+    fun addOrUpdateProvider(
+        name: String,
+        type: PlaylistType,
+        serverUrl: String,
+        username: String,
+        password: String,
+        epgUrl: String,
+        localFileUri: Uri? = null,
+        editingId: String = "",
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val profile = PlaylistProfile(
+                id = editingId,
+                userId = currentUserId,
+                name = name.trim(),
+                type = type.name,
+                serverUrl = if (type == PlaylistType.M3U_LOCAL && localFileUri != null) {
+                    localFileUri.toString()
+                } else {
+                    serverUrl.trim()
+                },
+                username = username.trim(),
+                password = password.trim(),
+                epgUrl = epgUrl.trim(),
+                active = true
+            )
+            val saveRes = cloudRepo.savePlaylist(currentUserId, profile, playlists.value)
+            if (saveRes.isFailure) {
+                _cloudError.value = saveRes.exceptionOrNull()?.localizedMessage
+                    ?: "שמירת הספק בענן נכשלה."
+                onComplete(false)
+                return@launch
+            }
+            val savedId = saveRes.getOrThrow()
+            val savedProfile = profile.copy(id = savedId)
+            lastAutoSyncedPlaylistId = savedId
+            onComplete(true)
+            syncProvider(savedProfile, localFileUri)
+        }
+    }
+
+    fun selectActiveProvider(playlist: PlaylistProfile) {
+        viewModelScope.launch {
+            val res = cloudRepo.setActivePlaylist(currentUserId, playlist.id, playlists.value)
+            if (res.isFailure) {
+                _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "החלפת ספק נכשלה."
+            } else {
+                _statusBanner.value = "הספק \"${playlist.name}\" הופעל."
+            }
+        }
+    }
+
+    fun deleteProvider(playlist: PlaylistProfile) {
+        viewModelScope.launch {
+            catalogRepo.deleteLocalCache(playlist.id)
+            val res = cloudRepo.deletePlaylist(currentUserId, playlist.id)
+            if (res.isFailure) {
+                _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "מחיקת הספק נכשלה."
+            } else {
+                _statusBanner.value = "הספק \"${playlist.name}\" נמחק."
+            }
+        }
+    }
+
+    fun syncProvider(profile: PlaylistProfile? = activePlaylist.value, localUri: Uri? = null) {
+        val target = profile ?: return
+        if (_syncProgress.value.isSyncing) return
+        viewModelScope.launch {
+            val backupEpgUrl = prefsRepo.extraEpgUrl.first()
+            val includeIsraeli = prefsRepo.autoIsraeliEpg.first()
+            val result = catalogRepo.syncPlaylist(
+                profile = target,
+                localFileUri = localUri,
+                extraEpgUrl = backupEpgUrl,
+                includeIsraeliEpg = includeIsraeli
+            ) { progress ->
+                _syncProgress.value = progress
+            }
+            if (result.isSuccess) {
+                result.getOrNull()?.let { _accountInfo.value = it }
+                prefsRepo.setLastLocalSyncMs(System.currentTimeMillis())
+                cloudRepo.markPlaylistSynced(currentUserId, target.id)
+                _statusBanner.value = "הקטלוג של \"${target.name}\" סונכרן בהצלחה."
+            } else {
+                _cloudError.value = result.exceptionOrNull()?.localizedMessage
+                    ?: "סנכרון הספק נכשל. בדוק את החיבור לאינטרנט ופרטי הספק."
+            }
+        }
+    }
+
+    fun refreshEpg() {
+        val target = activePlaylist.value ?: return
+        if (_syncProgress.value.isSyncing) return
+        viewModelScope.launch {
+            val backupEpgUrl = prefsRepo.extraEpgUrl.first()
+            val includeIsraeli = prefsRepo.autoIsraeliEpg.first()
+            val channelsForEpg = rawLiveChannels.value.ifEmpty { liveChannels.value }
+            val res = catalogRepo.refreshEpgOnly(
+                profile = target,
+                channels = channelsForEpg,
+                extraEpgUrl = backupEpgUrl,
+                includeIsraeliEpg = includeIsraeli
+            ) { progress ->
+                _syncProgress.value = progress
+            }
+            if (res.isSuccess) {
+                val summary = res.getOrNull()
+                val count = summary?.totalPrograms ?: 0
+                val charltonPart = if (summary != null && summary.charltonBucketsTotal > 0) {
+                    " • ספורט 1–4: ${summary.charltonBucketsCovered}/${summary.charltonBucketsTotal}"
+                } else {
+                    ""
+                }
+                val sourcesBreakdown = summary?.sourceBreakdown.orEmpty()
+                if (sourcesBreakdown.isNotBlank()) {
+                    prefsRepo.setLastEpgSources("$sourcesBreakdown$charltonPart")
+                }
+                if (count > 0) {
+                    prefsRepo.setEpgParserVersion(CURRENT_EPG_PARSER_VERSION)
+                }
+                val sourcesPart = if (sourcesBreakdown.isNotBlank()) {
+                    " ($sourcesBreakdown)"
+                } else {
+                    ""
+                }
+                _statusBanner.value = if (count > 0) {
+                    "לוח השידורים עודכן: $count תוכניות$charltonPart$sourcesPart"
+                } else {
+                    "לא נמצאו תוכניות חדשות במדריך השידורים."
+                }
+            } else {
+                _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "עדכון לוח השידורים נכשל."
+            }
+        }
+    }
+
+    // --- FAVORITES ---
+
+    fun isFavorite(contentType: MediaContentType, itemKey: String): Boolean {
+        return favoriteCompositeKey(contentType, itemKey) in favoriteKeys.value
+    }
+
+    fun toggleFavorite(
+        contentType: MediaContentType,
+        itemKey: String,
+        title: String,
+        category: String,
+        posterUrl: String,
+        streamUrl: String
+    ) {
+        val pl = activePlaylist.value ?: return
+        val normalizedType = if (contentType == MediaContentType.EPISODE) {
+            MediaContentType.SERIES
+        } else {
+            contentType
+        }
+        val compositeKey = favoriteCompositeKey(normalizedType, itemKey)
+        val scopedKey = "${pl.id}::$compositeKey"
+        val currentlyFav = compositeKey in favoriteKeys.value
+        val desiredFav = !currentlyFav
+
+        // Immediate optimistic UI update (0ms feedback across all screens)
+        _optimisticFavorites.value = _optimisticFavorites.value + (scopedKey to desiredFav)
+
+        val existingDocId = if (currentlyFav) {
+            favorites.value.firstOrNull {
+                it.playlistId == pl.id &&
+                    it.contentType == normalizedType.name &&
+                    it.itemKey == itemKey
+            }?.id ?: com.example.data.cloud.sanitizeFirestoreDocId(
+                "${normalizedType.name.lowercase()}_${pl.id}_$itemKey"
+            )
+        } else {
+            null
+        }
+
+        viewModelScope.launch {
+            val item = FavoriteItem(
+                userId = currentUserId,
+                playlistId = pl.id,
+                itemKey = itemKey,
+                contentType = normalizedType.name,
+                title = title,
+                category = category,
+                posterUrl = posterUrl,
+                streamUrl = streamUrl
+            )
+            val res = cloudRepo.toggleFavorite(currentUserId, item, existingDocId)
+            if (res.isFailure) {
+                // Revert optimistic override on failure
+                _optimisticFavorites.value = _optimisticFavorites.value - scopedKey
+                _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "עדכון מועדפים נכשל."
+            }
+        }
+    }
+
+    // --- DETAILS OVERLAYS ---
+
+    fun openMovieDetails(vod: CachedVodEntity) {
+        val pl = activePlaylist.value ?: return
+        _detailOverlay.value = DetailOverlayState.Loading(vod.name)
+        viewModelScope.launch {
+            val details = catalogRepo.loadVodDetails(pl, vod)
+            _detailOverlay.value = DetailOverlayState.Movie(vod, details)
+        }
+    }
+
+    fun openSeriesDetails(series: CachedSeriesEntity) {
+        val pl = activePlaylist.value ?: return
+        _detailOverlay.value = DetailOverlayState.Loading(series.name)
+        viewModelScope.launch {
+            try {
+                val details = catalogRepo.loadSeriesDetails(pl, series)
+                _detailOverlay.value = DetailOverlayState.Series(series, details)
+            } catch (e: Exception) {
+                _detailOverlay.value = DetailOverlayState.Error(
+                    e.localizedMessage ?: "לא ניתן לטעון את פרטי הסדרה."
+                )
+            }
+        }
+    }
+
+    fun dismissDetails() {
+        _detailOverlay.value = DetailOverlayState.None
+    }
+
+    // --- PLAYBACK, SMART ZAPPING, CATCH-UP & MULTI-VIEW ---
+
+    val zapChannelList: StateFlow<List<CachedChannelEntity>> = combine(
+        _zapContextChannels,
+        liveChannels
+    ) { ctx, all ->
+        if (ctx.isNullOrEmpty()) {
+            all
+        } else {
+            val allById = all.associateBy { it.streamId }
+            ctx.mapNotNull { allById[it.streamId] }.ifEmpty { all }
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    fun playLiveChannel(
+        channel: CachedChannelEntity,
+        contextChannels: List<CachedChannelEntity>? = null,
+        preserveContext: Boolean = false
+    ) {
+        val pl = activePlaylist.value ?: return
+        val outgoingReq = _activePlayback.value
+        if (outgoingReq != null &&
+            outgoingReq.contentType == MediaContentType.LIVE &&
+            !outgoingReq.isCatchup &&
+            outgoingReq.itemKey != channel.streamId
+        ) {
+            liveChannels.value.firstOrNull { it.streamId == outgoingReq.itemKey }?.let { prev ->
+                _previousLiveChannel.value = prev
+            }
+        }
+        _detailOverlay.value = DetailOverlayState.None
+        _multiViewChannels.value = emptyList()
+        if (!preserveContext) {
+            _zapContextChannels.value = contextChannels?.takeIf { it.isNotEmpty() }
+        }
+        val req = PlaybackRequest(
+            playlistId = pl.id,
+            itemKey = channel.streamId,
+            contentType = MediaContentType.LIVE,
+            title = channel.name,
+            subtitle = channel.categoryName,
+            posterUrl = channel.logoUrl,
+            streamUrl = channel.streamUrl,
+            startPositionMs = 0L,
+            epgChannelId = channel.epgChannelId,
+            isCatchup = false
+        )
+        _activePlayback.value = req
+        viewModelScope.launch { prefsRepo.setLastWatchedChannelId(channel.streamId) }
+        savePlaybackProgress(
+            request = req,
+            positionMs = 0L,
+            durationMs = 0L
+        )
+        loadShortEpgIfNeeded(pl, channel)
+    }
+
+    fun switchToPreviousChannel() {
+        val prev = _previousLiveChannel.value ?: return
+        playLiveChannel(prev, preserveContext = true)
+    }
+
+    fun moveFavoriteChannel(streamId: String, moveUp: Boolean) {
+        viewModelScope.launch {
+            val favSet = favoriteKeys.value
+            val currentFavs = liveChannels.value
+                .filter { favoriteCompositeKey(MediaContentType.LIVE, it.streamId) in favSet }
+            if (currentFavs.size < 2) return@launch
+            val savedOrder = favoriteChannelOrderPref.value
+            val rankMap = savedOrder.withIndex().associate { (i, id) -> id to i }
+            val orderedIds = currentFavs
+                .sortedWith(compareBy<CachedChannelEntity> { rankMap[it.streamId] ?: Int.MAX_VALUE }.thenBy { it.number })
+                .map { it.streamId }
+                .toMutableList()
+            val idx = orderedIds.indexOf(streamId)
+            if (idx < 0) return@launch
+            val targetIdx = if (moveUp) idx - 1 else idx + 1
+            if (targetIdx !in orderedIds.indices) return@launch
+            val item = orderedIds.removeAt(idx)
+            orderedIds.add(targetIdx, item)
+            prefsRepo.setFavoriteChannelOrder(orderedIds)
+        }
+    }
+
+    fun resetFavoriteChannelOrder() {
+        viewModelScope.launch {
+            prefsRepo.setFavoriteChannelOrder(emptyList())
+            _statusBanner.value = "סדר המועדפים אופס לברירת המחדל."
+        }
+    }
+
+    fun openCatchupArchive(channel: CachedChannelEntity) {
+        val pl = activePlaylist.value ?: return
+        if (pl.playlistType != PlaylistType.XTREAM) {
+            _statusBanner.value = "הפעלת ארכיון (Catch-Up) נתמכת בספקי Xtream Codes בלבד."
+            return
+        }
+        if (!channel.tvArchive) {
+            _statusBanner.value = "לערוץ ${channel.name} אין ארכיון אצל הספק."
+            return
+        }
+        _catchupDialogState.value = CatchupDialogState.Loading(channel)
+        viewModelScope.launch {
+            val nowMs = System.currentTimeMillis()
+            val remotePrograms = catalogRepo.xtreamClient.fetchChannelArchiveEpg(
+                playlistId = pl.id,
+                channel = channel,
+                serverUrl = pl.serverUrl,
+                username = pl.username,
+                password = pl.password
+            )
+            val cachedPast = (epgByChannelId.value[channel.epgChannelId].orEmpty() +
+                epgByChannelId.value[channel.streamId].orEmpty())
+                .filter { it.endTimeMs <= nowMs }
+
+            val merged = (remotePrograms + cachedPast)
+                .distinctBy { it.startTimeMs }
+                .sortedByDescending { it.startTimeMs }
+
+            _catchupDialogState.value = CatchupDialogState.Ready(channel, merged)
+        }
+    }
+
+    fun openCatchupArchiveByStreamId(streamId: String) {
+        val ch = liveChannels.value.firstOrNull { it.streamId == streamId } ?: return
+        openCatchupArchive(ch)
+    }
+
+    fun dismissCatchupArchive() {
+        _catchupDialogState.value = CatchupDialogState.None
+    }
+
+    fun playManualCatchupOffset(channel: CachedChannelEntity, hoursAgo: Int, durationMinutes: Int = 60) {
+        val nowMs = System.currentTimeMillis()
+        val startMs = nowMs - hoursAgo * 3_600_000L
+        val syntheticProg = CachedEpgEntity(
+            playlistId = channel.playlistId,
+            channelEpgId = channel.epgChannelId.ifBlank { channel.streamId },
+            title = if (hoursAgo == 24) "אתמול באותה שעה" else "לפני $hoursAgo שעות",
+            description = "",
+            startTimeMs = startMs,
+            endTimeMs = startMs + durationMinutes * 60_000L
+        )
+        _catchupDialogState.value = CatchupDialogState.None
+        playCatchupProgram(channel, syntheticProg)
+    }
+
+    fun playCatchupProgram(channel: CachedChannelEntity, program: CachedEpgEntity) {
+        val pl = activePlaylist.value ?: return
+        if (pl.playlistType != PlaylistType.XTREAM) {
+            _statusBanner.value = "הפעלת ארכיון (Catch-Up) נתמכת בספקי Xtream Codes בלבד."
+            return
+        }
+        if (!channel.tvArchive) {
+            _statusBanner.value = "לערוץ ${channel.name} אין ארכיון (Catch-Up) אצל הספק."
+            return
+        }
+        _catchupDialogState.value = CatchupDialogState.None
+        val durationMin = (((program.endTimeMs - program.startTimeMs) / 60_000L).toInt()).coerceAtLeast(5)
+        val catchupUrl = XtreamClient.buildCatchupUrl(
+            serverUrl = pl.serverUrl,
+            username = pl.username,
+            password = pl.password,
+            streamId = channel.streamId,
+            startTimeMs = program.startTimeMs,
+            durationMinutes = durationMin
+        )
+        _detailOverlay.value = DetailOverlayState.None
+        _multiViewChannels.value = emptyList()
+        _activePlayback.value = PlaybackRequest(
+            playlistId = pl.id,
+            itemKey = "catchup_${channel.streamId}_${program.startTimeMs}",
+            contentType = MediaContentType.LIVE,
+            title = program.title.ifBlank { channel.name },
+            subtitle = "${channel.name} • ארכיון (Catch-Up)",
+            posterUrl = channel.logoUrl,
+            streamUrl = catchupUrl,
+            startPositionMs = 0L,
+            epgChannelId = channel.epgChannelId,
+            isCatchup = true
+        )
+    }
+
+    private fun loadShortEpgIfNeeded(pl: PlaylistProfile, channel: CachedChannelEntity) {
+        if (pl.playlistType != PlaylistType.XTREAM) return
+        val existing = findNowNextForChannel(channel.streamId, epgByChannelId.value, fallbackKey = channel.epgChannelId)
+        if (existing.current != null) return
+        viewModelScope.launch {
+            val fetched = catalogRepo.xtreamClient.fetchShortEpgForChannel(
+                playlistId = pl.id,
+                channel = channel,
+                serverUrl = pl.serverUrl,
+                username = pl.username,
+                password = pl.password
+            )
+            if (fetched.isNotEmpty()) {
+                val updated = _shortEpgByKey.value.toMutableMap()
+                updated[channel.streamId] = fetched
+                _shortEpgByKey.value = updated.toMap()
+            }
+        }
+    }
+
+    fun playMovie(vod: CachedVodEntity, resumeMs: Long? = null) {
+        val pl = activePlaylist.value ?: return
+        val saved = watchHistory.value.firstOrNull {
+            it.playlistId == pl.id &&
+                it.contentType == MediaContentType.MOVIE.name &&
+                it.itemKey == vod.streamId
+        }
+        val startMs = resumeMs ?: saved?.positionMs ?: 0L
+        _detailOverlay.value = DetailOverlayState.None
+        _multiViewChannels.value = emptyList()
+        _activePlayback.value = PlaybackRequest(
+            playlistId = pl.id,
+            itemKey = vod.streamId,
+            contentType = MediaContentType.MOVIE,
+            title = vod.name,
+            subtitle = vod.categoryName,
+            posterUrl = vod.posterUrl,
+            streamUrl = vod.streamUrl,
+            startPositionMs = startMs
+        )
+    }
+
+    fun playSeriesEpisode(
+        series: CachedSeriesEntity,
+        episode: SeriesEpisode,
+        allSeasons: Map<Int, List<SeriesEpisode>> = emptyMap()
+    ) {
+        val pl = activePlaylist.value ?: return
+        val saved = watchHistory.value.firstOrNull {
+            it.playlistId == pl.id &&
+                it.contentType == MediaContentType.EPISODE.name &&
+                it.itemKey == episode.id
+        }
+        val nextInfo = findNextEpisode(series, episode, allSeasons)
+        val seasonLabel = "עונה ${episode.seasonNum} • פרק ${episode.episodeNum}"
+        _detailOverlay.value = DetailOverlayState.None
+        _multiViewChannels.value = emptyList()
+        _activePlayback.value = PlaybackRequest(
+            playlistId = pl.id,
+            itemKey = episode.id,
+            contentType = MediaContentType.EPISODE,
+            title = series.name,
+            subtitle = "$seasonLabel — ${episode.title}",
+            posterUrl = episode.thumbnailUrl.ifBlank { series.posterUrl },
+            streamUrl = episode.streamUrl,
+            startPositionMs = saved?.positionMs ?: 0L,
+            seriesId = series.seriesId,
+            seasonNumber = episode.seasonNum,
+            episodeNumber = episode.episodeNum,
+            nextEpisode = nextInfo
+        )
+    }
+
+    private fun findNextEpisode(
+        series: CachedSeriesEntity,
+        current: SeriesEpisode,
+        allSeasons: Map<Int, List<SeriesEpisode>>
+    ): NextEpisodeInfo? {
+        if (allSeasons.isEmpty()) return null
+        val sortedSeasonKeys = allSeasons.keys.sorted()
+        val currentSeasonEpisodes = allSeasons[current.seasonNum].orEmpty()
+        val curIdx = currentSeasonEpisodes.indexOfFirst { it.id == current.id }
+        if (curIdx >= 0 && curIdx + 1 < currentSeasonEpisodes.size) {
+            return NextEpisodeInfo(series, currentSeasonEpisodes[curIdx + 1], allSeasons)
+        }
+        val nextSeasonKey = sortedSeasonKeys.firstOrNull { it > current.seasonNum } ?: return null
+        val nextFirstEp = allSeasons[nextSeasonKey]?.firstOrNull() ?: return null
+        return NextEpisodeInfo(series, nextFirstEp, allSeasons)
+    }
+
+    fun playNextEpisode() {
+        val next = _activePlayback.value?.nextEpisode ?: return
+        playSeriesEpisode(next.series, next.episode, next.allSeasons)
+    }
+
+    fun resumeWatchProgress(progress: WatchProgress) {
+        val type = MediaContentType.fromRaw(progress.contentType)
+        val matchedChannel = if (type == MediaContentType.LIVE) {
+            liveChannels.value.firstOrNull { it.streamId == progress.itemKey }
+        } else {
+            null
+        }
+        val epgId = matchedChannel?.epgChannelId.orEmpty()
+        _detailOverlay.value = DetailOverlayState.None
+        _multiViewChannels.value = emptyList()
+        _activePlayback.value = PlaybackRequest(
+            playlistId = progress.playlistId,
+            itemKey = progress.itemKey,
+            contentType = type,
+            title = matchedChannel?.name ?: progress.title,
+            subtitle = matchedChannel?.categoryName ?: progress.subtitle,
+            posterUrl = matchedChannel?.logoUrl?.ifBlank { progress.posterUrl } ?: progress.posterUrl,
+            streamUrl = matchedChannel?.streamUrl?.ifBlank { progress.streamUrl } ?: progress.streamUrl,
+            startPositionMs = if (type == MediaContentType.LIVE) 0L else progress.positionMs,
+            epgChannelId = epgId,
+            seriesId = progress.seriesId,
+            seasonNumber = progress.seasonNumber.toInt(),
+            episodeNumber = progress.episodeNumber.toInt()
+        )
+        val pl = activePlaylist.value
+        if (pl != null && matchedChannel != null) {
+            loadShortEpgIfNeeded(pl, matchedChannel)
+        }
+    }
+
+    fun zapChannel(delta: Int) {
+        val current = _activePlayback.value ?: return
+        if (current.contentType != MediaContentType.LIVE || current.isCatchup) return
+        val channels = zapChannelList.value.ifEmpty { liveChannels.value }
+        if (channels.isEmpty()) return
+        val idx = channels.indexOfFirst { it.streamId == current.itemKey }
+        val nextIndex = if (idx == -1) 0 else (idx + delta + channels.size) % channels.size
+        playLiveChannel(channels[nextIndex], preserveContext = true)
+    }
+
+    // --- MULTI-VIEW SPLIT-SCREEN PLAYER ---
+
+    fun openMultiView(primaryChannel: CachedChannelEntity? = null) {
+        val all = liveChannels.value
+        if (all.size < 2) {
+            _statusBanner.value = "נדרשים לפחות 2 ערוצים זמינים למצב מסך מפוצל."
+            return
+        }
+        val currentLive = primaryChannel ?: _activePlayback.value?.let { req ->
+            if (req.contentType == MediaContentType.LIVE && !req.isCatchup) {
+                all.firstOrNull { it.streamId == req.itemKey }
+            } else {
+                null
+            }
+        }
+        val first = currentLive ?: all[0]
+        val second = all.firstOrNull { it.streamId != first.streamId && it.categoryName == first.categoryName }
+            ?: all.firstOrNull { it.streamId != first.streamId }
+            ?: all[1]
+        _activePlayback.value = null
+        _detailOverlay.value = DetailOverlayState.None
+        _multiViewChannels.value = listOf(first, second)
+    }
+
+    fun openSportsMultiView() {
+        val hub = sportsHubData.value
+        val candidates = (hub.liveMatches.map { it.channel } + hub.sportsChannels)
+            .distinctBy { it.streamId }
+        if (candidates.size >= 2) {
+            _activePlayback.value = null
+            _detailOverlay.value = DetailOverlayState.None
+            _multiViewChannels.value = listOf(candidates[0], candidates[1])
+        } else {
+            openMultiView(candidates.firstOrNull())
+        }
+    }
+
+    fun setMultiViewSlot(slotIndex: Int, channel: CachedChannelEntity) {
+        val current = _multiViewChannels.value.toMutableList()
+        if (slotIndex !in 0..1 || current.size < 2) return
+        current[slotIndex] = channel
+        _multiViewChannels.value = current.toList()
+    }
+
+    fun promoteMultiViewChannel(channel: CachedChannelEntity) {
+        _multiViewChannels.value = emptyList()
+        playLiveChannel(channel)
+    }
+
+    fun closeMultiView() {
+        _multiViewChannels.value = emptyList()
+    }
+
+    fun savePlaybackProgress(
+        request: PlaybackRequest,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (request.isCatchup) return
+        viewModelScope.launch {
+            val existing = watchHistory.value.firstOrNull {
+                it.playlistId == request.playlistId &&
+                    it.contentType == request.contentType.name &&
+                    it.itemKey == request.itemKey
+            }
+            val progress = WatchProgress(
+                userId = currentUserId,
+                playlistId = request.playlistId,
+                itemKey = request.itemKey,
+                contentType = request.contentType.name,
+                title = request.title,
+                subtitle = request.subtitle,
+                posterUrl = request.posterUrl,
+                streamUrl = request.streamUrl,
+                positionMs = positionMs.coerceAtLeast(0L),
+                durationMs = durationMs.coerceAtLeast(0L),
+                seriesId = request.seriesId,
+                seasonNumber = request.seasonNumber.toLong(),
+                episodeNumber = request.episodeNumber.toLong()
+            )
+            cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+        }
+    }
+
+    fun removeFromWatchHistory(item: WatchProgress) {
+        viewModelScope.launch {
+            cloudRepo.deleteWatchHistoryItem(currentUserId, item.id)
+        }
+    }
+
+    fun closePlayer() {
+        _activePlayback.value = null
+        _matchBackupChannels.value = emptyList()
+    }
+
+    // --- FOOTBALL MATCHDAY HUB, LIVE STATS & STREAM MATCHING ACTIONS ---
+
+    private fun prefetchMissingShortEpg(pl: PlaylistProfile, channels: List<CachedChannelEntity>) {
+        viewModelScope.launch {
+            val prioritized = withContext(Dispatchers.Default) {
+                val currentMap = epgByChannelId.value
+                val favs = favoriteKeys.value
+                val nowMs = System.currentTimeMillis()
+                channels.asSequence()
+                    .filter { ch ->
+                        val hasActive = currentMap[ch.streamId]?.any { it.endTimeMs > nowMs } == true
+                        !hasActive
+                    }
+                    .sortedWith(
+                        compareByDescending<CachedChannelEntity> {
+                            IsraeliChannelDictionary.isCharltonSportChannel(it.name, it.categoryName)
+                        }.thenByDescending {
+                            favoriteCompositeKey(MediaContentType.LIVE, it.streamId) in favs
+                        }.thenByDescending {
+                            SportsMatchDetector.isSportsChannel(it)
+                        }.thenBy { it.number }
+                    )
+                    .take(14)
+                    .toList()
+            }
+            if (prioritized.isEmpty()) return@launch
+            val fetched = runCatching { catalogRepo.fetchShortEpgBatch(pl, prioritized) }
+                .getOrDefault(emptyMap())
+            if (fetched.isNotEmpty()) {
+                _shortEpgByKey.value = _shortEpgByKey.value + fetched
+            }
+        }
+    }
+
+    fun refreshFootballFixtures(dayOffset: Int = _footballDayOffset.value) {
+        _footballDayOffset.value = dayOffset
+        viewModelScope.launch {
+            _footballLoading.value = true
+            val leagues = prefsRepo.followedLeagues.first()
+            val list = runCatching {
+                footballApiClient.fetchScoreboards(leagues, dayOffset)
+            }.getOrDefault(emptyList())
+            _footballFixtures.value = list
+            _footballLoading.value = false
+        }
+    }
+
+    fun toggleFollowedLeague(slug: String) {
+        viewModelScope.launch {
+            prefsRepo.toggleFollowedLeague(slug)
+            refreshFootballFixtures(_footballDayOffset.value)
+        }
+    }
+
+    fun toggleFollowedTeam(teamKey: String) {
+        viewModelScope.launch { prefsRepo.toggleFollowedTeam(teamKey) }
+    }
+
+    fun setAntiSpoilerMode(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAntiSpoilerMode(enabled) }
+    }
+
+    fun setPreferIsraeliStreams(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPreferIsraeliStreams(enabled) }
+    }
+
+    fun onFixtureWatchClicked(fixture: FootballFixture) {
+        viewModelScope.launch {
+            val allChannels = liveChannels.value
+            if (allChannels.isEmpty()) {
+                _statusBanner.value = "הקטלוג עדיין נטען — נסה שוב בעוד רגע."
+                return@launch
+            }
+            val resolution = withContext(Dispatchers.Default) {
+                runCatching {
+                    MatchStreamMatcher.resolveStreamsForFixture(
+                        fixture = fixture,
+                        channels = allChannels,
+                        epgByChannelId = epgByChannelId.value,
+                        favoriteKeys = favoriteKeys.value,
+                        preferIsraeliStreams = preferIsraeliStreamsPref.value
+                    )
+                }.getOrNull()
+            }
+            if (resolution == null) {
+                _statusBanner.value = "לא ניתן היה לאתר ערוץ שידור כרגע."
+                return@launch
+            }
+            if (resolution.directMatch != null) {
+                playFixtureOnChannel(
+                    fixture = fixture,
+                    channel = resolution.directMatch.channel,
+                    backupCandidates = resolution.candidates.map { it.channel }
+                )
+            } else if (resolution.candidates.isNotEmpty()) {
+                _pendingStreamPicker.value = resolution
+            } else {
+                _statusBanner.value = "לא נמצא ערוץ ספורט תואם בקטלוג הפעיל."
+            }
+        }
+    }
+
+    fun dismissStreamPicker() {
+        _pendingStreamPicker.value = null
+    }
+
+    fun playFixtureOnChannel(
+        fixture: FootballFixture,
+        channel: CachedChannelEntity,
+        backupCandidates: List<CachedChannelEntity>
+    ) {
+        _pendingStreamPicker.value = null
+        _matchBackupChannels.value = backupCandidates
+        _activeMatchFixture.value = fixture
+        playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
+        loadMatchDetails(fixture)
+    }
+
+    fun switchToBackupChannel(channel: CachedChannelEntity) {
+        val existingBackups = currentBackupChannels.value
+        playLiveChannel(channel, preserveContext = true)
+        _matchBackupChannels.value = existingBackups
+    }
+
+    fun selectActiveMatchForPlayer(fixture: FootballFixture) {
+        _activeMatchFixture.value = fixture
+        loadMatchDetails(fixture)
+    }
+
+    fun refreshActiveMatchDetails() {
+        val current = _activeMatchFixture.value ?: _footballFixtures.value.firstOrNull { it.isLive }
+            ?: _footballFixtures.value.firstOrNull()
+        if (current != null) {
+            _activeMatchFixture.value = current
+            loadMatchDetails(current)
+        }
+    }
+
+    private fun loadMatchDetails(fixture: FootballFixture) {
+        viewModelScope.launch {
+            _activeMatchDetailsLoading.value = true
+            val details = runCatching {
+                footballApiClient.fetchMatchDetails(fixture)
+            }.getOrElse { FootballMatchDetails(fixture) }
+            _activeMatchDetails.value = details
+            _activeMatchDetailsLoading.value = false
+        }
+    }
+
+    fun addParallelMatchToMultiView(fixture: FootballFixture) {
+        viewModelScope.launch {
+            val all = liveChannels.value
+            if (all.size < 2) {
+                _statusBanner.value = "הקטלוג עדיין נטען — נסה שוב בעוד רגע."
+                return@launch
+            }
+            val curLive = _activePlayback.value?.let { req ->
+                all.firstOrNull { it.streamId == req.itemKey }
+            }
+            val resolution = withContext(Dispatchers.Default) {
+                runCatching {
+                    MatchStreamMatcher.resolveStreamsForFixture(
+                        fixture = fixture,
+                        channels = all,
+                        epgByChannelId = epgByChannelId.value,
+                        favoriteKeys = favoriteKeys.value,
+                        preferIsraeliStreams = preferIsraeliStreamsPref.value
+                    )
+                }.getOrNull()
+            }
+            val second = resolution?.candidates?.firstOrNull { it.channel.streamId != curLive?.streamId }?.channel
+            if (curLive != null && second != null) {
+                _activePlayback.value = null
+                _detailOverlay.value = DetailOverlayState.None
+                _multiViewChannels.value = listOf(curLive, second)
+            } else if (second != null) {
+                openMultiView(second)
+            } else {
+                openSportsMultiView()
+            }
+        }
+    }
+
+    fun toggleFixtureReminder(context: Context, fixture: FootballFixture) {
+        val key = MatchReminderManager.reminderKey("fix_${fixture.eventId}", fixture.kickoffMs)
+        val currentlyScheduled = key in scheduledReminderKeys.value
+        viewModelScope.launch {
+            if (currentlyScheduled) {
+                MatchReminderManager.cancelReminder(context, key)
+                prefsRepo.removeScheduledReminderKey(key)
+                _statusBanner.value = "התזכורת עבור ${fixture.homeTeam} נגד ${fixture.awayTeam} בוטלה."
+            } else {
+                val scheduled = MatchReminderManager.scheduleReminder(
+                    context = context,
+                    channelName = fixture.leagueNameHe,
+                    programTitle = "${fixture.homeTeam} - ${fixture.awayTeam}",
+                    streamId = "fix_${fixture.eventId}",
+                    startTimeMs = fixture.kickoffMs
+                )
+                if (scheduled) {
+                    prefsRepo.addScheduledReminderKey(key)
+                    _statusBanner.value = "נקבעה תזכורת 5 דקות לפני ${fixture.homeTeam} נגד ${fixture.awayTeam}."
+                } else {
+                    _statusBanner.value = "המשחק כבר התחיל או הסתיים."
+                }
+            }
+        }
+    }
+
+    fun findNowNextForChannel(
+        epgChannelId: String,
+        epgMap: Map<String, List<CachedEpgEntity>>,
+        nowMs: Long = System.currentTimeMillis(),
+        fallbackKey: String = ""
+    ): EpgNowNext {
+        val list = epgMap[epgChannelId]?.takeIf { epgChannelId.isNotBlank() && it.isNotEmpty() }
+            ?: epgMap[fallbackKey]?.takeIf { fallbackKey.isNotBlank() && it.isNotEmpty() }
+            ?: return EpgNowNext(null, null)
+        val current = list.firstOrNull { it.startTimeMs <= nowMs && it.endTimeMs > nowMs }
+        val next = list.firstOrNull { it.startTimeMs >= (current?.endTimeMs ?: nowMs) }
+        return EpgNowNext(current, next)
+    }
+}

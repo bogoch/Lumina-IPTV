@@ -1,0 +1,639 @@
+package com.example.data.football
+
+import com.example.data.iptv.XtreamClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+data class FootballLeague(
+    val slug: String,
+    val nameHe: String,
+    val countryTag: String
+)
+
+data class PopularTeamPreset(
+    val idKey: String,
+    val nameHe: String,
+    val matchTerms: List<String>
+)
+
+enum class MatchStatusState {
+    PRE,
+    IN,
+    POST
+}
+
+data class FootballFixture(
+    val eventId: String,
+    val leagueSlug: String,
+    val leagueNameHe: String,
+    val homeTeam: String,
+    val awayTeam: String,
+    val homeLogo: String,
+    val awayLogo: String,
+    val homeScore: String,
+    val awayScore: String,
+    val statusState: MatchStatusState,
+    val statusDetail: String,
+    val kickoffMs: Long,
+    val venue: String = "",
+    val broadcasts: List<String> = emptyList()
+) {
+    val isLive: Boolean get() = statusState == MatchStatusState.IN
+    val isFinished: Boolean get() = statusState == MatchStatusState.POST
+    val isUpcoming: Boolean get() = statusState == MatchStatusState.PRE
+}
+
+data class MatchTimelineEvent(
+    val minute: String,
+    val type: String, // "GOAL", "YELLOW", "RED", "SUB", "OTHER"
+    val playerName: String,
+    val teamName: String,
+    val isHomeTeam: Boolean
+)
+
+data class MatchStatRow(
+    val labelHe: String,
+    val homeValue: String,
+    val awayValue: String,
+    val homeFraction: Float
+)
+
+data class LineupPlayer(
+    val name: String,
+    val jersey: String,
+    val position: String,
+    val isStarter: Boolean
+)
+
+data class FootballMatchDetails(
+    val fixture: FootballFixture,
+    val events: List<MatchTimelineEvent> = emptyList(),
+    val stats: List<MatchStatRow> = emptyList(),
+    val homeFormation: String = "",
+    val awayFormation: String = "",
+    val homeStarters: List<LineupPlayer> = emptyList(),
+    val homeSubs: List<LineupPlayer> = emptyList(),
+    val awayStarters: List<LineupPlayer> = emptyList(),
+    val awaySubs: List<LineupPlayer> = emptyList()
+)
+
+object FootballDirectory {
+    val supportedLeagues: List<FootballLeague> = listOf(
+        FootballLeague("isr.1", "ליגת העל", "ישראל"),
+        FootballLeague("uefa.champions", "ליגת האלופות", "אירופה"),
+        FootballLeague("eng.1", "פרמייר ליג", "אנגליה"),
+        FootballLeague("esp.1", "לה ליגה", "ספרד"),
+        FootballLeague("ita.1", "סרייה א׳", "איטליה"),
+        FootballLeague("ger.1", "בונדסליגה", "גרמניה"),
+        FootballLeague("uefa.europa", "הליגה האירופית", "אירופה"),
+        FootballLeague("uefa.europa.conference", "קונפרנס ליג", "אירופה"),
+        FootballLeague("fra.1", "ליגה צרפתית", "צרפת")
+    )
+
+    val defaultFollowedLeagueSlugs: Set<String> = setOf(
+        "isr.1",
+        "uefa.champions",
+        "eng.1",
+        "esp.1",
+        "ita.1",
+        "ger.1"
+    )
+
+    val popularTeams: List<PopularTeamPreset> = listOf(
+        PopularTeamPreset("maccabi tel aviv", "מכבי ת\"א", listOf("maccabi tel aviv", "מכבי תל אביב", "מכבי ת\"א")),
+        PopularTeamPreset("maccabi haifa", "מכבי חיפה", listOf("maccabi haifa", "מכבי חיפה")),
+        PopularTeamPreset("hapoel beer sheva", "הפועל ב\"ש", listOf("beer sheva", "be'er sheva", "באר שבע", "הפועל ב\"ש")),
+        PopularTeamPreset("beitar jerusalem", "בית\"ר ירושלים", listOf("beitar", "בית\"ר", "ביתר")),
+        PopularTeamPreset("hapoel tel aviv", "הפועל ת\"א", listOf("hapoel tel aviv", "הפועל תל אביב", "הפועל ת\"א")),
+        PopularTeamPreset("real madrid", "ריאל מדריד", listOf("real madrid", "ריאל מדריד", "ריאל")),
+        PopularTeamPreset("barcelona", "ברצלונה", listOf("barcelona", "barca", "ברצלונה")),
+        PopularTeamPreset("arsenal", "ארסנל", listOf("arsenal", "ארסנל")),
+        PopularTeamPreset("liverpool", "ליברפול", listOf("liverpool", "ליברפול")),
+        PopularTeamPreset("manchester city", "מנצ׳סטר סיטי", listOf("manchester city", "man city", "מנצ'סטר סיטי", "סיטי")),
+        PopularTeamPreset("manchester united", "מנצ׳סטר יונייטד", listOf("manchester united", "man utd", "מנצ'סטר יונייטד", "יונייטד")),
+        PopularTeamPreset("chelsea", "צ׳לסי", listOf("chelsea", "צ'לסי")),
+        PopularTeamPreset("tottenham", "טוטנהאם", listOf("tottenham", "spurs", "טוטנהאם")),
+        PopularTeamPreset("bayern munich", "באיירן מינכן", listOf("bayern", "באיירן")),
+        PopularTeamPreset("inter", "אינטר", listOf("inter milan", "internazionale", "inter", "אינטר")),
+        PopularTeamPreset("ac milan", "מילאן", listOf("ac milan", "milan", "מילאן")),
+        PopularTeamPreset("juventus", "יובנטוס", listOf("juventus", "יובנטוס")),
+        PopularTeamPreset("paris saint-germain", "פ.ס.ז׳", listOf("paris saint", "psg", "פריז", "פ.ס.ז")),
+        PopularTeamPreset("atletico madrid", "אתלטיקו מדריד", listOf("atletico", "atlético", "אתלטיקו")),
+        PopularTeamPreset("borussia dortmund", "דורטמונד", listOf("dortmund", "דורטמונד"))
+    )
+
+    fun leagueNameHe(slug: String): String =
+        supportedLeagues.firstOrNull { it.slug == slug }?.nameHe ?: slug
+
+    fun matchesFollowedTeam(fixture: FootballFixture, followedTeamKeys: Set<String>): Boolean {
+        if (followedTeamKeys.isEmpty()) return false
+        val hay = "${fixture.homeTeam} ${fixture.awayTeam}".lowercase(Locale.ROOT)
+        return followedTeamKeys.any { key ->
+            val normKey = key.trim().lowercase(Locale.ROOT)
+            if (normKey.isBlank()) false
+            else {
+                val preset = popularTeams.firstOrNull { it.idKey == normKey }
+                if (preset != null) {
+                    preset.matchTerms.any { hay.contains(it.lowercase(Locale.ROOT)) }
+                } else {
+                    hay.contains(normKey)
+                }
+            }
+        }
+    }
+
+    private val extendedTeamAliases: List<Pair<List<String>, List<String>>> = listOf(
+        // Israeli Premier League (all clubs)
+        listOf("maccabi tel aviv", "maccabi tel-aviv") to listOf("מכבי תל אביב", "מכבי ת\"א", "מכבי ת'א"),
+        listOf("maccabi haifa") to listOf("מכבי חיפה"),
+        listOf("hapoel beer sheva", "hapoel be'er sheva", "beer sheva", "be'er sheva") to listOf("הפועל באר שבע", "הפועל ב\"ש", "באר שבע"),
+        listOf("beitar jerusalem", "beitar") to listOf("בית\"ר ירושלים", "ביתר ירושלים", "בית\"ר"),
+        listOf("hapoel haifa") to listOf("הפועל חיפה"),
+        listOf("maccabi netanya", "netanya") to listOf("מכבי נתניה", "נתניה"),
+        listOf("bnei sakhnin", "sakhnin") to listOf("בני סכנין", "סכנין"),
+        listOf("hapoel jerusalem") to listOf("הפועל ירושלים"),
+        listOf("maccabi bnei reineh", "bnei reineh", "reineh") to listOf("בני ריינה", "ריינה"),
+        listOf("fc ashdod", "ashdod") to listOf("מ.ס. אשדוד", "אשדוד"),
+        listOf("ironi kiryat shmona", "kiryat shmona") to listOf("קריית שמונה", "קרית שמונה", "ק\"ש"),
+        listOf("ironi tiberias", "tiberias") to listOf("עירוני טבריה", "טבריה"),
+        listOf("hapoel hadera", "hadera") to listOf("הפועל חדרה", "חדרה"),
+        listOf("maccabi petah tikva") to listOf("מכבי פתח תקווה", "מכבי פ\"ת"),
+        listOf("hapoel petah tikva") to listOf("הפועל פתח תקווה", "הפועל פ\"ת"),
+        listOf("hapoel tel aviv", "hapoel tel-aviv") to listOf("הפועל תל אביב", "הפועל ת\"א"),
+        // Premier League
+        listOf("arsenal") to listOf("ארסנל"),
+        listOf("liverpool") to listOf("ליברפול"),
+        listOf("manchester city", "man city") to listOf("מנצ'סטר סיטי", "מנצ׳סטר סיטי"),
+        listOf("manchester united", "man utd", "man united") to listOf("מנצ'סטר יונייטד", "מנצ׳סטר יונייטד"),
+        listOf("chelsea") to listOf("צ'לסי", "צ׳לסי"),
+        listOf("tottenham", "spurs") to listOf("טוטנהאם"),
+        listOf("aston villa") to listOf("אסטון וילה", "וילה"),
+        listOf("newcastle") to listOf("ניוקאסל"),
+        listOf("brighton") to listOf("ברייטון"),
+        listOf("west ham") to listOf("ווסטהאם", "ווסט האם"),
+        listOf("everton") to listOf("אברטון"),
+        listOf("fulham") to listOf("פולהאם"),
+        listOf("nottingham forest", "nottm forest") to listOf("נוטינגהאם", "פורסט"),
+        listOf("crystal palace") to listOf("קריסטל פאלאס", "פאלאס"),
+        listOf("brentford") to listOf("ברנטפורד"),
+        listOf("bournemouth") to listOf("בורנמות'"),
+        listOf("wolverhampton", "wolves") to listOf("וולבס"),
+        // La Liga
+        listOf("real madrid") to listOf("ריאל מדריד"),
+        listOf("barcelona", "barca") to listOf("ברצלונה"),
+        listOf("atletico madrid", "atlético madrid", "atletico") to listOf("אתלטיקו מדריד", "אתלטיקו"),
+        listOf("sevilla") to listOf("סביליה"),
+        listOf("villarreal") to listOf("ויאריאל"),
+        listOf("real sociedad") to listOf("ריאל סוסיאדד", "סוסיאדד"),
+        listOf("athletic club", "athletic bilbao", "bilbao") to listOf("אתלטיק בילבאו", "בילבאו"),
+        listOf("real betis", "betis") to listOf("בטיס"),
+        listOf("valencia") to listOf("ולנסיה"),
+        listOf("girona") to listOf("ג'ירונה", "גירונה"),
+        // Serie A
+        listOf("inter milan", "internazionale", "inter") to listOf("אינטר"),
+        listOf("ac milan", "milan") to listOf("מילאן"),
+        listOf("juventus") to listOf("יובנטוס"),
+        listOf("napoli") to listOf("נאפולי"),
+        listOf("as roma", "roma") to listOf("רומא"),
+        listOf("lazio") to listOf("לאציו"),
+        listOf("atalanta") to listOf("אטאלנטה", "אטלאנטה"),
+        listOf("fiorentina") to listOf("פיורנטינה"),
+        listOf("bologna") to listOf("בולוניה"),
+        // Bundesliga
+        listOf("bayern munich", "bayern") to listOf("באיירן מינכן", "באיירן"),
+        listOf("borussia dortmund", "dortmund") to listOf("בורוסיה דורטמונד", "דורטמונד"),
+        listOf("bayer leverkusen", "leverkusen") to listOf("לברקוזן"),
+        listOf("rb leipzig", "leipzig") to listOf("לייפציג"),
+        listOf("eintracht frankfurt", "frankfurt") to listOf("פרנקפורט"),
+        listOf("stuttgart") to listOf("שטוטגרט"),
+        // Ligue 1 & Champions League
+        listOf("paris saint-germain", "paris saint", "psg") to listOf("פריז סן ז'רמן", "פ.ס.ז'", "פ.ס.ז", "פריז"),
+        listOf("monaco") to listOf("מונאקו"),
+        listOf("marseille") to listOf("מארסיי"),
+        listOf("lyon") to listOf("ליון"),
+        listOf("lille") to listOf("ליל"),
+        listOf("ajax") to listOf("אייאקס"),
+        listOf("psv") to listOf("פ.ס.וו", "איינדהובן"),
+        listOf("feyenoord") to listOf("פיינורד"),
+        listOf("benfica") to listOf("בנפיקה"),
+        listOf("porto") to listOf("פורטו"),
+        listOf("sporting cp", "sporting lisbon", "sporting") to listOf("ספורטינג"),
+        listOf("celtic") to listOf("סלטיק"),
+        listOf("rangers") to listOf("ריינג'רס"),
+        listOf("galatasaray") to listOf("גלאטסראיי"),
+        listOf("fenerbahce", "fenerbahçe") to listOf("פנרבחצ'ה")
+    )
+
+    fun hebrewAliasesForTeam(englishName: String): List<String> {
+        val lower = englishName.lowercase(Locale.ROOT)
+        val matched = popularTeams.firstOrNull { preset ->
+            preset.matchTerms.any { lower.contains(it.lowercase(Locale.ROOT)) }
+        }
+        return buildList {
+            add(englishName)
+            val shortToken = englishName.split(" ").lastOrNull { it.length >= 4 }
+            if (!shortToken.isNullOrBlank()) add(shortToken)
+            if (matched != null) {
+                add(matched.nameHe)
+                addAll(matched.matchTerms)
+            }
+            for ((enKeys, heValues) in extendedTeamAliases) {
+                if (enKeys.any { lower.contains(it) }) {
+                    addAll(heValues)
+                    addAll(enKeys)
+                }
+            }
+        }.distinct()
+    }
+}
+
+/**
+ * Real-time football scoreboard, match events, statistics & lineups client backed by ESPN's
+ * public soccer API (no API key required).
+ */
+class FootballApiClient(
+    private val okHttpClient: OkHttpClient = XtreamClient.defaultIptvOkHttpClient()
+) {
+    private val isoUtcFormats = listOf(
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") },
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    )
+    private val dateParamFormat = SimpleDateFormat("yyyyMMdd", Locale.US)
+
+    /**
+     * Fetches real fixtures across the user's selected leagues for today & upcoming days.
+     */
+    suspend fun fetchScoreboards(
+        leagueSlugs: Set<String>,
+        dayOffset: Int = 0
+    ): List<FootballFixture> = withContext(Dispatchers.IO) {
+        val targetSlugs = leagueSlugs.ifEmpty { FootballDirectory.defaultFollowedLeagueSlugs }
+        val targetDateMs = System.currentTimeMillis() + dayOffset * 24L * 3_600_000L
+        val dateStr = synchronized(dateParamFormat) { dateParamFormat.format(Date(targetDateMs)) }
+
+        coroutineScope {
+            targetSlugs.map { slug ->
+                async {
+                    runCatching { fetchLeagueScoreboard(slug, dateStr) }
+                        .getOrDefault(emptyList())
+                }
+            }.awaitAll()
+                .flatten()
+                .distinctBy { it.eventId }
+                .sortedWith(
+                    compareBy<FootballFixture> {
+                        when (it.statusState) {
+                            MatchStatusState.IN -> 0
+                            MatchStatusState.PRE -> 1
+                            MatchStatusState.POST -> 2
+                        }
+                    }.thenBy { it.kickoffMs }
+                )
+        }
+    }
+
+    private fun fetchLeagueScoreboard(leagueSlug: String, dateStr: String): List<FootballFixture> {
+        val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$leagueSlug/scoreboard?dates=$dateStr"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            if (body.isBlank()) return emptyList()
+            val root = JSONObject(body)
+            val events = root.optJSONArray("events") ?: return emptyList()
+            val leagueHe = FootballDirectory.leagueNameHe(leagueSlug)
+            val result = ArrayList<FootballFixture>(events.length())
+            for (i in 0 until events.length()) {
+                val ev = events.optJSONObject(i) ?: continue
+                parseFixtureObject(ev, leagueSlug, leagueHe)?.let { result.add(it) }
+            }
+            return result
+        }
+    }
+
+    /**
+     * Fetches real-time match summary: live stats (possession, shots, corners, fouls),
+     * match timeline events (goals, cards, subs), and starting XI + bench lineups.
+     */
+    suspend fun fetchMatchDetails(fixture: FootballFixture): FootballMatchDetails = withContext(Dispatchers.IO) {
+        val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/${fixture.leagueSlug}/summary?event=${fixture.eventId}"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext FootballMatchDetails(fixture)
+            val body = resp.body?.string().orEmpty()
+            if (body.isBlank()) return@withContext FootballMatchDetails(fixture)
+            val root = JSONObject(body)
+
+            // Refresh live score & clock from header if present
+            val updatedFixture = parseHeaderFixture(root, fixture) ?: fixture
+
+            val boxscore = root.optJSONObject("boxscore")
+            val teamsArr = boxscore?.optJSONArray("teams")
+            val stats = parseTeamStats(teamsArr)
+
+            val rostersArr = root.optJSONArray("rosters")
+            var homeFormation = ""
+            var awayFormation = ""
+            var homeStarters = emptyList<LineupPlayer>()
+            var homeSubs = emptyList<LineupPlayer>()
+            var awayStarters = emptyList<LineupPlayer>()
+            var awaySubs = emptyList<LineupPlayer>()
+
+            if (rostersArr != null) {
+                for (i in 0 until rostersArr.length()) {
+                    val rosterObj = rostersArr.optJSONObject(i) ?: continue
+                    val homeAway = rosterObj.optString("homeAway")
+                    val formation = rosterObj.optString("formation")
+                    val players = parseRosterPlayers(rosterObj.optJSONArray("roster"))
+                    val starters = players.filter { it.isStarter }
+                    val subs = players.filter { !it.isStarter }
+                    if (homeAway.equals("home", ignoreCase = true) || (homeAway.isBlank() && i == 0)) {
+                        homeFormation = formation
+                        homeStarters = starters
+                        homeSubs = subs
+                    } else {
+                        awayFormation = formation
+                        awayStarters = starters
+                        awaySubs = subs
+                    }
+                }
+            }
+
+            val events = parseKeyEvents(root.optJSONArray("keyEvents"), updatedFixture.homeTeam)
+
+            FootballMatchDetails(
+                fixture = updatedFixture,
+                events = events,
+                stats = stats,
+                homeFormation = homeFormation,
+                awayFormation = awayFormation,
+                homeStarters = homeStarters,
+                homeSubs = homeSubs,
+                awayStarters = awayStarters,
+                awaySubs = awaySubs
+            )
+        }
+    }
+
+    private fun parseFixtureObject(
+        ev: JSONObject,
+        leagueSlug: String,
+        leagueHe: String
+    ): FootballFixture? {
+        val eventId = ev.optString("id").takeIf { it.isNotBlank() } ?: return null
+        val comps = ev.optJSONArray("competitions") ?: return null
+        val comp = comps.optJSONObject(0) ?: return null
+        val competitors = comp.optJSONArray("competitors") ?: return null
+        if (competitors.length() < 2) return null
+
+        var homeObj: JSONObject? = null
+        var awayObj: JSONObject? = null
+        for (i in 0 until competitors.length()) {
+            val c = competitors.optJSONObject(i) ?: continue
+            if (c.optString("homeAway").equals("home", ignoreCase = true)) homeObj = c
+            else awayObj = c
+        }
+        val home = homeObj ?: competitors.optJSONObject(0) ?: return null
+        val away = awayObj ?: competitors.optJSONObject(1) ?: return null
+
+        val homeTeamObj = home.optJSONObject("team")
+        val awayTeamObj = away.optJSONObject("team")
+        val homeName = homeTeamObj?.optString("shortDisplayName").orEmpty()
+            .ifBlank { homeTeamObj?.optString("displayName").orEmpty() }
+        val awayName = awayTeamObj?.optString("shortDisplayName").orEmpty()
+            .ifBlank { awayTeamObj?.optString("displayName").orEmpty() }
+        if (homeName.isBlank() || awayName.isBlank()) return null
+
+        val statusObj = comp.optJSONObject("status") ?: ev.optJSONObject("status")
+        val statusType = statusObj?.optJSONObject("type")
+        val stateRaw = statusType?.optString("state").orEmpty().lowercase(Locale.ROOT)
+        val statusState = when (stateRaw) {
+            "in" -> MatchStatusState.IN
+            "post" -> MatchStatusState.POST
+            else -> MatchStatusState.PRE
+        }
+        val shortDetail = statusType?.optString("shortDetail").orEmpty()
+        val displayClock = statusObj?.optString("displayClock").orEmpty()
+        val translatedDetail = translateStatusHe(statusState, shortDetail, displayClock)
+
+        val kickoffMs = parseIsoDate(ev.optString("date"))
+        val venue = comp.optJSONObject("venue")?.optString("fullName").orEmpty()
+
+        val broadcasts = mutableListOf<String>()
+        val broadcastsArr = comp.optJSONArray("broadcasts")
+        if (broadcastsArr != null) {
+            for (b in 0 until broadcastsArr.length()) {
+                val names = broadcastsArr.optJSONObject(b)?.optJSONArray("names") ?: continue
+                for (n in 0 until names.length()) {
+                    names.optString(n).takeIf { it.isNotBlank() }?.let { broadcasts.add(it) }
+                }
+            }
+        }
+
+        return FootballFixture(
+            eventId = eventId,
+            leagueSlug = leagueSlug,
+            leagueNameHe = leagueHe,
+            homeTeam = homeName,
+            awayTeam = awayName,
+            homeLogo = homeTeamObj?.optString("logo").orEmpty(),
+            awayLogo = awayTeamObj?.optString("logo").orEmpty(),
+            homeScore = home.optString("score", "0").ifBlank { "0" },
+            awayScore = away.optString("score", "0").ifBlank { "0" },
+            statusState = statusState,
+            statusDetail = translatedDetail,
+            kickoffMs = kickoffMs,
+            venue = venue,
+            broadcasts = broadcasts.distinct()
+        )
+    }
+
+    private fun parseHeaderFixture(root: JSONObject, fallback: FootballFixture): FootballFixture? {
+        val header = root.optJSONObject("header") ?: return null
+        val comps = header.optJSONArray("competitions") ?: return null
+        val comp = comps.optJSONObject(0) ?: return null
+        val competitors = comp.optJSONArray("competitors") ?: return null
+        var homeScore = fallback.homeScore
+        var awayScore = fallback.awayScore
+        for (i in 0 until competitors.length()) {
+            val c = competitors.optJSONObject(i) ?: continue
+            val sc = c.optString("score").takeIf { it.isNotBlank() } ?: continue
+            if (c.optString("homeAway").equals("home", ignoreCase = true)) homeScore = sc
+            else awayScore = sc
+        }
+        val statusObj = comp.optJSONObject("status")
+        val statusType = statusObj?.optJSONObject("type")
+        val stateRaw = statusType?.optString("state").orEmpty().lowercase(Locale.ROOT)
+        val statusState = when (stateRaw) {
+            "in" -> MatchStatusState.IN
+            "post" -> MatchStatusState.POST
+            else -> fallback.statusState
+        }
+        val detail = translateStatusHe(
+            statusState,
+            statusType?.optString("shortDetail").orEmpty(),
+            statusObj?.optString("displayClock").orEmpty()
+        )
+        return fallback.copy(
+            homeScore = homeScore,
+            awayScore = awayScore,
+            statusState = statusState,
+            statusDetail = detail
+        )
+    }
+
+    private fun parseTeamStats(teamsArr: JSONArray?): List<MatchStatRow> {
+        if (teamsArr == null || teamsArr.length() < 2) return emptyList()
+        val t0 = teamsArr.optJSONObject(0) ?: return emptyList()
+        val t1 = teamsArr.optJSONObject(1) ?: return emptyList()
+        val (homeObj, awayObj) = if (t0.optString("homeAway").equals("away", ignoreCase = true)) {
+            t1 to t0
+        } else {
+            t0 to t1
+        }
+        val homeStats = extractStatsMap(homeObj.optJSONArray("statistics"))
+        val awayStats = extractStatsMap(awayObj.optJSONArray("statistics"))
+
+        val wanted = listOf(
+            "possessionPct" to "החזקת כדור %",
+            "totalShots" to "בעיטות לשער",
+            "shotsOnTarget" to "בעיטות למסגרת",
+            "wonCorners" to "קרנות",
+            "foulsCommitted" to "עבירות",
+            "saves" to "הצלות שוער",
+            "yellowCards" to "כרטיסים צהובים",
+            "redCards" to "כרטיסים אדומים"
+        )
+        return wanted.mapNotNull { (key, labelHe) ->
+            val hVal = homeStats[key] ?: return@mapNotNull null
+            val aVal = awayStats[key] ?: "0"
+            val hNum = hVal.replace("%", "").toFloatOrNull() ?: 0f
+            val aNum = aVal.replace("%", "").toFloatOrNull() ?: 0f
+            val sum = (hNum + aNum).coerceAtLeast(1f)
+            MatchStatRow(
+                labelHe = labelHe,
+                homeValue = if (key == "possessionPct" && !hVal.endsWith("%")) "$hVal%" else hVal,
+                awayValue = if (key == "possessionPct" && !aVal.endsWith("%")) "$aVal%" else aVal,
+                homeFraction = (hNum / sum).coerceIn(0.05f, 0.95f)
+            )
+        }
+    }
+
+    private fun extractStatsMap(arr: JSONArray?): Map<String, String> {
+        if (arr == null) return emptyMap()
+        val map = LinkedHashMap<String, String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val name = obj.optString("name")
+            val display = obj.optString("displayValue")
+            if (name.isNotBlank() && display.isNotBlank()) {
+                map[name] = display
+            }
+        }
+        return map
+    }
+
+    private fun parseRosterPlayers(arr: JSONArray?): List<LineupPlayer> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<LineupPlayer>(arr.length())
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val athlete = p.optJSONObject("athlete") ?: continue
+            val name = athlete.optString("displayName").ifBlank { athlete.optString("shortName") }
+            if (name.isBlank()) continue
+            val jersey = p.optString("jersey").ifBlank { athlete.optString("jersey") }
+            val pos = p.optJSONObject("position")?.optString("abbreviation").orEmpty()
+            val isStarter = p.optBoolean("starter", false)
+            out.add(LineupPlayer(name = name, jersey = jersey, position = pos, isStarter = isStarter))
+        }
+        return out
+    }
+
+    private fun parseKeyEvents(arr: JSONArray?, homeTeamName: String): List<MatchTimelineEvent> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<MatchTimelineEvent>()
+        for (i in 0 until arr.length()) {
+            val ev = arr.optJSONObject(i) ?: continue
+            val typeText = ev.optJSONObject("type")?.optString("text").orEmpty().lowercase(Locale.ROOT)
+            val mappedType = when {
+                typeText.contains("goal") || ev.optBoolean("scoringPlay", false) -> "GOAL"
+                typeText.contains("red card") -> "RED"
+                typeText.contains("yellow card") -> "YELLOW"
+                typeText.contains("substitution") -> "SUB"
+                else -> continue
+            }
+            val minute = ev.optJSONObject("clock")?.optString("displayValue").orEmpty()
+            val teamName = ev.optJSONObject("team")?.optString("displayName").orEmpty()
+            val participants = ev.optJSONArray("participants")
+            val playerName = participants?.optJSONObject(0)
+                ?.optJSONObject("athlete")
+                ?.optString("displayName")
+                .orEmpty()
+                .ifBlank { ev.optString("shortText").ifBlank { ev.optString("text") } }
+            val isHome = teamName.isNotBlank() && (
+                teamName.contains(homeTeamName, ignoreCase = true) ||
+                    homeTeamName.contains(teamName, ignoreCase = true)
+                )
+            out.add(
+                MatchTimelineEvent(
+                    minute = minute,
+                    type = mappedType,
+                    playerName = playerName.take(64),
+                    teamName = teamName,
+                    isHomeTeam = isHome
+                )
+            )
+        }
+        return out.reversed()
+    }
+
+    private fun translateStatusHe(
+        state: MatchStatusState,
+        shortDetail: String,
+        clock: String
+    ): String {
+        val lower = shortDetail.lowercase(Locale.ROOT)
+        return when (state) {
+            MatchStatusState.IN -> when {
+                lower.contains("ht") || lower.contains("half") -> "מחצית"
+                clock.isNotBlank() -> clock
+                shortDetail.isNotBlank() -> shortDetail
+                else -> "חי"
+            }
+            MatchStatusState.POST -> when {
+                lower.contains("pen") -> "סיום (פנדלים)"
+                lower.contains("aet") -> "סיום (הארכה)"
+                else -> "סיום"
+            }
+            MatchStatusState.PRE -> ""
+        }
+    }
+
+    private fun parseIsoDate(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        for (fmt in isoUtcFormats) {
+            val parsed = runCatching { synchronized(fmt) { fmt.parse(raw)?.time } }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return 0L
+    }
+}

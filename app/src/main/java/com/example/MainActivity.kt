@@ -1,0 +1,124 @@
+package com.example
+
+import android.app.PictureInPictureParams
+import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.cloud.authStateFlow
+import com.example.ui.LuminaAuthenticatedRoot
+import com.example.ui.auth.AuthScreen
+import com.example.ui.components.LocalAutoPipSetter
+import com.example.ui.components.LocalIsInPipMode
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.theme.LuminaTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+
+class MainActivity : ComponentActivity() {
+    private var isInPipModeState by mutableStateOf(false)
+    private var autoPipEnabled: Boolean = false
+    private var isHardwareTvDevice: Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+
+        val isHardwareTv = detectAndroidTv(this)
+        isHardwareTvDevice = isHardwareTv
+
+        setContent {
+            LuminaTheme {
+                // Hebrew-first RTL layout with bidirectional support for English/Hebrew channel names
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalIsTvMode provides isHardwareTv,
+                    LocalIsInPipMode provides isInPipModeState,
+                    LocalAutoPipSetter provides ::updateAutoPipEnabled
+                ) {
+                    LuminaAppNavigation(isHardwareTv = isHardwareTv)
+                }
+            }
+        }
+    }
+
+    private fun updateAutoPipEnabled(enabled: Boolean) {
+        autoPipEnabled = enabled && !isHardwareTvDevice
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isHardwareTvDevice) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .setAutoEnterEnabled(autoPipEnabled)
+                    .build()
+                setPictureInPictureParams(params)
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (autoPipEnabled &&
+            !isHardwareTvDevice &&
+            Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S
+        ) {
+            runCatching {
+                enterPictureInPictureMode(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                )
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState = isInPictureInPictureMode
+    }
+
+    private fun detectAndroidTv(context: Context): Boolean {
+        val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    }
+}
+
+@Composable
+private fun LuminaAppNavigation(isHardwareTv: Boolean) {
+    val auth = Firebase.auth
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { /* authStateFlow emits signed-in FirebaseUser */ })
+    } else {
+        key(user.uid) {
+            LuminaAuthenticatedRoot(
+                currentUser = user,
+                isHardwareTv = isHardwareTv
+            )
+        }
+    }
+}

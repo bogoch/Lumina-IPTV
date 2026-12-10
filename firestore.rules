@@ -1,0 +1,160 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Deny all unmatched paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidPlaylistProfile(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.type is string && (data.type == 'XTREAM' || data.type == 'M3U_URL' || data.type == 'M3U_LOCAL') &&
+             data.serverUrl is string && data.serverUrl.size() <= 1000 &&
+             data.active is bool &&
+             (!('username' in data) || (data.username is string && data.username.size() <= 160)) &&
+             (!('password' in data) || (data.password is string && data.password.size() <= 160)) &&
+             (!('epgUrl' in data) || (data.epgUrl is string && data.epgUrl.size() <= 1000)) &&
+             (!('lastSyncedAtMs' in data) || (data.lastSyncedAtMs is int && data.lastSyncedAtMs >= 0)) &&
+             (!('pinnedCategories' in data) || (data.pinnedCategories is list && data.pinnedCategories.size() <= 200)) &&
+             (!('hiddenCategories' in data) || (data.hiddenCategories is list && data.hiddenCategories.size() <= 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFavoriteItem(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.playlistId is string && data.playlistId.size() >= 1 && data.playlistId.size() <= 128 &&
+             data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 200 &&
+             data.contentType is string && (data.contentType == 'LIVE' || data.contentType == 'MOVIE' || data.contentType == 'SERIES') &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 120)) &&
+             (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 1000)) &&
+             (!('streamUrl' in data) || (data.streamUrl is string && data.streamUrl.size() <= 1200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWatchProgress(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.playlistId is string && data.playlistId.size() >= 1 && data.playlistId.size() <= 128 &&
+             data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 200 &&
+             data.contentType is string && (data.contentType == 'LIVE' || data.contentType == 'MOVIE' || data.contentType == 'EPISODE') &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.streamUrl is string && data.streamUrl.size() >= 1 && data.streamUrl.size() <= 1200 &&
+             data.positionMs is int && data.positionMs >= 0 &&
+             data.durationMs is int && data.durationMs >= 0 &&
+             (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200)) &&
+             (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 1000)) &&
+             (!('seriesId' in data) || (data.seriesId is string && data.seriesId.size() <= 128)) &&
+             (!('seasonNumber' in data) || (data.seasonNumber is int && data.seasonNumber >= 0)) &&
+             (!('episodeNumber' in data) || (data.episodeNumber is int && data.episodeNumber >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /users/{userId} {
+      // Playlists subcollection
+      match /playlists/{playlistId} {
+        allow get: if isOwner(userId) && isValidId(playlistId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(playlistId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'type', 'serverUrl', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'type', 'serverUrl', 'username', 'password', 'epgUrl', 'active', 'lastSyncedAtMs', 'pinnedCategories', 'hiddenCategories', 'createdAt', 'updatedAt']) &&
+                         isValidPlaylistProfile(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(playlistId) &&
+                         isValidPlaylistProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Edit provider credentials or metadata
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'serverUrl', 'username', 'password', 'epgUrl', 'active', 'lastSyncedAtMs', 'pinnedCategories', 'hiddenCategories', 'updatedAt']) ||
+                           // Action: Switch active playlist or record sync timestamp
+                           incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['lastSyncedAtMs', 'updatedAt']) ||
+                           // Action: Update pinned/hidden categories preferences
+                           incoming().diff(existing()).affectedKeys().hasOnly(['pinnedCategories', 'hiddenCategories', 'updatedAt'])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(playlistId);
+      }
+
+      // Favorites subcollection
+      match /favorites/{favoriteId} {
+        allow get: if isOwner(userId) && isValidId(favoriteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(favoriteId) &&
+                         incoming().keys().hasAll(['userId', 'playlistId', 'itemKey', 'contentType', 'title', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'playlistId', 'itemKey', 'contentType', 'title', 'category', 'posterUrl', 'streamUrl', 'createdAt', 'updatedAt']) &&
+                         isValidFavoriteItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(favoriteId) &&
+                         isValidFavoriteItem(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'posterUrl', 'streamUrl', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(favoriteId);
+      }
+
+      // Watch history / continue watching subcollection
+      match /watchHistory/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().keys().hasAll(['userId', 'playlistId', 'itemKey', 'contentType', 'title', 'streamUrl', 'positionMs', 'durationMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'playlistId', 'itemKey', 'contentType', 'title', 'subtitle', 'posterUrl', 'streamUrl', 'positionMs', 'durationMs', 'seriesId', 'seasonNumber', 'episodeNumber', 'createdAt', 'updatedAt']) &&
+                         isValidWatchProgress(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         isValidWatchProgress(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'posterUrl', 'streamUrl', 'positionMs', 'durationMs', 'seriesId', 'seasonNumber', 'episodeNumber', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+    }
+  }
+}

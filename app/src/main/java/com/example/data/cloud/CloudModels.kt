@@ -1,0 +1,167 @@
+package com.example.data.cloud
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class PlaylistType {
+    XTREAM,
+    M3U_URL,
+    M3U_LOCAL;
+
+    companion object {
+        fun fromRaw(raw: String): PlaylistType =
+            entries.firstOrNull { it.name == raw } ?: M3U_URL
+    }
+}
+
+enum class MediaContentType {
+    LIVE,
+    MOVIE,
+    SERIES,
+    EPISODE;
+
+    companion object {
+        fun fromRaw(raw: String): MediaContentType =
+            entries.firstOrNull { it.name == raw } ?: LIVE
+    }
+}
+
+fun sanitizeFirestoreDocId(raw: String): String {
+    val cleaned = raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        .trim('_')
+        .take(100)
+    return cleaned.ifBlank { "item_${raw.hashCode().toUInt()}" }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PlaylistProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val type: String = PlaylistType.XTREAM.name,
+    val serverUrl: String = "",
+    val username: String = "",
+    val password: String = "",
+    val epgUrl: String = "",
+    val active: Boolean = false,
+    val lastSyncedAtMs: Long = 0L,
+    val pinnedCategories: List<String> = emptyList(),
+    val hiddenCategories: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val playlistType: PlaylistType
+        get() = PlaylistType.fromRaw(type)
+
+    fun toCreateMap(uid: String): Map<String, Any> {
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to uid,
+            "name" to name.trim().take(80),
+            "type" to PlaylistType.fromRaw(type).name,
+            "serverUrl" to serverUrl.trim().take(1000),
+            "active" to active,
+            "lastSyncedAtMs" to lastSyncedAtMs.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (username.isNotBlank()) raw["username"] = username.trim().take(160)
+        if (password.isNotBlank()) raw["password"] = password.trim().take(160)
+        if (epgUrl.isNotBlank()) raw["epgUrl"] = epgUrl.trim().take(1000)
+        if (pinnedCategories.isNotEmpty()) raw["pinnedCategories"] = pinnedCategories.distinct().take(200)
+        if (hiddenCategories.isNotEmpty()) raw["hiddenCategories"] = hiddenCategories.distinct().take(300)
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FavoriteItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val playlistId: String = "",
+    val itemKey: String = "",
+    val contentType: String = MediaContentType.LIVE.name,
+    val title: String = "",
+    val category: String = "",
+    val posterUrl: String = "",
+    val streamUrl: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> {
+        val validType = when (contentType) {
+            "LIVE", "MOVIE", "SERIES" -> contentType
+            else -> "LIVE"
+        }
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to uid,
+            "playlistId" to playlistId.take(128),
+            "itemKey" to itemKey.take(200),
+            "contentType" to validType,
+            "title" to title.trim().ifBlank { "Untitled" }.take(200),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (category.isNotBlank()) raw["category"] = category.trim().take(120)
+        if (posterUrl.isNotBlank()) raw["posterUrl"] = posterUrl.trim().take(1000)
+        if (streamUrl.isNotBlank()) raw["streamUrl"] = streamUrl.trim().take(1200)
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class WatchProgress(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val playlistId: String = "",
+    val itemKey: String = "",
+    val contentType: String = MediaContentType.LIVE.name,
+    val title: String = "",
+    val subtitle: String = "",
+    val posterUrl: String = "",
+    val streamUrl: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val seriesId: String = "",
+    val seasonNumber: Long = 0L,
+    val episodeNumber: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    fun toCreateMap(uid: String): Map<String, Any> {
+        val validType = when (contentType) {
+            "LIVE", "MOVIE", "EPISODE" -> contentType
+            else -> "LIVE"
+        }
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to uid,
+            "playlistId" to playlistId.take(128),
+            "itemKey" to itemKey.take(200),
+            "contentType" to validType,
+            "title" to title.trim().ifBlank { "Untitled" }.take(200),
+            "streamUrl" to streamUrl.trim().take(1200),
+            "positionMs" to positionMs.coerceAtLeast(0L),
+            "durationMs" to durationMs.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (subtitle.isNotBlank()) raw["subtitle"] = subtitle.trim().take(200)
+        if (posterUrl.isNotBlank()) raw["posterUrl"] = posterUrl.trim().take(1000)
+        if (seriesId.isNotBlank()) raw["seriesId"] = seriesId.trim().take(128)
+        if (seasonNumber > 0L) raw["seasonNumber"] = seasonNumber
+        if (episodeNumber > 0L) raw["episodeNumber"] = episodeNumber
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+}

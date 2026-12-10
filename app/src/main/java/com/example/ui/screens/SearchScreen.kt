@@ -1,0 +1,445 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.data.cloud.MediaContentType
+import com.example.data.iptv.MatchReminderManager
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.data.local.CachedSeriesEntity
+import com.example.data.local.CachedVodEntity
+import com.example.ui.components.ChannelCard
+import com.example.ui.components.LiveBadge
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.PosterCard
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.SimpleEmptyState
+import com.example.ui.components.formatTimeRangeHm
+import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.ObsidianGlassBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.EpgSearchHit
+import com.example.viewmodel.favoriteCompositeKey
+
+@Composable
+fun SearchScreen(
+    query: String,
+    channelResults: List<CachedChannelEntity>,
+    epgResults: List<EpgSearchHit> = emptyList(),
+    vodResults: List<CachedVodEntity>,
+    seriesResults: List<CachedSeriesEntity>,
+    favoriteKeys: Set<String>,
+    scheduledReminderKeys: Set<String> = emptySet(),
+    findNowNext: (String) -> EpgNowNext,
+    onQueryChange: (String) -> Unit,
+    onPlayChannel: (CachedChannelEntity) -> Unit,
+    onToggleChannelFavorite: (CachedChannelEntity) -> Unit,
+    onOpenChannelSchedule: (CachedChannelEntity) -> Unit = {},
+    onOpenChannelQuickActions: (CachedChannelEntity) -> Unit = {},
+    onToggleProgramReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
+    onOpenMovie: (CachedVodEntity) -> Unit,
+    onOpenSeries: (CachedSeriesEntity) -> Unit
+) {
+    val isTv = LocalIsTvMode.current
+    val hPad = if (isTv) 32.dp else 16.dp
+    val posterWidth = if (isTv) 164.dp else 132.dp
+    val nowMs = remember(epgResults.size) { System.currentTimeMillis() }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.padding(horizontal = hPad, vertical = 14.dp)) {
+            Text(
+                text = "חיפוש גלובלי",
+                style = MaterialTheme.typography.headlineMedium,
+                color = PlatinumText
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text("חפש ערוץ, קבוצה, תוכנית, סרט או סדרה...") },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Filled.Clear, contentDescription = "נקה חיפוש", tint = SlateMutedText)
+                        }
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = ObsidianGlassBorder,
+                    focusedContainerColor = ObsidianSurfaceElevated,
+                    unfocusedContainerColor = ObsidianSurfaceElevated,
+                    focusedTextColor = PlatinumText,
+                    unfocusedTextColor = PlatinumText
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("global_search_input")
+            )
+        }
+
+        if (query.trim().length < 2) {
+            SimpleEmptyState(
+                title = "הקלד לפחות 2 תווים לחיפוש",
+                description = "חפש שמות ערוצים, קבוצות ספורט או תוכניות מתוך לוח השידורים (היום ומחר), סרטים וסדרות."
+            )
+            return
+        }
+
+        val total = channelResults.size + epgResults.size + vodResults.size + seriesResults.size
+        if (total == 0) {
+            SimpleEmptyState(
+                title = "לא נמצאו תוצאות עבור \"$query\"",
+                description = "נסה מילת חיפוש אחרת באנגלית או בעברית."
+            )
+            return
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = if (isTv) 48.dp else 96.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (channelResults.isNotEmpty()) {
+                item(key = "search_live_hdr") {
+                    SectionHeader(title = "ערוצים חיים (${channelResults.size})")
+                }
+                items(channelResults, key = { "s_ch_${it.uid}" }) { ch ->
+                    ChannelCard(
+                        channel = ch,
+                        nowNext = findNowNext(ch.streamId),
+                        isFavorite = favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys,
+                        onClick = { onPlayChannel(ch) },
+                        onLongClick = { onOpenChannelQuickActions(ch) },
+                        onOpenSchedule = { onOpenChannelSchedule(ch) },
+                        onToggleFavorite = { onToggleChannelFavorite(ch) },
+                        modifier = Modifier.padding(horizontal = hPad)
+                    )
+                }
+            }
+
+            if (epgResults.isNotEmpty()) {
+                item(key = "search_epg_hdr") {
+                    SectionHeader(
+                        title = "תוכניות ומשחקים בלוח השידורים (${epgResults.size})",
+                        subtitle = "משודר עכשיו או בקרוב בערוצים שלך"
+                    )
+                }
+                items(
+                    items = epgResults,
+                    key = { "s_epg_${it.channel.streamId}_${it.program.startTimeMs}" }
+                ) { hit ->
+                    val remKey = MatchReminderManager.reminderKey(hit.channel.streamId, hit.program.startTimeMs)
+                    EpgSearchHitCard(
+                        hit = hit,
+                        nowMs = nowMs,
+                        isReminded = !hit.isLiveNow && remKey in scheduledReminderKeys,
+                        onWatchNow = { onPlayChannel(hit.channel) },
+                        onToggleReminder = { onToggleProgramReminder(hit.channel, hit.program) },
+                        onOpenSchedule = { onOpenChannelSchedule(hit.channel) },
+                        onLongClick = { onOpenChannelQuickActions(hit.channel) },
+                        modifier = Modifier.padding(horizontal = hPad)
+                    )
+                }
+            }
+
+            if (vodResults.isNotEmpty()) {
+                item(key = "search_vod_section") {
+                    SectionHeader(title = "סרטים (${vodResults.size})")
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(vodResults, key = { "s_vod_${it.uid}" }) { movie ->
+                            PosterCard(
+                                title = movie.name,
+                                subtitle = movie.categoryName,
+                                posterUrl = movie.posterUrl,
+                                rating = movie.rating,
+                                isFavorite = favoriteCompositeKey(MediaContentType.MOVIE, movie.streamId) in favoriteKeys,
+                                cardWidth = posterWidth,
+                                onClick = { onOpenMovie(movie) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (seriesResults.isNotEmpty()) {
+                item(key = "search_series_section") {
+                    SectionHeader(title = "סדרות (${seriesResults.size})")
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(seriesResults, key = { "s_ser_${it.uid}" }) { show ->
+                            PosterCard(
+                                title = show.name,
+                                subtitle = show.categoryName,
+                                posterUrl = show.posterUrl,
+                                rating = show.rating,
+                                isFavorite = favoriteCompositeKey(MediaContentType.SERIES, show.seriesId) in favoriteKeys,
+                                cardWidth = posterWidth,
+                                onClick = { onOpenSeries(show) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpgSearchHitCard(
+    hit: EpgSearchHit,
+    nowMs: Long,
+    isReminded: Boolean,
+    onWatchNow: () -> Unit,
+    onToggleReminder: () -> Unit,
+    onOpenSchedule: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ch = hit.channel
+    val prog = hit.program
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("search_epg_hit_${ch.streamId}_${prog.startTimeMs}")
+            .luminaInteractive(
+                shape = RoundedCornerShape(16.dp),
+                tvScale = 1.02f,
+                unfocusedBorderColor = if (hit.isLiveNow) ElectricSapphire.copy(alpha = 0.65f) else ObsidianGlassBorder,
+                onClick = { if (hit.isLiveNow) onWatchNow() else onOpenSchedule() },
+                onLongClick = onLongClick
+            )
+            .background(
+                if (hit.isLiveNow) ElectricSapphire.copy(alpha = 0.14f) else ObsidianSurface
+            )
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianSurfaceElevated)
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (ch.logoUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ch.logoUrl,
+                        contentDescription = ch.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(5.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.LiveTv,
+                        contentDescription = ch.name,
+                        tint = ElectricSapphire,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (hit.isLiveNow) LiveBadge()
+                    Text(
+                        text = ch.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PlatinumText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = "${formatDayAndDateHe(prog.startTimeMs, nowMs)} • ${formatTimeRangeHm(prog.startTimeMs, prog.endTimeMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (hit.isLiveNow) ElectricSapphire else CinemaGold,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Text(
+            text = prog.title,
+            style = MaterialTheme.typography.titleMedium,
+            color = PlatinumText,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (prog.description.isNotBlank()) {
+            Text(
+                text = prog.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = SlateMutedText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (hit.isLiveNow) {
+                Surface(
+                    color = ElectricSapphire,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .luminaInteractive(
+                            shape = RoundedCornerShape(12.dp),
+                            unfocusedBorderColor = ElectricSapphire,
+                            onClick = onWatchNow
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PlatinumText, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("צפה עכשיו", style = MaterialTheme.typography.labelLarge, color = PlatinumText)
+                    }
+                }
+            } else {
+                Surface(
+                    color = if (isReminded) CinemaGold.copy(alpha = 0.22f) else ObsidianSurfaceElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .luminaInteractive(
+                            shape = RoundedCornerShape(12.dp),
+                            unfocusedBorderColor = if (isReminded) CinemaGold else ObsidianGlassBorder,
+                            onClick = onToggleReminder
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isReminded) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                            contentDescription = "תזכורת",
+                            tint = if (isReminded) CinemaGold else PlatinumText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isReminded) "תזכורת פעילה" else "קבע תזכורת",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isReminded) CinemaGold else PlatinumText
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                color = ObsidianSurfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 42.dp)
+                    .luminaInteractive(
+                        shape = RoundedCornerShape(12.dp),
+                        unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.5f),
+                        onClick = onOpenSchedule
+                    )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CalendarMonth,
+                        contentDescription = "לוח שידורים מלא",
+                        tint = ElectricSapphire,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text("לוח מלא", style = MaterialTheme.typography.labelMedium, color = PlatinumText)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,396 @@
+package com.example.data.local
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.football.FootballDirectory
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.luminaDataStore: DataStore<Preferences> by preferencesDataStore(name = "lumina_prefs")
+
+enum class DisplayModePreference(val labelHe: String) {
+    AUTO("אוטומטי (זיהוי מכשיר)"),
+    TV("מצב טלוויזיה (Android TV)"),
+    TOUCH("מצב טלפון / טאבלט");
+
+    companion object {
+        fun fromRaw(raw: String?): DisplayModePreference =
+            entries.firstOrNull { it.name == raw } ?: AUTO
+    }
+}
+
+enum class AspectRatioMode(val labelHe: String) {
+    FIT("התאמה"),
+    FILL("מילוי מסך"),
+    ZOOM("זום");
+
+    fun next(): AspectRatioMode = when (this) {
+        FIT -> FILL
+        FILL -> ZOOM
+        ZOOM -> FIT
+    }
+
+    companion object {
+        fun fromRaw(raw: String?): AspectRatioMode =
+            entries.firstOrNull { it.name == raw } ?: FIT
+    }
+}
+
+enum class AutoSyncInterval(val labelHe: String, val intervalHours: Long) {
+    MANUAL("ידני בלבד", 0L),
+    DAILY("כל 24 שעות", 24L),
+    EVERY_3_DAYS("כל 3 ימים", 72L),
+    WEEKLY("פעם בשבוע", 168L);
+
+    companion object {
+        fun fromRaw(raw: String?): AutoSyncInterval =
+            entries.firstOrNull { it.name == raw } ?: MANUAL
+    }
+}
+
+enum class BufferProfile(
+    val labelHe: String,
+    val descriptionHe: String,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int
+) {
+    FAST_ZAP(
+        labelHe = "זפזופ מהיר",
+        descriptionHe = "מעבר ערוצים מיידי (לרשת יציבה)",
+        minBufferMs = 4_000,
+        maxBufferMs = 12_000,
+        bufferForPlaybackMs = 1_000,
+        bufferForPlaybackAfterRebufferMs = 2_000
+    ),
+    BALANCED(
+        labelHe = "מאוזן",
+        descriptionHe = "איזון מומלץ בין מהירות ליציבות",
+        minBufferMs = 12_000,
+        maxBufferMs = 30_000,
+        bufferForPlaybackMs = 2_000,
+        bufferForPlaybackAfterRebufferMs = 4_000
+    ),
+    STABLE_SPORTS(
+        labelHe = "יציב (ספורט)",
+        descriptionHe = "באפר גדול נגד תקיעות במשחקים עמוסים",
+        minBufferMs = 25_000,
+        maxBufferMs = 60_000,
+        bufferForPlaybackMs = 3_500,
+        bufferForPlaybackAfterRebufferMs = 6_000
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): BufferProfile =
+            entries.firstOrNull { it.name == raw } ?: BALANCED
+    }
+}
+
+enum class SubtitleSizePref(val labelHe: String, val spSize: Float) {
+    SMALL("קטן", 15f),
+    MEDIUM("בינוני", 20f),
+    LARGE("גדול (TV)", 26f);
+
+    companion object {
+        fun fromRaw(raw: String?): SubtitleSizePref =
+            entries.firstOrNull { it.name == raw } ?: MEDIUM
+    }
+}
+
+enum class SubtitleColorPref(val labelHe: String, val argb: Int) {
+    WHITE("לבן", 0xFFFFFFFF.toInt()),
+    YELLOW("צהוב קולנועי", 0xFFFFE066.toInt());
+
+    companion object {
+        fun fromRaw(raw: String?): SubtitleColorPref =
+            entries.firstOrNull { it.name == raw } ?: WHITE
+    }
+}
+
+data class SubtitleStylePrefs(
+    val size: SubtitleSizePref = SubtitleSizePref.MEDIUM,
+    val color: SubtitleColorPref = SubtitleColorPref.WHITE,
+    val darkBackground: Boolean = true
+)
+
+class PreferencesRepository(private val context: Context) {
+    private val keyDisplayMode = stringPreferencesKey("display_mode")
+    private val keyAspectRatio = stringPreferencesKey("aspect_ratio")
+    private val keyCleanChannelNames = booleanPreferencesKey("clean_channel_names")
+    private val keyLiveGridMode = booleanPreferencesKey("live_grid_mode")
+    private val keyAutoSyncInterval = stringPreferencesKey("auto_sync_interval")
+    private val keyAutoSyncWifiOnly = booleanPreferencesKey("auto_sync_wifi_only")
+    private val keyLastLocalSyncMs = longPreferencesKey("last_local_sync_ms")
+
+    // New Player, Stability, Subtitles, EPG & Reminders Preferences
+    private val keyBufferProfile = stringPreferencesKey("buffer_profile")
+    private val keyAutoReconnect = booleanPreferencesKey("auto_reconnect")
+    private val keyAutoPlayLastChannel = booleanPreferencesKey("auto_play_last_channel")
+    private val keyLastWatchedChannelId = stringPreferencesKey("last_watched_channel_id")
+    private val keySubtitleSize = stringPreferencesKey("subtitle_size")
+    private val keySubtitleColor = stringPreferencesKey("subtitle_color")
+    private val keySubtitleDarkBg = booleanPreferencesKey("subtitle_dark_bg")
+    private val keyEpgTimeOffsetMin = intPreferencesKey("epg_time_offset_min")
+    private val keyExtraEpgUrl = stringPreferencesKey("extra_epg_url")
+    private val keyScheduledReminders = stringSetPreferencesKey("scheduled_reminders")
+
+    // Football Matchday & Israeli Enrichment Preferences
+    private val keyFollowedLeagues = stringSetPreferencesKey("football_followed_leagues")
+    private val keyFollowedTeams = stringSetPreferencesKey("football_followed_teams")
+    private val keyAntiSpoilerMode = booleanPreferencesKey("football_anti_spoiler")
+    private val keyPreferIsraeliStreams = booleanPreferencesKey("football_prefer_israeli")
+    private val keyHebrewChannelNames = booleanPreferencesKey("hebrew_channel_names")
+    private val keyAutoIsraeliEpg = booleanPreferencesKey("auto_israeli_epg")
+    private val keyLastEpgSources = stringPreferencesKey("last_epg_sources")
+    private val keyEpgParserVersion = intPreferencesKey("epg_parser_version")
+    private val keyFavoriteChannelOrder = stringPreferencesKey("favorite_channel_order")
+
+    val displayMode: Flow<DisplayModePreference> = context.luminaDataStore.data.map { prefs ->
+        DisplayModePreference.fromRaw(prefs[keyDisplayMode])
+    }
+
+    val aspectRatio: Flow<AspectRatioMode> = context.luminaDataStore.data.map { prefs ->
+        AspectRatioMode.fromRaw(prefs[keyAspectRatio])
+    }
+
+    val cleanChannelNames: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyCleanChannelNames] ?: true
+    }
+
+    val liveChannelGridMode: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyLiveGridMode] ?: false
+    }
+
+    val autoSyncInterval: Flow<AutoSyncInterval> = context.luminaDataStore.data.map { prefs ->
+        AutoSyncInterval.fromRaw(prefs[keyAutoSyncInterval])
+    }
+
+    val autoSyncWifiOnly: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyAutoSyncWifiOnly] ?: true
+    }
+
+    val lastLocalSyncMs: Flow<Long> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyLastLocalSyncMs] ?: 0L
+    }
+
+    val bufferProfile: Flow<BufferProfile> = context.luminaDataStore.data.map { prefs ->
+        BufferProfile.fromRaw(prefs[keyBufferProfile])
+    }
+
+    val autoReconnect: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyAutoReconnect] ?: true
+    }
+
+    val autoPlayLastChannel: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyAutoPlayLastChannel] ?: false
+    }
+
+    val lastWatchedChannelId: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyLastWatchedChannelId] ?: ""
+    }
+
+    val subtitleStyle: Flow<SubtitleStylePrefs> = context.luminaDataStore.data.map { prefs ->
+        SubtitleStylePrefs(
+            size = SubtitleSizePref.fromRaw(prefs[keySubtitleSize]),
+            color = SubtitleColorPref.fromRaw(prefs[keySubtitleColor]),
+            darkBackground = prefs[keySubtitleDarkBg] ?: true
+        )
+    }
+
+    val epgTimeOffsetMinutes: Flow<Int> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyEpgTimeOffsetMin] ?: 0
+    }
+
+    val extraEpgUrl: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyExtraEpgUrl] ?: ""
+    }
+
+    val scheduledReminderKeys: Flow<Set<String>> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyScheduledReminders] ?: emptySet()
+    }
+
+    val followedLeagues: Flow<Set<String>> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyFollowedLeagues] ?: FootballDirectory.defaultFollowedLeagueSlugs
+    }
+
+    val followedTeams: Flow<Set<String>> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyFollowedTeams] ?: emptySet()
+    }
+
+    val antiSpoilerMode: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyAntiSpoilerMode] ?: false
+    }
+
+    val preferIsraeliStreams: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyPreferIsraeliStreams] ?: true
+    }
+
+    val hebrewChannelNames: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyHebrewChannelNames] ?: true
+    }
+
+    val autoIsraeliEpg: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyAutoIsraeliEpg] ?: true
+    }
+
+    val lastEpgSources: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyLastEpgSources] ?: ""
+    }
+
+    val epgParserVersion: Flow<Int> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyEpgParserVersion] ?: 0
+    }
+
+    val favoriteChannelOrder: Flow<List<String>> = context.luminaDataStore.data.map { prefs ->
+        val raw = prefs[keyFavoriteChannelOrder].orEmpty()
+        if (raw.isBlank()) emptyList()
+        else raw.split(',').map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    fun isOnWifiOrEthernet(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val activeNet = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNet) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    suspend fun setDisplayMode(mode: DisplayModePreference) {
+        context.luminaDataStore.edit { it[keyDisplayMode] = mode.name }
+    }
+
+    suspend fun setAspectRatio(mode: AspectRatioMode) {
+        context.luminaDataStore.edit { it[keyAspectRatio] = mode.name }
+    }
+
+    suspend fun setCleanChannelNames(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyCleanChannelNames] = enabled }
+    }
+
+    suspend fun setLiveChannelGridMode(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyLiveGridMode] = enabled }
+    }
+
+    suspend fun setAutoSyncInterval(interval: AutoSyncInterval) {
+        context.luminaDataStore.edit { it[keyAutoSyncInterval] = interval.name }
+    }
+
+    suspend fun setAutoSyncWifiOnly(wifiOnly: Boolean) {
+        context.luminaDataStore.edit { it[keyAutoSyncWifiOnly] = wifiOnly }
+    }
+
+    suspend fun setLastLocalSyncMs(timestampMs: Long) {
+        context.luminaDataStore.edit { it[keyLastLocalSyncMs] = timestampMs }
+    }
+
+    suspend fun setBufferProfile(profile: BufferProfile) {
+        context.luminaDataStore.edit { it[keyBufferProfile] = profile.name }
+    }
+
+    suspend fun setAutoReconnect(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyAutoReconnect] = enabled }
+    }
+
+    suspend fun setAutoPlayLastChannel(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyAutoPlayLastChannel] = enabled }
+    }
+
+    suspend fun setLastWatchedChannelId(streamId: String) {
+        context.luminaDataStore.edit { it[keyLastWatchedChannelId] = streamId }
+    }
+
+    suspend fun setSubtitleSize(size: SubtitleSizePref) {
+        context.luminaDataStore.edit { it[keySubtitleSize] = size.name }
+    }
+
+    suspend fun setSubtitleColor(color: SubtitleColorPref) {
+        context.luminaDataStore.edit { it[keySubtitleColor] = color.name }
+    }
+
+    suspend fun setSubtitleDarkBackground(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keySubtitleDarkBg] = enabled }
+    }
+
+    suspend fun setEpgTimeOffsetMinutes(offsetMin: Int) {
+        context.luminaDataStore.edit { it[keyEpgTimeOffsetMin] = offsetMin.coerceIn(-1440, 1440) }
+    }
+
+    suspend fun setExtraEpgUrl(url: String) {
+        context.luminaDataStore.edit { it[keyExtraEpgUrl] = url.trim() }
+    }
+
+    suspend fun addScheduledReminderKey(key: String) {
+        context.luminaDataStore.edit { prefs ->
+            prefs[keyScheduledReminders] = (prefs[keyScheduledReminders] ?: emptySet()) + key
+        }
+    }
+
+    suspend fun removeScheduledReminderKey(key: String) {
+        context.luminaDataStore.edit { prefs ->
+            prefs[keyScheduledReminders] = (prefs[keyScheduledReminders] ?: emptySet()) - key
+        }
+    }
+
+    suspend fun toggleFollowedLeague(slug: String) {
+        context.luminaDataStore.edit { prefs ->
+            val current = prefs[keyFollowedLeagues] ?: FootballDirectory.defaultFollowedLeagueSlugs
+            val updated = if (slug in current) {
+                (current - slug).ifEmpty { current }
+            } else {
+                current + slug
+            }
+            prefs[keyFollowedLeagues] = updated
+        }
+    }
+
+    suspend fun toggleFollowedTeam(teamKey: String) {
+        val norm = teamKey.trim().lowercase()
+        if (norm.isBlank()) return
+        context.luminaDataStore.edit { prefs ->
+            val current = prefs[keyFollowedTeams] ?: emptySet()
+            prefs[keyFollowedTeams] = if (norm in current) current - norm else current + norm
+        }
+    }
+
+    suspend fun setAntiSpoilerMode(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyAntiSpoilerMode] = enabled }
+    }
+
+    suspend fun setPreferIsraeliStreams(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyPreferIsraeliStreams] = enabled }
+    }
+
+    suspend fun setHebrewChannelNames(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyHebrewChannelNames] = enabled }
+    }
+
+    suspend fun setAutoIsraeliEpg(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyAutoIsraeliEpg] = enabled }
+    }
+
+    suspend fun setLastEpgSources(summary: String) {
+        context.luminaDataStore.edit { it[keyLastEpgSources] = summary.trim() }
+    }
+
+    suspend fun setEpgParserVersion(version: Int) {
+        context.luminaDataStore.edit { it[keyEpgParserVersion] = version }
+    }
+
+    suspend fun setFavoriteChannelOrder(order: List<String>) {
+        context.luminaDataStore.edit { prefs ->
+            prefs[keyFavoriteChannelOrder] = order.distinct().joinToString(",")
+        }
+    }
+}

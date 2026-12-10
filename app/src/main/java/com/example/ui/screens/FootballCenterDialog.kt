@@ -1,0 +1,1267 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Splitscreen
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import com.example.data.football.FootballDirectory
+import com.example.data.football.FootballFixture
+import com.example.data.football.MatchStreamResolution
+import com.example.data.football.RankedStreamCandidate
+import com.example.data.iptv.SportsHubData
+import com.example.data.local.CachedChannelEntity
+import com.example.ui.components.LiveBadge
+import com.example.ui.components.LuminaFilterPill
+import com.example.ui.components.formatTimeHm
+import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianGlassBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.ObsidianSurfaceHighest
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.SlateMutedText
+
+private val PitchEmerald = Color(0xFF10B981)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FootballCenterDialog(
+    sportsHub: SportsHubData,
+    fixtures: List<FootballFixture>,
+    fixturesLoading: Boolean,
+    dayOffset: Int,
+    followedLeagues: Set<String>,
+    followedTeams: Set<String>,
+    antiSpoilerMode: Boolean,
+    preferIsraeliStreams: Boolean,
+    scheduledReminderKeys: Set<String>,
+    onSelectDayOffset: (Int) -> Unit,
+    onRefreshFixtures: () -> Unit,
+    onToggleLeague: (String) -> Unit,
+    onToggleTeam: (String) -> Unit,
+    onSetAntiSpoilerMode: (Boolean) -> Unit,
+    onSetPreferIsraeliStreams: (Boolean) -> Unit,
+    onWatchFixture: (FootballFixture) -> Unit,
+    onToggleFixtureReminder: (FootballFixture) -> Unit,
+    onPlayChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
+    onOpenSportsMultiView: () -> Unit,
+    onDismiss: () -> Unit,
+    fixtureBroadcasters: Map<String, String> = emptyMap()
+) {
+    // 0 = All Fixtures, 1 = My Teams, 2 = Leagues & Teams Setup, 3 = Sports Channels
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var revealedScoreIds by remember { mutableStateOf(emptySet<String>()) }
+
+    val myTeamFixtures = remember(fixtures, followedTeams) {
+        if (followedTeams.isEmpty()) emptyList()
+        else fixtures.filter { FootballDirectory.matchesFollowedTeam(it, followedTeams) }
+    }
+    val liveCount = remember(fixtures) { fixtures.count { it.isLive } }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianCanvas.copy(alpha = 0.86f))
+                .padding(horizontal = 12.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 780.dp)
+                    .fillMaxHeight(0.92f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(ObsidianSurface)
+                    .border(1.dp, PitchEmerald.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+            ) {
+                // Header
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    PitchEmerald.copy(alpha = 0.22f),
+                                    ElectricSapphire.copy(alpha = 0.14f),
+                                    ObsidianSurfaceElevated
+                                )
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(PitchEmerald.copy(alpha = 0.2f))
+                                    .border(1.dp, PitchEmerald.copy(alpha = 0.5f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SportsSoccer,
+                                    contentDescription = null,
+                                    tint = PitchEmerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "מרכז כדורגל חי",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = PlatinumText,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$liveCount בשידור חי • ${fixtures.size} משחקים • ${followedLeagues.size} ליגות",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateMutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Surface(
+                                color = ObsidianSurfaceHighest,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("football_center_refresh")
+                                    .luminaInteractive(shape = CircleShape, onClick = onRefreshFixtures)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (fixturesLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = PitchEmerald
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Refresh,
+                                            contentDescription = "רענן תוצאות ומשחקים",
+                                            tint = PitchEmerald,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                color = ObsidianSurfaceHighest,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("football_center_close")
+                                    .luminaInteractive(shape = CircleShape, onClick = onDismiss)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "סגור",
+                                        tint = PlatinumText,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Portrait-safe horizontally scrollable tabs
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            item {
+                                LuminaFilterPill(
+                                    label = "משחקים (${fixtures.size})",
+                                    selected = selectedTab == 0,
+                                    onClick = { selectedTab = 0 },
+                                    testTag = "football_tab_fixtures"
+                                )
+                            }
+                            item {
+                                LuminaFilterPill(
+                                    label = "הקבוצות שלי (${myTeamFixtures.size})",
+                                    selected = selectedTab == 1,
+                                    onClick = { selectedTab = 1 },
+                                    testTag = "football_tab_my_teams"
+                                )
+                            }
+                            item {
+                                LuminaFilterPill(
+                                    label = "ליגות וקבוצות",
+                                    selected = selectedTab == 2,
+                                    onClick = { selectedTab = 2 },
+                                    testTag = "football_tab_customize"
+                                )
+                            }
+                            item {
+                                LuminaFilterPill(
+                                    label = "ערוצי ספורט (${sportsHub.sportsChannels.size})",
+                                    selected = selectedTab == 3,
+                                    onClick = { selectedTab = 3 },
+                                    testTag = "football_tab_channels"
+                                )
+                            }
+                        }
+
+                        // Day picker + Quick Multi-View bar when viewing fixtures
+                        if (selectedTab == 0 || selectedTab == 1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    DayOffsetChip("אתמול", dayOffset == -1) { onSelectDayOffset(-1) }
+                                    DayOffsetChip("היום", dayOffset == 0) { onSelectDayOffset(0) }
+                                    DayOffsetChip("מחר", dayOffset == 1) { onSelectDayOffset(1) }
+                                }
+
+                                if (sportsHub.sportsChannels.size >= 2) {
+                                    Surface(
+                                        color = PitchEmerald.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .testTag("football_split_screen_button")
+                                            .luminaInteractive(
+                                                shape = RoundedCornerShape(10.dp),
+                                                onClick = {
+                                                    onDismiss()
+                                                    onOpenSportsMultiView()
+                                                }
+                                            )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Splitscreen,
+                                                contentDescription = "2 משחקים במקביל",
+                                                tint = PitchEmerald,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "2 במקביל",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = PlatinumText,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Body
+                val sportsChannelList = sportsHub.sportsChannels
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when (selectedTab) {
+                        0 -> {
+                            if (fixturesLoading && fixtures.isEmpty()) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 40.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            CircularProgressIndicator(color = PitchEmerald)
+                                            Text(
+                                                text = "טוען לוח משחקים ותוצאות בזמן אמת...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = SlateMutedText
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (fixtures.isEmpty()) {
+                                item {
+                                    FootballEmptyHint(
+                                        title = "אין משחקים בליגות שנבחרו ליום זה",
+                                        subtitle = "נסה להחליף יום (אתמול / מחר) או להוסיף עוד ליגות בלשונית \"ליגות וקבוצות\"."
+                                    )
+                                }
+                            } else {
+                                val grouped = fixtures.groupBy { it.leagueNameHe }
+                                grouped.forEach { (leagueTitle, leagueMatches) ->
+                                    item(key = "hdr_$leagueTitle") {
+                                        Text(
+                                            text = leagueTitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = PitchEmerald,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
+                                        )
+                                    }
+                                    items(leagueMatches, key = { "fix_${it.eventId}" }) { fx ->
+                                        val isMyTeam = FootballDirectory.matchesFollowedTeam(fx, followedTeams)
+                                        val remKey = "fixture_${fx.eventId}_${fx.kickoffMs}"
+                                        val isReminded = remKey in scheduledReminderKeys
+                                        val hideScore = antiSpoilerMode && fx.eventId !in revealedScoreIds
+                                        FixtureMatchCard(
+                                            fixture = fx,
+                                            isFollowedTeam = isMyTeam,
+                                            hideScore = hideScore,
+                                            isReminded = isReminded,
+                                            broadcasterLabel = fixtureBroadcasters[fx.eventId],
+                                            onRevealScore = { revealedScoreIds = revealedScoreIds + fx.eventId },
+                                            onWatch = { onWatchFixture(fx) },
+                                            onToggleReminder = { onToggleFixtureReminder(fx) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        1 -> {
+                            if (followedTeams.isEmpty()) {
+                                item {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(ObsidianSurfaceElevated)
+                                            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                                            .padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "עדיין לא בחרת קבוצות למעקב",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = PlatinumText,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "סמן את הקבוצות האהובות עליך (מכבי ת\"א, מכבי חיפה, ריאל מדריד, ארסנל ועוד) כדי לקבל לוח משחקים אישי בלחיצה אחת.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateMutedText
+                                        )
+                                        Button(
+                                            onClick = { selectedTab = 2 },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = PitchEmerald,
+                                                contentColor = Color(0xFF04140D)
+                                            ),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Text("בחר ליגות וקבוצות", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            } else if (myTeamFixtures.isEmpty()) {
+                                item {
+                                    FootballEmptyHint(
+                                        title = "לאף אחת מהקבוצות שלך אין משחק ביום זה",
+                                        subtitle = "בדוק את לשונית \"מחר\" או \"אתמול\", או צפה בכל משחקי המחזור בלשונית \"משחקים\"."
+                                    )
+                                }
+                            } else {
+                                items(myTeamFixtures, key = { "my_${it.eventId}" }) { fx ->
+                                    val remKey = "fixture_${fx.eventId}_${fx.kickoffMs}"
+                                    val isReminded = remKey in scheduledReminderKeys
+                                    val hideScore = antiSpoilerMode && fx.eventId !in revealedScoreIds
+                                    FixtureMatchCard(
+                                        fixture = fx,
+                                        isFollowedTeam = true,
+                                        hideScore = hideScore,
+                                        isReminded = isReminded,
+                                        broadcasterLabel = fixtureBroadcasters[fx.eventId],
+                                        onRevealScore = { revealedScoreIds = revealedScoreIds + fx.eventId },
+                                        onWatch = { onWatchFixture(fx) },
+                                        onToggleReminder = { onToggleFixtureReminder(fx) }
+                                    )
+                                }
+                            }
+                        }
+
+                        2 -> {
+                            item(key = "prefs_switches") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(ObsidianSurfaceElevated)
+                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                            Text(
+                                                text = "מצב מניעת ספוילרים",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = PlatinumText,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "מסתיר תוצאות וגולים עד שתלחץ לחשיפה (מעולה לדיליי של שידורי IPTV)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateMutedText
+                                            )
+                                        }
+                                        Switch(
+                                            checked = antiSpoilerMode,
+                                            onCheckedChange = onSetAntiSpoilerMode,
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = PlatinumText,
+                                                checkedTrackColor = PitchEmerald
+                                            )
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                            Text(
+                                                text = "העדפת ערוצים ישראליים 🇮🇱",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = PlatinumText,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "מדורג גבוה יותר בבחירת שידור (ספורט 5, ספורט 1-4, ONE)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateMutedText
+                                            )
+                                        }
+                                        Switch(
+                                            checked = preferIsraeliStreams,
+                                            onCheckedChange = onSetPreferIsraeliStreams,
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = PlatinumText,
+                                                checkedTrackColor = ElectricSapphire
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            item(key = "leagues_picker") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(ObsidianSurfaceElevated)
+                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "ליגות ותחרויות במעקב",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = PlatinumText,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FootballDirectory.supportedLeagues.forEach { league ->
+                                            val selected = league.slug in followedLeagues
+                                            SelectableFollowChip(
+                                                label = "${league.nameHe} (${league.countryTag})",
+                                                selected = selected,
+                                                accentColor = PitchEmerald,
+                                                onClick = { onToggleLeague(league.slug) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            item(key = "teams_picker") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(ObsidianSurfaceElevated)
+                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "הקבוצות שלי",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = PlatinumText,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FootballDirectory.popularTeams.forEach { team ->
+                                            val selected = team.idKey in followedTeams
+                                            SelectableFollowChip(
+                                                label = team.nameHe,
+                                                selected = selected,
+                                                accentColor = CinemaGold,
+                                                onClick = { onToggleTeam(team.idKey) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            if (sportsHub.sportsChannels.isEmpty()) {
+                                item {
+                                    FootballEmptyHint(
+                                        title = "לא נמצאו ערוצי ספורט בקטלוג הפעיל",
+                                        subtitle = "בדוק אם קטגוריית הספורט מוסתרת במנהל הקטגוריות."
+                                    )
+                                }
+                            } else {
+                                items(sportsHub.sportsChannels, key = { "ch_${it.uid}" }) { channel ->
+                                    SportsChannelQuickRow(
+                                        channel = channel,
+                                        onClick = {
+                                            onDismiss()
+                                            onPlayChannel(channel, sportsChannelList)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FixtureMatchCard(
+    fixture: FootballFixture,
+    isFollowedTeam: Boolean,
+    hideScore: Boolean,
+    isReminded: Boolean,
+    broadcasterLabel: String? = null,
+    onRevealScore: () -> Unit,
+    onWatch: () -> Unit,
+    onToggleReminder: () -> Unit
+) {
+    val borderColor = when {
+        fixture.isLive -> PitchEmerald.copy(alpha = 0.55f)
+        isFollowedTeam -> CinemaGold.copy(alpha = 0.5f)
+        else -> ObsidianGlassBorder
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(ObsidianSurfaceElevated)
+            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Top status row: Live badge / Kickoff / League tag
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (fixture.isLive) {
+                    LiveBadge()
+                    if (fixture.statusDetail.isNotBlank()) {
+                        Text(
+                            text = fixture.statusDetail,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PitchEmerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else if (fixture.isFinished) {
+                    Text(
+                        text = fixture.statusDetail.ifBlank { "סיום" },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SlateMutedText,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else {
+                    Text(
+                        text = if (fixture.kickoffMs > 0L) formatTimeHm(fixture.kickoffMs) else "בהמשך",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CinemaGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (isFollowedTeam) {
+                    Text(
+                        text = "★ קבוצה שלי",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaGold
+                    )
+                }
+            }
+
+            Text(
+                text = fixture.leagueNameHe,
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateMutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Teams + Score center block
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TeamBadgeColumn(
+                name = fixture.homeTeam,
+                logoUrl = fixture.homeLogo,
+                modifier = Modifier.weight(1f)
+            )
+
+            // Center Score / VS box
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianCanvas)
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp))
+                    .let { base ->
+                        if (hideScore && !fixture.isUpcoming) {
+                            base.luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onRevealScore)
+                        } else base
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                if (fixture.isUpcoming) {
+                    Text(
+                        text = "VS",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SlateMutedText,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else if (hideScore) {
+                    Icon(
+                        imageVector = Icons.Filled.VisibilityOff,
+                        contentDescription = "חשוף תוצאה",
+                        tint = CinemaGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "לחץ לחשיפה",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaGold
+                    )
+                } else {
+                    Text(
+                        text = "${fixture.homeScore} - ${fixture.awayScore}",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (fixture.isLive) PitchEmerald else PlatinumText,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            TeamBadgeColumn(
+                name = fixture.awayTeam,
+                logoUrl = fixture.awayLogo,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (!broadcasterLabel.isNullOrBlank()) {
+            Surface(
+                color = PitchEmerald.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "📺 משודר ב: $broadcasterLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PitchEmerald,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // Bottom actions row: Watch Stream + Reminder (if upcoming)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onWatch,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (fixture.isLive) PitchEmerald else ElectricSapphire,
+                    contentColor = if (fixture.isLive) Color(0xFF04140D) else PlatinumText
+                ),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("fixture_watch_${fixture.eventId}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                val watchLabel = when {
+                    !broadcasterLabel.isNullOrBlank() -> "צפה ב-$broadcasterLabel"
+                    fixture.isLive -> "צפה בשידור חי"
+                    else -> "מצא שידור למשחק"
+                }
+                Text(
+                    text = watchLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (fixture.isUpcoming && fixture.kickoffMs > System.currentTimeMillis()) {
+                Surface(
+                    color = if (isReminded) CinemaGold.copy(alpha = 0.2f) else ObsidianSurfaceHighest,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, if (isReminded) CinemaGold else ObsidianGlassBorder),
+                    modifier = Modifier
+                        .luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onToggleReminder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isReminded) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
+                            contentDescription = "תזכורת למשחק",
+                            tint = if (isReminded) CinemaGold else PlatinumText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isReminded) "מותאם" else "תזכורת",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isReminded) CinemaGold else PlatinumText
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeamBadgeColumn(
+    name: String,
+    logoUrl: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(ObsidianCanvas),
+            contentAlignment = Alignment.Center
+        ) {
+            if (logoUrl.isNotBlank()) {
+                AsyncImage(
+                    model = logoUrl,
+                    contentDescription = name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(5.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.SportsSoccer,
+                    contentDescription = null,
+                    tint = SlateMutedText,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Text(
+            text = name,
+            style = MaterialTheme.typography.labelMedium,
+            color = PlatinumText,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun DayOffsetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = if (selected) ElectricSapphire else ObsidianSurfaceHighest,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, if (selected) ElectricSapphire else ObsidianGlassBorder),
+        modifier = Modifier.luminaInteractive(shape = RoundedCornerShape(10.dp), onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = PlatinumText,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun SelectableFollowChip(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = if (selected) accentColor.copy(alpha = 0.22f) else ObsidianCanvas,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (selected) accentColor else ObsidianGlassBorder),
+        modifier = Modifier.luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) PlatinumText else SlateMutedText,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+    }
+}
+
+/**
+ * Smart Ranked Stream Picker shown when tapping a football match that has multiple candidate
+ * streams in the user's IPTV catalog. Selecting any stream launches the player AND loads all
+ * remaining candidates as 1-tap Backup Streams!
+ */
+@Composable
+fun MatchStreamPickerDialog(
+    resolution: MatchStreamResolution,
+    onSelectChannel: (CachedChannelEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianCanvas.copy(alpha = 0.85f))
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .fillMaxHeight(0.8f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(ObsidianSurface)
+                    .border(1.dp, PitchEmerald.copy(alpha = 0.4f), RoundedCornerShape(22.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ObsidianSurfaceElevated)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SportsSoccer,
+                        contentDescription = null,
+                        tint = PitchEmerald,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${resolution.fixture.homeTeam} נגד ${resolution.fixture.awayTeam}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PlatinumText,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (resolution.exactBroadcasterLabelHe.isNotBlank()) {
+                                "📺 זוהה בלוח השידורים: ${resolution.exactBroadcasterLabelHe} • שאר המקורות כגיבוי"
+                            } else {
+                                "בחר ערוץ לשידור • שאר הערוצים ייטענו כגיבוי בנגן"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (resolution.exactBroadcasterLabelHe.isNotBlank()) PitchEmerald else SlateMutedText,
+                            maxLines = 2
+                        )
+                    }
+                    Surface(
+                        color = ObsidianSurfaceHighest,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("stream_picker_close")
+                            .luminaInteractive(shape = CircleShape, onClick = onDismiss)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "סגור",
+                                tint = PlatinumText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (resolution.candidates.isEmpty()) {
+                        item {
+                            FootballEmptyHint(
+                                title = "לא נמצאו ערוצי ספורט מתאימים ברשימה",
+                                subtitle = "ודא שיש לך פלייליסט פעיל עם ערוצי ספורט לא מוסתרים."
+                            )
+                        }
+                    } else {
+                        items(resolution.candidates, key = { "cand_${it.channel.uid}" }) { cand ->
+                            RankedCandidateRow(
+                                candidate = cand,
+                                onClick = { onSelectChannel(cand.channel) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RankedCandidateRow(
+    candidate: RankedStreamCandidate,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .luminaInteractive(
+                shape = RoundedCornerShape(14.dp),
+                unfocusedBorderColor = if (candidate.isExactEpgMatch) PitchEmerald.copy(alpha = 0.6f) else ObsidianGlassBorder,
+                onClick = onClick
+            )
+            .background(ObsidianSurfaceElevated)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(ObsidianCanvas),
+            contentAlignment = Alignment.Center
+        ) {
+            if (candidate.channel.logoUrl.isNotBlank()) {
+                AsyncImage(
+                    model = candidate.channel.logoUrl,
+                    contentDescription = candidate.channel.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.SportsSoccer,
+                    contentDescription = null,
+                    tint = PitchEmerald,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = candidate.channel.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = PlatinumText,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = candidate.matchReasonHe,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (candidate.isExactEpgMatch) PitchEmerald else SlateMutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (candidate.isIsraeli) {
+                    Text(
+                        text = "🇮🇱",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (candidate.qualityTag.isNotBlank()) {
+                    Surface(
+                        color = ElectricSapphire.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = candidate.qualityTag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricSapphire,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            color = if (candidate.isExactEpgMatch) PitchEmerald else ElectricSapphire,
+            shape = CircleShape,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "נגן ערוץ",
+                    tint = if (candidate.isExactEpgMatch) Color(0xFF04140D) else PlatinumText,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SportsChannelQuickRow(
+    channel: CachedChannelEntity,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .luminaInteractive(shape = RoundedCornerShape(14.dp), onClick = onClick)
+            .background(ObsidianSurfaceElevated)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(ObsidianCanvas),
+            contentAlignment = Alignment.Center
+        ) {
+            if (channel.logoUrl.isNotBlank()) {
+                AsyncImage(
+                    model = channel.logoUrl,
+                    contentDescription = channel.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.SportsSoccer,
+                    contentDescription = null,
+                    tint = PitchEmerald,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = channel.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = PlatinumText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = channel.categoryName,
+                style = MaterialTheme.typography.bodySmall,
+                color = SlateMutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Filled.PlayArrow,
+            contentDescription = "נגן ערוץ",
+            tint = ElectricSapphire,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+private fun FootballEmptyHint(title: String, subtitle: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(ObsidianSurfaceElevated)
+            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = PlatinumText
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = SlateMutedText
+        )
+    }
+}

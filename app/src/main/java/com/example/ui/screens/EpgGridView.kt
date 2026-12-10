@@ -1,0 +1,1141 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import com.example.data.iptv.MatchReminderManager
+import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.ui.components.LiveBadge
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.LuminaFilterPill
+import com.example.ui.components.formatTimeHm
+import com.example.ui.components.formatTimeRangeHm
+import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianGlassBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.SlateMutedText
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+private const val HOURS_BEFORE_NOW = 2
+private const val HOURS_AFTER_NOW = 24
+private const val TOTAL_HOURS = HOURS_BEFORE_NOW + HOURS_AFTER_NOW
+private const val TOTAL_MINUTES = TOTAL_HOURS * 60
+private const val DP_PER_MINUTE = 4.2f
+
+private enum class EpgPresentationMode(val labelHe: String) {
+    CARDS("כרטיסים"),
+    TIMELINE("ציר זמן 24ש")
+}
+
+@Composable
+fun EpgGridView(
+    channels: List<CachedChannelEntity>,
+    epgMap: Map<String, List<CachedEpgEntity>>,
+    scheduledReminderKeys: Set<String> = emptySet(),
+    onPlayChannel: (CachedChannelEntity) -> Unit,
+    onPlayCatchup: (CachedChannelEntity, CachedEpgEntity) -> Unit,
+    onOpenArchive: (CachedChannelEntity) -> Unit,
+    onOpenChannelSchedule: (CachedChannelEntity) -> Unit = {},
+    onLongClickChannel: (CachedChannelEntity) -> Unit = {},
+    onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
+    horizontalPadding: Dp,
+    isTv: Boolean
+) {
+    val nowMs = remember { System.currentTimeMillis() }
+    var presentationMode by remember(isTv) {
+        mutableStateOf(if (isTv) EpgPresentationMode.TIMELINE else EpgPresentationMode.CARDS)
+    }
+    var liveBroadcastsOnly by remember { mutableStateOf(false) }
+
+    val liveChannelsFiltered = remember(channels, epgMap, nowMs) {
+        channels.filter { ch ->
+            val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
+                ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
+                ?: emptyList()
+            channelHasLiveBroadcastNowOrSoon(ch, progs, nowMs)
+        }
+    }
+    val displayedChannels = if (liveBroadcastsOnly) liveChannelsFiltered else channels
+    val halfHourMs = 30L * 60_000L
+    val windowStartMs = remember(nowMs) {
+        val rawStart = nowMs - HOURS_BEFORE_NOW * 3_600_000L
+        (rawStart / halfHourMs) * halfHourMs
+    }
+    val windowEndMs = windowStartMs + TOTAL_MINUTES * 60_000L
+
+    val totalTimelineWidth = (TOTAL_MINUTES * DP_PER_MINUTE).dp
+    val nowOffsetMinutes = ((nowMs - windowStartMs) / 60_000f).coerceIn(0f, TOTAL_MINUTES.toFloat())
+    val nowOffsetDp = (nowOffsetMinutes * DP_PER_MINUTE).dp
+
+    val channelColWidth = if (isTv) 168.dp else 124.dp
+    val rowHeight = if (isTv) 78.dp else 72.dp
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    val totalTimelineWidthPx = remember(totalTimelineWidth, density) {
+        with(density) { totalTimelineWidth.toPx() }
+    }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    val maxScrollPx = (totalTimelineWidthPx - viewportWidthPx.toFloat()).coerceAtLeast(0f)
+
+    val nowScrollTargetPx = remember(nowOffsetDp, density) {
+        with(density) { (nowOffsetDp - 24.dp).coerceAtLeast(0.dp).toPx() }
+    }
+
+    // Single source of truth for synchronized horizontal scrolling across ruler + every LazyColumn row
+    val scrollOffset = remember { Animatable(0f) }
+    var hasInitializedScroll by remember { mutableStateOf(false) }
+    val decaySpec = remember { exponentialDecay<Float>(frictionMultiplier = 1.6f) }
+
+    LaunchedEffect(maxScrollPx) {
+        scrollOffset.updateBounds(lowerBound = 0f, upperBound = maxScrollPx)
+        if (!hasInitializedScroll && viewportWidthPx > 0) {
+            hasInitializedScroll = true
+            scrollOffset.snapTo(nowScrollTargetPx.coerceIn(0f, maxScrollPx))
+        }
+    }
+
+    fun jumpToTimestamp(targetMs: Long) {
+        val targetMin = ((targetMs - windowStartMs) / 60_000f).coerceIn(0f, TOTAL_MINUTES.toFloat())
+        val targetPx = with(density) {
+            ((targetMin * DP_PER_MINUTE).dp - 24.dp).coerceAtLeast(0.dp).toPx()
+        }.coerceIn(0f, maxScrollPx)
+        scope.launch {
+            scrollOffset.animateTo(targetPx, animationSpec = tween(durationMillis = 280))
+        }
+    }
+
+    val timelineDragState = rememberDraggableState { delta ->
+        val next = (scrollOffset.value - delta).coerceIn(0f, maxScrollPx)
+        scope.launch { scrollOffset.snapTo(next) }
+    }
+
+    val eveningTargetMs = remember(nowMs, windowStartMs, windowEndMs) {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 20)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis < nowMs - 2L * 3_600_000L) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+        cal.timeInMillis.coerceIn(windowStartMs, windowEndMs - 3_600_000L)
+    }
+
+    val midnightSlotIndices = remember(windowStartMs) {
+        val slots = TOTAL_MINUTES / 30
+        val set = HashSet<Int>()
+        val cal = Calendar.getInstance()
+        for (slot in 0 until slots) {
+            cal.timeInMillis = windowStartMs + slot * halfHourMs
+            if (cal.get(Calendar.HOUR_OF_DAY) == 0 && cal.get(Calendar.MINUTE) < 30) {
+                set.add(slot)
+            }
+        }
+        set
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = horizontalPadding)
+    ) {
+        // Presentation Switcher (Phone Cards vs 24h Horizontal Timeline) + Live Broadcasts Now Filter
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item(key = "epg_mode_cards") {
+                LuminaFilterPill(
+                    label = EpgPresentationMode.CARDS.labelHe,
+                    selected = presentationMode == EpgPresentationMode.CARDS,
+                    onClick = { presentationMode = EpgPresentationMode.CARDS },
+                    testTag = "epg_mode_cards"
+                )
+            }
+            item(key = "epg_mode_timeline") {
+                LuminaFilterPill(
+                    label = EpgPresentationMode.TIMELINE.labelHe,
+                    selected = presentationMode == EpgPresentationMode.TIMELINE,
+                    onClick = { presentationMode = EpgPresentationMode.TIMELINE },
+                    testTag = "epg_mode_timeline"
+                )
+            }
+            item(key = "epg_filter_live_now") {
+                val liveLabel = if (liveChannelsFiltered.isNotEmpty()) {
+                    "🔴 שידורים ישירים (${liveChannelsFiltered.size})"
+                } else {
+                    "🔴 שידורים ישירים"
+                }
+                LuminaFilterPill(
+                    label = liveLabel,
+                    selected = liveBroadcastsOnly,
+                    onClick = { liveBroadcastsOnly = !liveBroadcastsOnly },
+                    testTag = "epg_filter_live_broadcasts"
+                )
+            }
+        }
+
+        if (presentationMode == EpgPresentationMode.CARDS) {
+            MobileEpgCardsList(
+                channels = displayedChannels,
+                epgMap = epgMap,
+                scheduledReminderKeys = scheduledReminderKeys,
+                nowMs = nowMs,
+                isLiveFilterActive = liveBroadcastsOnly,
+                isTv = isTv,
+                onPlayChannel = onPlayChannel,
+                onOpenChannelSchedule = onOpenChannelSchedule,
+                onLongClickChannel = onLongClickChannel,
+                onToggleReminder = onToggleReminder
+            )
+            return
+        }
+
+        // Quick Time Jump Bar (24-hour navigation)
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item(key = "jump_now") {
+                LuminaFilterPill(
+                    label = "עכשיו (${formatTimeHm(nowMs)})",
+                    selected = true,
+                    onClick = { jumpToTimestamp(nowMs) },
+                    testTag = "epg_quick_now"
+                )
+            }
+            item(key = "jump_plus3") {
+                LuminaFilterPill(
+                    label = "+3 שעות",
+                    selected = false,
+                    onClick = { jumpToTimestamp(nowMs + 3L * 3_600_000L) },
+                    testTag = "epg_quick_plus3"
+                )
+            }
+            item(key = "jump_plus6") {
+                LuminaFilterPill(
+                    label = "+6 שעות",
+                    selected = false,
+                    onClick = { jumpToTimestamp(nowMs + 6L * 3_600_000L) },
+                    testTag = "epg_quick_plus6"
+                )
+            }
+            item(key = "jump_evening") {
+                LuminaFilterPill(
+                    label = "הערב 20:00",
+                    selected = false,
+                    onClick = { jumpToTimestamp(eveningTargetMs) },
+                    testTag = "epg_quick_evening"
+                )
+            }
+            item(key = "jump_plus12") {
+                LuminaFilterPill(
+                    label = "+12 שעות",
+                    selected = false,
+                    onClick = { jumpToTimestamp(nowMs + 12L * 3_600_000L) },
+                    testTag = "epg_quick_plus12"
+                )
+            }
+            item(key = "jump_plus18") {
+                LuminaFilterPill(
+                    label = "+18 שעות",
+                    selected = false,
+                    onClick = { jumpToTimestamp(nowMs + 18L * 3_600_000L) },
+                    testTag = "epg_quick_plus18"
+                )
+            }
+        }
+
+        // Sticky Time Ruler Header Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // "Jump to Now" corner cell
+            Box(
+                modifier = Modifier
+                    .width(channelColWidth)
+                    .fillMaxHeight()
+                    .clickable { jumpToTimestamp(nowMs) }
+                    .padding(horizontal = 10.dp)
+                    .testTag("epg_jump_to_now"),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(LiveCrimson)
+                    )
+                    Text(
+                        text = "לוח מלא • 24ש",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = PlatinumText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Synchronized LTR Time Ruler driven by single scrollOffset
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clipToBounds()
+                        .onSizeChanged { viewportWidthPx = it.width }
+                        .draggable(
+                            state = timelineDragState,
+                            orientation = Orientation.Horizontal,
+                            onDragStopped = { velocity ->
+                                scope.launch {
+                                    scrollOffset.animateDecay(-velocity, decaySpec)
+                                }
+                            }
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(totalTimelineWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer { translationX = -scrollOffset.value }
+                    ) {
+                        val slotCount = TOTAL_MINUTES / 30
+                        for (slot in 0 until slotCount) {
+                            val slotTimeMs = windowStartMs + slot * halfHourMs
+                            val xDp = (slot * 30 * DP_PER_MINUTE).dp
+                            val isMidnight = slot in midnightSlotIndices
+                            Row(
+                                modifier = Modifier
+                                    .absoluteOffset(x = xDp)
+                                    .width((30 * DP_PER_MINUTE).dp)
+                                    .fillMaxHeight(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (isMidnight) 2.dp else 1.dp)
+                                        .fillMaxHeight(if (isMidnight) 0.85f else 0.55f)
+                                        .background(if (isMidnight) CinemaGold else ObsidianGlassBorder)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (isMidnight) {
+                                        "${formatDayShortHe(slotTimeMs, nowMs)} 00:00"
+                                    } else {
+                                        formatTimeHm(slotTimeMs)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (isMidnight) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (isMidnight) CinemaGold else SlateMutedText,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        // Glowing red "Now" marker on ruler
+                        Box(
+                            modifier = Modifier
+                                .absoluteOffset(x = nowOffsetDp)
+                                .width(2.dp)
+                                .fillMaxHeight()
+                                .background(LiveCrimson)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Scrollable Channel Rows
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = 6.dp,
+                bottom = if (isTv) 48.dp else 96.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(displayedChannels, key = { "epg_grid_${it.uid}" }) { channel ->
+                val programs = remember(epgMap, channel.epgChannelId, channel.streamId, windowStartMs, windowEndMs) {
+                    val raw = epgMap[channel.streamId]?.takeIf { it.isNotEmpty() }
+                        ?: epgMap[channel.epgChannelId]?.takeIf { channel.epgChannelId.isNotBlank() && it.isNotEmpty() }
+                        ?: emptyList()
+                    raw.filter { it.endTimeMs > windowStartMs && it.startTimeMs < windowEndMs }
+                        .sortedBy { it.startTimeMs }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(rowHeight)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianSurface)
+                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Sticky Channel Info Cell (tap opens full-day schedule, long-press opens Quick Menu!)
+                    Row(
+                        modifier = Modifier
+                            .width(channelColWidth)
+                            .fillMaxHeight()
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(10.dp),
+                                tvScale = 1.02f,
+                                onClick = { onOpenChannelSchedule(channel) },
+                                onLongClick = { onLongClickChannel(channel) }
+                            )
+                            .background(ObsidianSurfaceElevated.copy(alpha = 0.65f))
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("epg_channel_cell_${channel.streamId}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ObsidianSurface)
+                                .clickable { onPlayChannel(channel) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (channel.logoUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = channel.logoUrl,
+                                    contentDescription = channel.name,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(3.dp)
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Filled.LiveTv,
+                                    contentDescription = null,
+                                    tint = ElectricSapphire,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = channel.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PlatinumText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Surface(
+                                    color = ElectricSapphire.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(5.dp),
+                                    modifier = Modifier.clickable { onOpenChannelSchedule(channel) }
+                                ) {
+                                    Text(
+                                        text = "לוח ▾",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ElectricSapphire,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                                if (channel.tvArchive) {
+                                    Surface(
+                                        color = CinemaGold.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(5.dp),
+                                        modifier = Modifier.clickable { onOpenArchive(channel) }
+                                    ) {
+                                        Text(
+                                            text = "↺",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CinemaGold,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Synchronized Horizontal Timeline Programs — pixel-locked via graphicsLayer
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clipToBounds()
+                                .draggable(
+                                    state = timelineDragState,
+                                    orientation = Orientation.Horizontal,
+                                    onDragStopped = { velocity ->
+                                        scope.launch {
+                                            scrollOffset.animateDecay(-velocity, decaySpec)
+                                        }
+                                    }
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(totalTimelineWidth)
+                                    .fillMaxHeight()
+                                    .graphicsLayer { translationX = -scrollOffset.value }
+                            ) {
+                                if (programs.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .absoluteOffset(x = (nowOffsetDp - 12.dp).coerceAtLeast(0.dp))
+                                            .width(260.dp)
+                                            .fillMaxHeight()
+                                            .padding(4.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(ObsidianSurfaceElevated.copy(alpha = 0.5f))
+                                            .clickable { onPlayChannel(channel) }
+                                            .padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                            Text(
+                                                text = "אין לוח שידורים — לחץ לצפייה ישירה",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateMutedText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    programs.forEach { prog ->
+                                        val clampedStart = prog.startTimeMs.coerceAtLeast(windowStartMs)
+                                        val clampedEnd = prog.endTimeMs.coerceAtMost(windowEndMs)
+                                        val startMin = (clampedStart - windowStartMs) / 60_000f
+                                        val durMin = ((clampedEnd - clampedStart) / 60_000f).coerceAtLeast(12f)
+                                        val offsetX = (startMin * DP_PER_MINUTE).dp
+                                        val blockW = (durMin * DP_PER_MINUTE).dp
+
+                                        val isNow = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
+                                        val isPast = prog.endTimeMs <= nowMs
+                                        val isFuture = prog.startTimeMs > nowMs
+                                        val isCatchupAvailable = isPast && channel.tvArchive
+                                        val remKey = MatchReminderManager.reminderKey(channel.streamId, prog.startTimeMs)
+                                        val isReminded = isFuture && remKey in scheduledReminderKeys
+
+                                        // CRITICAL: position using absoluteOffset in LTR first,
+                                        // then switch to RTL ONLY for the inner Hebrew text layout!
+                                        Box(
+                                            modifier = Modifier
+                                                .absoluteOffset(x = offsetX)
+                                                .width(blockW)
+                                                .fillMaxHeight()
+                                                .padding(horizontal = 2.dp, vertical = 4.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    when {
+                                                        isNow -> ElectricSapphire.copy(alpha = 0.24f)
+                                                        isReminded -> CinemaGold.copy(alpha = 0.18f)
+                                                        isCatchupAvailable -> CinemaGold.copy(alpha = 0.12f)
+                                                        isPast -> ObsidianSurfaceElevated.copy(alpha = 0.45f)
+                                                        else -> ObsidianSurfaceElevated
+                                                    }
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = when {
+                                                        isNow -> ElectricSapphire.copy(alpha = 0.78f)
+                                                        isReminded -> CinemaGold
+                                                        isCatchupAvailable -> CinemaGold.copy(alpha = 0.45f)
+                                                        else -> ObsidianGlassBorder
+                                                    },
+                                                    shape = RoundedCornerShape(8.dp)
+                                                )
+                                                .clickable {
+                                                    when {
+                                                        isCatchupAvailable -> onPlayCatchup(channel, prog)
+                                                        isFuture -> onToggleReminder(channel, prog)
+                                                        else -> onPlayChannel(channel)
+                                                    }
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        ) {
+                                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                                Column(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    verticalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = prog.title,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = if (isPast && !isCatchupAvailable) {
+                                                            SlateMutedText
+                                                        } else {
+                                                            PlatinumText
+                                                        },
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = formatTimeRangeHm(prog.startTimeMs, prog.endTimeMs),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (isNow) ElectricSapphire else SlateMutedText,
+                                                            maxLines = 1
+                                                        )
+                                                        if (isNow) {
+                                                            Surface(
+                                                                color = LiveCrimson.copy(alpha = 0.24f),
+                                                                shape = RoundedCornerShape(4.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "משודר",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = LiveCrimson,
+                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                                )
+                                                            }
+                                                        } else if (isCatchupAvailable) {
+                                                            Surface(
+                                                                color = CinemaGold.copy(alpha = 0.2f),
+                                                                shape = RoundedCornerShape(4.dp)
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        Icons.Filled.History,
+                                                                        contentDescription = null,
+                                                                        tint = CinemaGold,
+                                                                        modifier = Modifier.size(11.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "ארכיון",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = CinemaGold
+                                                                    )
+                                                                }
+                                                            }
+                                                        } else if (isReminded) {
+                                                            Surface(
+                                                                color = CinemaGold.copy(alpha = 0.22f),
+                                                                shape = RoundedCornerShape(4.dp)
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        Icons.Filled.NotificationsActive,
+                                                                        contentDescription = "תזכורת פעילה",
+                                                                        tint = CinemaGold,
+                                                                        modifier = Modifier.size(11.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "תזכורת",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = CinemaGold
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Glowing Red "Now" Line across every channel row
+                                Box(
+                                    modifier = Modifier
+                                        .absoluteOffset(x = nowOffsetDp)
+                                        .width(2.dp)
+                                        .fillMaxHeight()
+                                        .background(LiveCrimson)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-day vertical schedule dialog for any single channel:
+ * shows every loaded program chronologically with exact day + date + hour, live progress bar,
+ * catch-up replay for past programs, and 1-tap reminder toggle for upcoming programs.
+ */
+@Composable
+fun ChannelScheduleDialog(
+    channel: CachedChannelEntity,
+    programs: List<CachedEpgEntity>,
+    scheduledReminderKeys: Set<String>,
+    onPlayLive: () -> Unit,
+    onPlayCatchup: (CachedEpgEntity) -> Unit,
+    onToggleReminder: (CachedEpgEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isTv = LocalIsTvMode.current
+    val nowMs = remember { System.currentTimeMillis() }
+    val allSorted = remember(programs) { programs.sortedBy { it.startTimeMs } }
+    val liveOnlyList = remember(allSorted, channel) {
+        allSorted.filter { isLiveBroadcastProgram(it, channel) }
+    }
+    var filterLiveOnly by remember(channel.streamId) { mutableStateOf(false) }
+    val sortedPrograms = if (filterLiveOnly && liveOnlyList.isNotEmpty()) liveOnlyList else allSorted
+    val currentIndex = remember(sortedPrograms, nowMs) {
+        val liveIdx = sortedPrograms.indexOfFirst { it.startTimeMs <= nowMs && it.endTimeMs > nowMs }
+        if (liveIdx >= 0) liveIdx else sortedPrograms.indexOfFirst { it.startTimeMs >= nowMs }.coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(currentIndex, sortedPrograms.size, filterLiveOnly) {
+        if (sortedPrograms.isNotEmpty() && currentIndex in sortedPrograms.indices) {
+            listState.scrollToItem((currentIndex - 1).coerceAtLeast(0))
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = ObsidianCanvas,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier
+                .fillMaxWidth(if (isTv) 0.72f else 0.94f)
+                .heightIn(max = if (isTv) 620.dp else 660.dp)
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .testTag("channel_schedule_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(if (isTv) 20.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ObsidianSurfaceElevated)
+                            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (channel.logoUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = channel.logoUrl,
+                                contentDescription = channel.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(5.dp)
+                            )
+                        } else {
+                            Icon(
+                                Icons.Filled.LiveTv,
+                                contentDescription = null,
+                                tint = ElectricSapphire,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = channel.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = PlatinumText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (sortedPrograms.isNotEmpty()) {
+                                "לוח שידורים מלא • ${sortedPrograms.size} תוכניות"
+                            } else {
+                                "אין לוח שידורים זמין לערוץ זה"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMutedText
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("close_channel_schedule_button")
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "סגור", tint = SlateMutedText)
+                    }
+                }
+
+                // Direct Play Live button + Optional Live Broadcasts filter
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onPlayLive()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ElectricSapphire,
+                            contentColor = PlatinumText
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("schedule_play_live_button")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("צפה עכשיו בשידור חי", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (liveOnlyList.isNotEmpty()) {
+                        LuminaFilterPill(
+                            label = "🔴 ישירים (${liveOnlyList.size})",
+                            selected = filterLiveOnly,
+                            onClick = { filterLiveOnly = !filterLiveOnly },
+                            testTag = "schedule_filter_live_only"
+                        )
+                    }
+                }
+
+                // Program List
+                if (sortedPrograms.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.CalendarMonth,
+                                contentDescription = null,
+                                tint = SlateMutedText,
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Text(
+                                text = "לא נמצאו תוכניות ללוח השידורים של ערוץ זה כרגע.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SlateMutedText
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            items = sortedPrograms,
+                            key = { "sched_${it.channelEpgId}_${it.startTimeMs}" }
+                        ) { prog ->
+                            val isNow = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
+                            val isPast = prog.endTimeMs <= nowMs
+                            val isFuture = prog.startTimeMs > nowMs
+                            val canCatchup = isPast && channel.tvArchive
+                            val remKey = MatchReminderManager.reminderKey(channel.streamId, prog.startTimeMs)
+                            val isReminded = isFuture && remKey in scheduledReminderKeys
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .luminaInteractive(
+                                        shape = RoundedCornerShape(14.dp),
+                                        tvScale = 1.02f,
+                                        unfocusedBorderColor = if (isNow) ElectricSapphire.copy(alpha = 0.7f) else ObsidianGlassBorder,
+                                        onClick = {
+                                            when {
+                                                isNow -> {
+                                                    onDismiss()
+                                                    onPlayLive()
+                                                }
+                                                canCatchup -> {
+                                                    onDismiss()
+                                                    onPlayCatchup(prog)
+                                                }
+                                                isFuture -> onToggleReminder(prog)
+                                            }
+                                        }
+                                    )
+                                    .background(
+                                        when {
+                                            isNow -> ElectricSapphire.copy(alpha = 0.16f)
+                                            isPast -> ObsidianSurface.copy(alpha = 0.65f)
+                                            else -> ObsidianSurfaceElevated
+                                        }
+                                    )
+                                    .padding(horizontal = if (isTv) 16.dp else 12.dp, vertical = if (isTv) 12.dp else 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "${formatDayAndDateHe(prog.startTimeMs, nowMs)} • ${formatTimeRangeHm(prog.startTimeMs, prog.endTimeMs)}",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (isNow) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isNow) ElectricSapphire else CinemaGold
+                                        )
+                                        if (isNow) {
+                                            LiveBadge()
+                                        }
+                                    }
+
+                                    if (canCatchup) {
+                                        Surface(
+                                            color = CinemaGold.copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.History,
+                                                    contentDescription = "נגן מהארכיון",
+                                                    tint = CinemaGold,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "ארכיון",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CinemaGold
+                                                )
+                                            }
+                                        }
+                                    } else if (isFuture) {
+                                        Surface(
+                                            color = if (isReminded) CinemaGold.copy(alpha = 0.22f) else ObsidianSurface,
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    if (isReminded) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                                    contentDescription = "תזכורת",
+                                                    tint = if (isReminded) CinemaGold else SlateMutedText,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = if (isReminded) "תזכורת פעילה" else "תזכורת",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isReminded) CinemaGold else SlateMutedText
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = prog.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (isPast && !canCatchup) SlateMutedText else PlatinumText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                if (prog.description.isNotBlank()) {
+                                    Text(
+                                        text = prog.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateMutedText,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (isNow) {
+                                    val span = (prog.endTimeMs - prog.startTimeMs).coerceAtLeast(1L)
+                                    val progress = ((nowMs - prog.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .clip(RoundedCornerShape(2.dp)),
+                                        color = LiveCrimson,
+                                        trackColor = ObsidianSurface,
+                                        strokeCap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatDayShortHe(epochMs: Long, nowMs: Long): String {
+    val targetCal = Calendar.getInstance().apply { timeInMillis = epochMs }
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val diffDays = dayIndex(targetCal) - dayIndex(nowCal)
+    return when (diffDays) {
+        -1 -> "אתמול"
+        0 -> "היום"
+        1 -> "מחר"
+        else -> SimpleDateFormat("dd/MM", Locale.getDefault()).format(Date(epochMs))
+    }
+}
+
+internal fun formatDayAndDateHe(epochMs: Long, nowMs: Long): String {
+    val dateStr = SimpleDateFormat("dd/MM", Locale.getDefault()).format(Date(epochMs))
+    val targetCal = Calendar.getInstance().apply { timeInMillis = epochMs }
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val diffDays = dayIndex(targetCal) - dayIndex(nowCal)
+    val label = when (diffDays) {
+        -1 -> "אתמול"
+        0 -> "היום"
+        1 -> "מחר"
+        else -> SimpleDateFormat("EEE", Locale("he", "IL")).format(Date(epochMs))
+    }
+    return "$label ($dateStr)"
+}
+
+private fun dayIndex(cal: Calendar): Int {
+    return cal.get(Calendar.YEAR) * 366 + cal.get(Calendar.DAY_OF_YEAR)
+}

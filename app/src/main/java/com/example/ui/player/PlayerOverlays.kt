@@ -1,0 +1,925 @@
+package com.example.ui.player
+
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import coil.compose.AsyncImage
+import com.example.data.cloud.MediaContentType
+import com.example.data.local.CachedChannelEntity
+import com.example.ui.components.LiveBadge
+import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.LuminaFilterPill
+import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.ObsidianGlassBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PlatinumText
+import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.NextEpisodeInfo
+import com.example.viewmodel.favoriteCompositeKey
+import kotlinx.coroutines.flow.first
+import java.util.Locale
+import kotlin.math.roundToInt
+
+internal data class StreamQualityInfo(
+    val width: Int = 0,
+    val height: Int = 0,
+    val frameRate: Float = 0f,
+    val audioChannels: Int = 0
+) {
+    val resolutionBadge: String?
+        get() = when {
+            height >= 2000 || width >= 3800 -> "4K"
+            height >= 1000 -> "FHD"
+            height >= 700 -> "HD"
+            height > 0 -> "SD"
+            else -> null
+        }
+
+    val fpsBadge: String?
+        get() = if (frameRate >= 48f) "${frameRate.roundToInt()}fps" else null
+
+    val audioBadge: String?
+        get() = when {
+            audioChannels >= 6 -> "5.1"
+            audioChannels == 2 -> "Stereo"
+            else -> null
+        }
+}
+
+internal sealed interface GestureHudState {
+    data object None : GestureHudState
+    data class Brightness(val fraction: Float) : GestureHudState
+    data class Volume(val fraction: Float) : GestureHudState
+    data class SeekDelta(val deltaSeconds: Int) : GestureHudState
+}
+
+internal data class SelectableTrack(
+    val label: String,
+    val group: Tracks.Group,
+    val trackIndex: Int,
+    val isSelected: Boolean
+)
+
+private enum class QuickZapFilter(val label: String) {
+    CONTEXT("הקטגוריה"),
+    FAVORITES("מועדפים"),
+    ALL("הכל")
+}
+
+@Composable
+internal fun PlayerHudIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color = PlatinumText,
+    size: Dp = 48.dp,
+    testTag: String? = null,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .size(size)
+            .luminaInteractive(
+                shape = CircleShape,
+                tvScale = 1.12f,
+                unfocusedBorderColor = ObsidianGlassBorder.copy(alpha = 0.8f),
+                onClick = onClick
+            )
+            .background(ObsidianSurface.copy(alpha = 0.72f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+internal fun StreamQualityBadgeRow(
+    quality: StreamQualityInfo,
+    sleepTimerRemainingSec: Int?,
+    isCatchup: Boolean
+) {
+    val badges = buildList {
+        if (isCatchup) add("ארכיון" to CinemaGold)
+        quality.resolutionBadge?.let {
+            add(it to if (it == "4K") CinemaGold else ElectricSapphire)
+        }
+        quality.fpsBadge?.let { add(it to PlatinumText) }
+        quality.audioBadge?.let { add(it to SlateMutedText) }
+        if (sleepTimerRemainingSec != null && sleepTimerRemainingSec > 0) {
+            val mins = ((sleepTimerRemainingSec + 59) / 60).coerceAtLeast(1)
+            add("שינה ${mins}ד׳" to CinemaGold)
+        }
+    }
+    if (badges.isEmpty()) return
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        badges.forEach { (label, tint) ->
+            Surface(
+                color = ObsidianSurfaceElevated.copy(alpha = 0.84f),
+                shape = RoundedCornerShape(6.dp),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    tint.copy(alpha = 0.45f)
+                )
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = tint,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GestureHudOverlay(
+    state: GestureHudState,
+    modifier: Modifier = Modifier
+) {
+    if (state is GestureHudState.None) return
+
+    Surface(
+        color = ObsidianSurface.copy(alpha = 0.9f),
+        shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder),
+        modifier = modifier
+    ) {
+        when (state) {
+            is GestureHudState.Brightness -> {
+                val pct = (state.fraction * 100f).roundToInt().coerceIn(0, 100)
+                Column(
+                    modifier = Modifier
+                        .width(176.dp)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Brightness6,
+                            contentDescription = "בהירות",
+                            tint = CinemaGold,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = "בהירות $pct%",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { state.fraction.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = CinemaGold,
+                        trackColor = ObsidianSurfaceElevated
+                    )
+                }
+            }
+            is GestureHudState.Volume -> {
+                val pct = (state.fraction * 100f).roundToInt().coerceIn(0, 100)
+                Column(
+                    modifier = Modifier
+                        .width(176.dp)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "עוצמת שמע",
+                            tint = ElectricSapphire,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = "שמע $pct%",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PlatinumText
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { state.fraction.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = ElectricSapphire,
+                        trackColor = ObsidianSurfaceElevated
+                    )
+                }
+            }
+            is GestureHudState.SeekDelta -> {
+                val forward = state.deltaSeconds > 0
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (forward) Icons.Filled.Forward10 else Icons.Filled.Replay10,
+                        contentDescription = null,
+                        tint = PlatinumText,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Text(
+                        text = if (forward) "+${state.deltaSeconds} שניות" else "${state.deltaSeconds} שניות",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PlatinumText
+                    )
+                }
+            }
+            GestureHudState.None -> Unit
+        }
+    }
+}
+
+@Composable
+internal fun SmartQuickZapDrawer(
+    activeChannelId: String,
+    contextChannels: List<CachedChannelEntity>,
+    allChannels: List<CachedChannelEntity>,
+    favoriteKeys: Set<String>,
+    favoriteChannelOrder: List<String> = emptyList(),
+    findNowNext: (String) -> EpgNowNext,
+    onSelectChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
+    onClose: () -> Unit
+) {
+    val isTv = LocalIsTvMode.current
+    val hasDistinctContext = contextChannels.isNotEmpty() && contextChannels.size < allChannels.size
+    var activeFilter by remember(hasDistinctContext) {
+        mutableStateOf(if (hasDistinctContext) QuickZapFilter.CONTEXT else QuickZapFilter.ALL)
+    }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val favoriteChannels = remember(allChannels, favoriteKeys, favoriteChannelOrder) {
+        com.example.ui.components.sortChannelsByFavoriteOrder(
+            allChannels.filter {
+                favoriteCompositeKey(MediaContentType.LIVE, it.streamId) in favoriteKeys
+            },
+            favoriteChannelOrder
+        )
+    }
+
+    val baseList = remember(activeFilter, contextChannels, favoriteChannels, allChannels) {
+        when (activeFilter) {
+            QuickZapFilter.CONTEXT -> contextChannels.ifEmpty { allChannels }
+            QuickZapFilter.FAVORITES -> favoriteChannels
+            QuickZapFilter.ALL -> allChannels
+        }
+    }
+
+    val displayedChannels = remember(baseList, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) baseList
+        else {
+            val expanded = com.example.data.iptv.IsraeliChannelDictionary.expandSearchTerms(q)
+            if (expanded.isEmpty()) {
+                val lower = q.lowercase()
+                baseList.filter { it.name.lowercase().contains(lower) || it.categoryName.lowercase().contains(lower) }
+            } else {
+                baseList.filter {
+                    com.example.data.iptv.IsraeliChannelDictionary.matchesSearch(it.name, it.name, it.categoryName, expanded)
+                }
+            }
+        }
+    }
+
+    val currentChannelIndex = remember(displayedChannels, activeChannelId) {
+        displayedChannels.indexOfFirst { it.streamId == activeChannelId }
+    }
+
+    val drawerListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (currentChannelIndex - 3).coerceAtLeast(0)
+    )
+    val activeChannelFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(activeFilter, currentChannelIndex, displayedChannels.size) {
+        if (currentChannelIndex >= 0 && displayedChannels.isNotEmpty()) {
+            val layoutInfo = snapshotFlow { drawerListState.layoutInfo }
+                .first {
+                    it.visibleItemsInfo.isNotEmpty() &&
+                        (it.viewportEndOffset - it.viewportStartOffset) > 0
+                }
+            val viewportHeight = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+            val avgItemHeight = layoutInfo.visibleItemsInfo
+                .firstOrNull()?.size
+                ?.let { it + layoutInfo.mainAxisItemSpacing }
+                ?: 0
+            if (viewportHeight > 0 && avgItemHeight > 0) {
+                val desiredTopPx =
+                    currentChannelIndex * avgItemHeight - (viewportHeight - avgItemHeight) / 2
+                if (desiredTopPx <= 0) {
+                    drawerListState.scrollToItem(0, 0)
+                } else {
+                    val topIndex = (desiredTopPx / avgItemHeight).coerceIn(0, displayedChannels.lastIndex)
+                    val topOffset = (desiredTopPx % avgItemHeight).coerceAtLeast(0)
+                    drawerListState.scrollToItem(topIndex, topOffset)
+                }
+            }
+            if (isTv) {
+                withFrameNanos { }
+                runCatching { activeChannelFocusRequester.requestFocus() }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(if (isTv) 400.dp else 330.dp)
+            .background(ObsidianSurface.copy(alpha = 0.95f))
+            .border(1.dp, ObsidianGlassBorder)
+            .safeDrawingPadding()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "זפזופ מהיר (${displayedChannels.size})",
+                style = MaterialTheme.typography.titleLarge,
+                color = PlatinumText
+            )
+            PlayerHudIconButton(
+                icon = Icons.Filled.Close,
+                contentDescription = "סגור מגירת ערוצים",
+                onClick = onClose,
+                testTag = "quick_zap_close_button"
+            )
+        }
+
+        // Smart Filter Pills: Category / Favorites / All
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (hasDistinctContext) {
+                LuminaFilterPill(
+                    label = QuickZapFilter.CONTEXT.label,
+                    selected = activeFilter == QuickZapFilter.CONTEXT,
+                    onClick = { activeFilter = QuickZapFilter.CONTEXT },
+                    testTag = "quick_zap_filter_context"
+                )
+            }
+            LuminaFilterPill(
+                label = "${QuickZapFilter.FAVORITES.label} (${favoriteChannels.size})",
+                selected = activeFilter == QuickZapFilter.FAVORITES,
+                onClick = { activeFilter = QuickZapFilter.FAVORITES },
+                testTag = "quick_zap_filter_favorites"
+            )
+            LuminaFilterPill(
+                label = QuickZapFilter.ALL.label,
+                selected = activeFilter == QuickZapFilter.ALL,
+                onClick = { activeFilter = QuickZapFilter.ALL },
+                testTag = "quick_zap_filter_all"
+            )
+        }
+
+        // Inline Quick Search
+        if (!isTv) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("חיפוש ערוץ מהיר...", color = SlateMutedText) },
+                leadingIcon = {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = SlateMutedText, modifier = Modifier.size(18.dp))
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "נקה", tint = SlateMutedText, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = ElectricSapphire,
+                    unfocusedBorderColor = ObsidianGlassBorder,
+                    focusedContainerColor = ObsidianSurfaceElevated,
+                    unfocusedContainerColor = ObsidianSurfaceElevated,
+                    focusedTextColor = PlatinumText,
+                    unfocusedTextColor = PlatinumText
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_zap_search_input")
+            )
+        }
+
+        if (displayedChannels.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (activeFilter == QuickZapFilter.FAVORITES) {
+                        "אין עדיין ערוצים במועדפים."
+                    } else {
+                        "לא נמצאו ערוצים תואמים."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMutedText
+                )
+            }
+        } else {
+            LazyColumn(
+                state = drawerListState,
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
+                items(displayedChannels, key = { "zap_${it.uid}" }) { ch ->
+                    val isCurrent = ch.streamId == activeChannelId
+                    val nowTitle = findNowNext(ch.streamId).current?.title
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (isCurrent) Modifier.focusRequester(activeChannelFocusRequester)
+                                else Modifier
+                            )
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(14.dp),
+                                tvScale = 1.03f,
+                                unfocusedBorderColor = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    ObsidianGlassBorder
+                                },
+                                onClick = {
+                                    onSelectChannel(ch, baseList)
+                                    onClose()
+                                }
+                            )
+                            .background(
+                                if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                                else ObsidianSurfaceElevated
+                            )
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ObsidianSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (ch.logoUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = ch.logoUrl,
+                                    contentDescription = ch.name,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp)
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Filled.LiveTv,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${ch.number}. ${ch.name}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PlatinumText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = nowTitle ?: ch.categoryName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isCurrent) {
+                            LiveBadge()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SleepTimerDialog(
+    remainingSeconds: Int?,
+    onSelectMinutes: (Int?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(null to "כבוי", 15 to "15 דקות", 30 to "30 דקות", 45 to "45 דקות", 60 to "60 דקות", 90 to "90 דקות")
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 380.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Filled.Bedtime, contentDescription = null, tint = CinemaGold)
+                Column {
+                    Text(
+                        text = "טיימר שינה",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = PlatinumText
+                    )
+                    if (remainingSeconds != null && remainingSeconds > 0) {
+                        val m = remainingSeconds / 60
+                        val s = remainingSeconds % 60
+                        Text(
+                            text = String.format(Locale.US, "נותרו %02d:%02d לסגירת הנגן", m, s),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CinemaGold
+                        )
+                    } else {
+                        Text(
+                            text = "הנגן ייעצר וייסגר אוטומטית בתום הזמן",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMutedText
+                        )
+                    }
+                }
+            }
+
+            options.forEach { (minutes, label) ->
+                val isSelected = if (minutes == null) {
+                    remainingSeconds == null
+                } else {
+                    remainingSeconds != null && ((remainingSeconds + 59) / 60) == minutes
+                }
+                TrackOptionRow(
+                    label = label,
+                    selected = isSelected,
+                    onClick = {
+                        onSelectMinutes(minutes)
+                        onDismiss()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NextEpisodeCountdownCard(
+    nextEpisode: NextEpisodeInfo,
+    secondsRemaining: Int,
+    onPlayNow: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = ObsidianSurface.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, ElectricSapphire.copy(alpha = 0.6f)),
+        modifier = modifier
+            .widthIn(max = 360.dp)
+            .fillMaxWidth(0.9f)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "הפרק הבא בעוד $secondsRemaining שניות",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = CinemaGold
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("next_episode_cancel_icon")
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "בטל", tint = SlateMutedText)
+                }
+            }
+
+            Text(
+                text = "עונה ${nextEpisode.episode.seasonNum} • פרק ${nextEpisode.episode.episodeNum} — ${nextEpisode.episode.title}",
+                style = MaterialTheme.typography.titleSmall,
+                color = PlatinumText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            LinearProgressIndicator(
+                progress = { ((10 - secondsRemaining) / 10f).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = ElectricSapphire,
+                trackColor = ObsidianSurfaceElevated
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onPlayNow,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricSapphire,
+                        contentColor = PlatinumText
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .testTag("next_episode_play_now")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("נגן עכשיו")
+                }
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .height(46.dp)
+                        .testTag("next_episode_dismiss")
+                ) {
+                    Text("ביטול")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun TracksSelectionDialog(
+    player: ExoPlayer,
+    onDismiss: () -> Unit
+) {
+    val tracks = player.currentTracks
+    val audioTracks = remember(tracks) { extractTracks(tracks, C.TRACK_TYPE_AUDIO) }
+    val subtitleTracks = remember(tracks) { extractTracks(tracks, C.TRACK_TYPE_TEXT) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(ObsidianSurface)
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "שמע וכתוביות",
+                style = MaterialTheme.typography.headlineSmall,
+                color = PlatinumText
+            )
+
+            Text(
+                text = "פסי קול (${audioTracks.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            if (audioTracks.isEmpty()) {
+                Text(
+                    text = "ברירת מחדל של השידור",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateMutedText
+                )
+            } else {
+                audioTracks.forEach { tr ->
+                    TrackOptionRow(
+                        label = tr.label,
+                        selected = tr.isSelected,
+                        onClick = {
+                            player.trackSelectionParameters = player.trackSelectionParameters
+                                .buildUpon()
+                                .setOverrideForType(
+                                    TrackSelectionOverride(tr.group.mediaTrackGroup, tr.trackIndex)
+                                )
+                                .build()
+                            onDismiss()
+                        }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "כתוביות (${subtitleTracks.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            TrackOptionRow(
+                label = "כבוי (ללא כתוביות)",
+                selected = subtitleTracks.none { it.isSelected },
+                onClick = {
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                    onDismiss()
+                }
+            )
+
+            subtitleTracks.forEach { tr ->
+                TrackOptionRow(
+                    label = tr.label,
+                    selected = tr.isSelected,
+                    onClick = {
+                        player.trackSelectionParameters = player.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(
+                                TrackSelectionOverride(tr.group.mediaTrackGroup, tr.trackIndex)
+                            )
+                            .build()
+                        onDismiss()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TrackOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .luminaInteractive(
+                shape = RoundedCornerShape(12.dp),
+                unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.primary else ObsidianGlassBorder,
+                onClick = onClick
+            )
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else ObsidianSurfaceElevated)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = PlatinumText)
+        if (selected) {
+            Text("פעיל", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun extractTracks(tracks: Tracks, trackType: Int): List<SelectableTrack> {
+    val result = mutableListOf<SelectableTrack>()
+    for (group in tracks.groups) {
+        if (group.type != trackType) continue
+        for (i in 0 until group.length) {
+            val fmt = group.getTrackFormat(i)
+            val lang = fmt.language?.let { Locale(it).displayLanguage }?.takeIf { it.isNotBlank() }
+            val name = listOfNotNull(fmt.label, lang)
+                .distinct()
+                .joinToString(" • ")
+                .ifBlank { "מסלול ${result.size + 1}" }
+            result.add(
+                SelectableTrack(
+                    label = name,
+                    group = group,
+                    trackIndex = i,
+                    isSelected = group.isTrackSelected(i)
+                )
+            )
+        }
+    }
+    return result
+}
+
+internal fun formatDurationMs(ms: Long): String {
+    if (ms <= 0L) return "00:00"
+    val totalSec = ms / 1000L
+    val hours = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+    } else {
+        String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
+}
