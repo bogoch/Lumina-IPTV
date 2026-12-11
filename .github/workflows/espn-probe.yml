@@ -56,12 +56,12 @@ jobs:
                           ctx=l[max(0,i-2):i+3]
                           print("   ", ch, [(x[0].astimezone(IL).strftime("%a %d %H:%M"), x[1].astimezone(IL).strftime("%H:%M"), x[2]) for x in ctx]); break
                       if prev is None or b>prev: prev=b
-              # what's on now for sport channels
+              n=0
               for ch,l in progs.items():
-                  if re.search(r"sport|ספורט|one|5", ch, re.I):
-                      cur=[(a.astimezone(IL).strftime("%d %H:%M"),b.astimezone(IL).strftime("%H:%M"),t) for a,b,t in l if a<=now<b]
-                      first=min(a for a,b,t in l).astimezone(IL).strftime("%d %H:%M"); last=max(b for a,b,t in l).astimezone(IL).strftime("%d %H:%M")
-                      print("   NOW", ch, cur[:2], "range", first, last)
-                      break
+                  if n>=4: break
+                  if not re.search(r"sport|12|13|kan|11", ch, re.I): continue
+                  n+=1
+                  def at(t): return [x[2] for x in l if x[0]<=t<x[1]][:1]
+                  print("   NOW", ch, "now:", at(now), "+24h:", at(now+dt.timedelta(hours=24)), "-24h:", at(now-dt.timedelta(hours=24)), "range", min(a for a,b,t in l).astimezone(IL).strftime("%d %H:%M"), max(b for a,b,t in l).astimezone(IL).strftime("%d %H:%M"))
           PY
           python3 a.py 2>&1 | head -80
