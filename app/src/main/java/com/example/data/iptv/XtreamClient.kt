@@ -6,10 +6,10 @@ import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -72,17 +72,29 @@ class XtreamClient(
             return "$base/timeshift/${username.trim()}/${password.trim()}/$safeDuration/$startFormatted/$streamId.ts"
         }
 
+        private val CATEGORY_KEYS = setOf("category_id", "category_name")
+        private val LIVE_KEYS = setOf(
+            "stream_id", "name", "category_id", "stream_icon", "epg_channel_id",
+            "num", "tv_archive", "tv_archive_duration"
+        )
+        private val VOD_KEYS = setOf(
+            "stream_id", "name", "category_id", "stream_icon", "container_extension", "rating", "added"
+        )
+        private val SERIES_KEYS = setOf(
+            "series_id", "name", "category_id", "cover", "backdrop_path", "plot", "genre", "rating", "releaseDate"
+        )
+
         private fun urlEncode(value: String): String =
             java.net.URLEncoder.encode(value.trim(), "UTF-8")
     }
 
-    private suspend fun fetchJsonText(
+    private fun buildApiUrl(
         serverUrl: String,
         username: String,
         password: String,
-        action: String? = null,
-        extraParams: Map<String, String> = emptyMap()
-    ): String = withContext(Dispatchers.IO) {
+        action: String?,
+        extraParams: Map<String, String>
+    ): HttpUrl {
         val base = normalizeServerUrl(serverUrl)
         val parsed = "$base/player_api.php".toHttpUrlOrNull()
             ?: throw IOException("כתובת שרת Xtream אינה תקינה.")
@@ -93,9 +105,18 @@ class XtreamClient(
             urlBuilder.addQueryParameter("action", action)
         }
         extraParams.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
+        return urlBuilder.build()
+    }
 
+    private suspend fun fetchJsonText(
+        serverUrl: String,
+        username: String,
+        password: String,
+        action: String? = null,
+        extraParams: Map<String, String> = emptyMap()
+    ): String = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url(urlBuilder.build())
+            .url(buildApiUrl(serverUrl, username, password, action, extraParams))
             .get()
             .build()
 
@@ -140,6 +161,39 @@ class XtreamClient(
         )
     }
 
+    /**
+     * Streams a list endpoint item by item (see [XtreamJsonStream]) instead of loading the
+     * whole response into memory. Throws when the server answers with something that is not
+     * a list (for example an auth error object), so a bad answer never wipes the cached catalog.
+     */
+    private suspend fun streamList(
+        serverUrl: String,
+        username: String,
+        password: String,
+        action: String,
+        wantedKeys: Set<String>,
+        onItem: (fields: Map<String, String>, index: Int) -> Unit
+    ): Unit = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(buildApiUrl(serverUrl, username, password, action, emptyMap()))
+            .get()
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("השרת החזיר שגיאה (${response.code}). בדוק את פרטי ההתחברות.")
+            }
+            val body = response.body ?: throw IOException("תגובה ריקה משרת ה-IPTV.")
+            var count = 0
+            val isArray = XtreamJsonStream.readObjects(body.source(), wantedKeys) { fields, index ->
+                count++
+                onItem(fields, index)
+            }
+            if (!isArray && count == 0) {
+                throw IOException("תגובה לא צפויה משרת ה-IPTV ($action).")
+            }
+        }
+    }
+
     private suspend fun fetchCategoryMap(
         serverUrl: String,
         username: String,
@@ -147,18 +201,17 @@ class XtreamClient(
         action: String
     ): Map<String, String> {
         return try {
-            val raw = fetchJsonText(serverUrl, username, password, action)
-            val arr = JSONArray(raw)
-            val map = HashMap<String, String>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("category_id", "")
-                val name = obj.optString("category_name", "").trim()
+            val map = HashMap<String, String>()
+            streamList(serverUrl, username, password, action, CATEGORY_KEYS) { obj, _ ->
+                val id = obj["category_id"].orEmpty()
+                val name = obj["category_name"].orEmpty().trim()
                 if (id.isNotBlank() && name.isNotBlank()) {
                     map[id] = name
                 }
             }
             map
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyMap()
         }
@@ -172,22 +225,18 @@ class XtreamClient(
     ): List<CachedChannelEntity> {
         val base = normalizeServerUrl(serverUrl)
         val categories = fetchCategoryMap(serverUrl, username, password, "get_live_categories")
-        val raw = fetchJsonText(serverUrl, username, password, "get_live_streams")
-        val arr = JSONArray(raw)
-        val result = ArrayList<CachedChannelEntity>(arr.length())
-
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val streamId = obj.optString("stream_id", "").ifBlank { continue }
-            val name = obj.optString("name", "Channel $streamId").trim()
-            val catId = obj.optString("category_id", "")
-            val catName = categories[catId] ?: "כללי"
-            val logo = obj.optString("stream_icon", "").trim()
-            val epgId = obj.optString("epg_channel_id", "").trim()
-            val num = obj.optString("num", "${i + 1}").toIntOrNull() ?: (i + 1)
-            val tvArchiveRaw = obj.optString("tv_archive", "0")
+        val result = ArrayList<CachedChannelEntity>()
+        streamList(serverUrl, username, password, "get_live_streams", LIVE_KEYS) { obj, i ->
+            val streamId = obj["stream_id"].orEmpty()
+            if (streamId.isBlank()) return@streamList
+            val name = obj["name"].orEmpty().trim().ifBlank { "Channel $streamId" }
+            val catName = categories[obj["category_id"].orEmpty()] ?: "כללי"
+            val logo = obj["stream_icon"].orEmpty().trim()
+            val epgId = obj["epg_channel_id"].orEmpty().trim()
+            val num = obj["num"]?.toIntOrNull() ?: (i + 1)
+            val tvArchiveRaw = obj["tv_archive"] ?: "0"
             val tvArchive = tvArchiveRaw == "1" || tvArchiveRaw.equals("true", ignoreCase = true)
-            val tvArchiveDays = obj.optString("tv_archive_duration", "0").toIntOrNull() ?: 0
+            val tvArchiveDays = obj["tv_archive_duration"]?.toIntOrNull() ?: 0
             val streamUrl = "$base/live/${username.trim()}/${password.trim()}/$streamId.m3u8"
 
             result.add(
@@ -217,20 +266,16 @@ class XtreamClient(
     ): List<CachedVodEntity> {
         val base = normalizeServerUrl(serverUrl)
         val categories = fetchCategoryMap(serverUrl, username, password, "get_vod_categories")
-        val raw = fetchJsonText(serverUrl, username, password, "get_vod_streams")
-        val arr = JSONArray(raw)
-        val result = ArrayList<CachedVodEntity>(arr.length())
-
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val streamId = obj.optString("stream_id", "").ifBlank { continue }
-            val name = obj.optString("name", "Movie $streamId").trim()
-            val catId = obj.optString("category_id", "")
-            val catName = categories[catId] ?: "סרטים"
-            val poster = obj.optString("stream_icon", "").trim()
-            val ext = obj.optString("container_extension", "mp4").ifBlank { "mp4" }
-            val rating = obj.optString("rating", "").take(5)
-            val added = obj.optString("added", "0").toLongOrNull() ?: 0L
+        val result = ArrayList<CachedVodEntity>()
+        streamList(serverUrl, username, password, "get_vod_streams", VOD_KEYS) { obj, _ ->
+            val streamId = obj["stream_id"].orEmpty()
+            if (streamId.isBlank()) return@streamList
+            val name = obj["name"].orEmpty().trim().ifBlank { "Movie $streamId" }
+            val catName = categories[obj["category_id"].orEmpty()] ?: "סרטים"
+            val poster = obj["stream_icon"].orEmpty().trim()
+            val ext = obj["container_extension"].orEmpty().ifBlank { "mp4" }
+            val rating = obj["rating"].orEmpty().take(5)
+            val added = obj["added"]?.toLongOrNull() ?: 0L
             val streamUrl = "$base/movie/${username.trim()}/${password.trim()}/$streamId.$ext"
 
             result.add(
@@ -258,27 +303,12 @@ class XtreamClient(
         password: String
     ): List<CachedSeriesEntity> {
         val categories = fetchCategoryMap(serverUrl, username, password, "get_series_categories")
-        val raw = fetchJsonText(serverUrl, username, password, "get_series")
-        val arr = JSONArray(raw)
-        val result = ArrayList<CachedSeriesEntity>(arr.length())
-
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val seriesId = obj.optString("series_id", "").ifBlank { continue }
-            val name = obj.optString("name", "Series $seriesId").trim()
-            val catId = obj.optString("category_id", "")
-            val catName = categories[catId] ?: "סדרות"
-            val poster = obj.optString("cover", "").trim()
-            val backdropArr = obj.optJSONArray("backdrop_path")
-            val backdrop = if (backdropArr != null && backdropArr.length() > 0) {
-                backdropArr.optString(0, "").trim()
-            } else {
-                ""
-            }
-            val plot = obj.optString("plot", "").trim()
-            val genre = obj.optString("genre", "").trim()
-            val rating = obj.optString("rating", "").take(5)
-            val releaseDate = obj.optString("releaseDate", "").trim()
+        val result = ArrayList<CachedSeriesEntity>()
+        streamList(serverUrl, username, password, "get_series", SERIES_KEYS) { obj, _ ->
+            val seriesId = obj["series_id"].orEmpty()
+            if (seriesId.isBlank()) return@streamList
+            val name = obj["name"].orEmpty().trim().ifBlank { "Series $seriesId" }
+            val catName = categories[obj["category_id"].orEmpty()] ?: "סדרות"
 
             result.add(
                 CachedSeriesEntity(
@@ -287,12 +317,12 @@ class XtreamClient(
                     seriesId = seriesId,
                     name = name,
                     categoryName = catName,
-                    posterUrl = poster,
-                    backdropUrl = backdrop,
-                    plot = plot,
-                    genre = genre,
-                    rating = rating,
-                    releaseDate = releaseDate,
+                    posterUrl = obj["cover"].orEmpty().trim(),
+                    backdropUrl = obj["backdrop_path"].orEmpty().trim(),
+                    plot = obj["plot"].orEmpty().trim(),
+                    genre = obj["genre"].orEmpty().trim(),
+                    rating = obj["rating"].orEmpty().take(5),
+                    releaseDate = obj["releaseDate"].orEmpty().trim(),
                     directStreamUrl = ""
                 )
             )

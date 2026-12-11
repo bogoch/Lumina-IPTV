@@ -47,6 +47,8 @@ import com.example.data.local.ScheduledReminderRecord
 import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
 import com.example.data.local.SubtitleStylePrefs
+import com.example.data.sync.BackgroundSyncScheduler
+import com.example.data.sync.CatalogSync
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -61,6 +63,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -146,7 +149,9 @@ class LuminaViewModel(
     private val currentUserId: String,
     private val cloudRepo: CloudSyncRepository,
     val catalogRepo: IptvCatalogRepository,
-    private val prefsRepo: PreferencesRepository
+    private val prefsRepo: PreferencesRepository,
+    /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
+    private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
 
     companion object {
@@ -154,6 +159,7 @@ class LuminaViewModel(
         private const val STOP_TIMEOUT_MS = 5000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
         private const val CURRENT_EPG_PARSER_VERSION = 2
+        private const val BACKGROUND_SYNC_RUNNING_MESSAGE = "סנכרון כבר רץ ברקע. הנתונים יתעדכנו כשיסתיים."
 
         fun create(context: Context, databaseId: String, currentUserId: String): LuminaViewModel {
             val appCtx = context.applicationContext
@@ -162,7 +168,9 @@ class LuminaViewModel(
             val localDb = LuminaDatabase.getInstance(appCtx)
             val catalogRepo = IptvCatalogRepository(appCtx, localDb.iptvDao())
             val prefsRepo = PreferencesRepository(appCtx)
-            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo)
+            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo) { interval, wifiOnly, lastSyncMs ->
+                BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
+            }
         }
     }
 
@@ -830,6 +838,16 @@ class LuminaViewModel(
                 }
             }
         }
+        // Keep the WorkManager job in step with the background-sync setting (also re-applied on launch).
+        viewModelScope.launch {
+            combine(prefsRepo.autoSyncInterval, prefsRepo.autoSyncWifiOnly) { interval, wifiOnly -> interval to wifiOnly }
+                .distinctUntilChanged()
+                .collect { (interval, wifiOnly) ->
+                    runCatching { scheduleBackgroundSync(interval, wifiOnly, prefsRepo.lastLocalSyncMs.first()) }
+                        .onFailure { Log.w(TAG, "Could not schedule background sync", it) }
+                }
+        }
+
         // Auto-sync policy:
         // 1. If local cache is completely empty (e.g., new device), populate once automatically.
         // 2. Otherwise, ONLY auto-refresh when user configured an AutoSyncInterval != MANUAL,
@@ -975,6 +993,19 @@ class LuminaViewModel(
 
     fun setAutoSyncInterval(interval: AutoSyncInterval) {
         viewModelScope.launch { prefsRepo.setAutoSyncInterval(interval) }
+    }
+
+    /** The background-sync switch: on picks a daily refresh (unless an interval is already set), off stops it. */
+    fun setBackgroundSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = prefsRepo.autoSyncInterval.first()
+            val next = when {
+                !enabled -> AutoSyncInterval.MANUAL
+                current == AutoSyncInterval.MANUAL -> AutoSyncInterval.DAILY
+                else -> current
+            }
+            prefsRepo.setAutoSyncInterval(next)
+        }
     }
 
     fun setAutoSyncWifiOnly(wifiOnly: Boolean) {
@@ -1276,25 +1307,33 @@ class LuminaViewModel(
     fun syncProvider(profile: PlaylistProfile? = activePlaylist.value, localUri: Uri? = null) {
         val target = profile ?: return
         if (_syncProgress.value.isSyncing) return
+        if (CatalogSync.isRunning) {
+            _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
+            return
+        }
         viewModelScope.launch {
-            val backupEpgUrl = prefsRepo.extraEpgUrl.first()
-            val includeIsraeli = prefsRepo.autoIsraeliEpg.first()
-            val result = catalogRepo.syncPlaylist(
+            val outcome = CatalogSync.run(
                 profile = target,
-                localFileUri = localUri,
-                extraEpgUrl = backupEpgUrl,
-                includeIsraeliEpg = includeIsraeli
+                userId = currentUserId,
+                catalogRepo = catalogRepo,
+                prefsRepo = prefsRepo,
+                cloudRepo = cloudRepo,
+                localFileUri = localUri
             ) { progress ->
                 _syncProgress.value = progress
             }
-            if (result.isSuccess) {
-                result.getOrNull()?.let { _accountInfo.value = it }
-                prefsRepo.setLastLocalSyncMs(System.currentTimeMillis())
-                cloudRepo.markPlaylistSynced(currentUserId, target.id)
-                _statusBanner.value = "הקטלוג של \"${target.name}\" סונכרן בהצלחה."
-            } else {
-                _cloudError.value = result.exceptionOrNull()?.localizedMessage
-                    ?: "סנכרון הספק נכשל. בדוק את החיבור לאינטרנט ופרטי הספק."
+            when (outcome) {
+                is CatalogSync.Outcome.Success -> {
+                    outcome.accountInfo?.let { _accountInfo.value = it }
+                    _statusBanner.value = "הקטלוג של \"${target.name}\" סונכרן בהצלחה."
+                }
+                is CatalogSync.Outcome.Failure -> {
+                    _cloudError.value = outcome.error.localizedMessage
+                        ?: "סנכרון הספק נכשל. בדוק את החיבור לאינטרנט ופרטי הספק."
+                }
+                CatalogSync.Outcome.AlreadyRunning -> {
+                    _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
+                }
             }
         }
     }
@@ -1302,6 +1341,10 @@ class LuminaViewModel(
     fun refreshEpg() {
         val target = activePlaylist.value ?: return
         if (_syncProgress.value.isSyncing) return
+        if (CatalogSync.isRunning) {
+            _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
+            return
+        }
         viewModelScope.launch {
             val backupEpgUrl = prefsRepo.extraEpgUrl.first()
             val includeIsraeli = prefsRepo.autoIsraeliEpg.first()

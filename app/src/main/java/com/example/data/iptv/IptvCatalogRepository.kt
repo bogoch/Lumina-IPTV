@@ -9,19 +9,22 @@ import com.example.data.local.CachedEpgEntity
 import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
 import com.example.data.local.IptvDao
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.IOException
 
 class IptvCatalogRepository(
     private val context: Context,
     private val dao: IptvDao,
     val xtreamClient: XtreamClient = XtreamClient(),
     private val m3uParser: M3uParser = M3uParser(xtreamClient.okHttpClient),
-    private val epgParser: XmltvEpgParser = XmltvEpgParser(xtreamClient.okHttpClient)
+    val memoryBudget: MemoryBudget = MemoryBudget.forDevice(context),
+    private val epgParser: XmltvEpgParser = XmltvEpgParser(xtreamClient.okHttpClient, memoryBudget)
 ) {
     companion object {
         const val PUBLIC_ISRAEL_EPG_PRIMARY = "https://epgshare01.online/epgshare01/epg_ripper_IL1.xml.gz"
@@ -69,7 +72,8 @@ class IptvCatalogRepository(
         return dao.observeEpgWindow(
             playlistId = playlistId,
             windowStartMs = effectiveRawNow - 3L * 60L * 60L * 1000L,
-            windowEndMs = effectiveRawNow + 28L * 60L * 60L * 1000L
+            windowEndMs = effectiveRawNow + 28L * 60L * 60L * 1000L,
+            rowLimit = memoryBudget.epgWindowRowLimit
         )
     }
 
@@ -122,7 +126,7 @@ class IptvCatalogRepository(
                             profile.username,
                             profile.password
                         )
-                    }.getOrDefault(emptyList())
+                    }.onFailure { rethrowIfCancelled(it) }.getOrNull()
 
                     onProgress(SyncProgress(true, "טוען ספריית סדרות...", 0.72f))
                     val seriesList = runCatching {
@@ -132,7 +136,15 @@ class IptvCatalogRepository(
                             profile.username,
                             profile.password
                         )
-                    }.getOrDefault(emptyList())
+                    }.onFailure { rethrowIfCancelled(it) }.getOrNull()
+
+                    // A server that suddenly answers with nothing at all is far more likely to be
+                    // having a bad moment than to have emptied the subscription: keep the cache.
+                    if (liveChannels.isEmpty() && vodMovies.isNullOrEmpty() && seriesList.isNullOrEmpty() &&
+                        hasCachedCatalog(profile.id)
+                    ) {
+                        throw IOException("השרת החזיר קטלוג ריק. הקטלוג הקיים נשמר.")
+                    }
 
                     onProgress(SyncProgress(true, "שומר קטלוג במטמון המהיר...", 0.84f))
                     dao.replaceCatalog(profile.id, liveChannels, vodMovies, seriesList)
@@ -175,6 +187,9 @@ class IptvCatalogRepository(
                     Result.success(null)
                 }
             }
+        } catch (e: CancellationException) {
+            onProgress(SyncProgress())
+            throw e
         } catch (e: Exception) {
             onProgress(
                 SyncProgress(
@@ -278,6 +293,10 @@ class IptvCatalogRepository(
             toInsert.chunked(500).forEach { dao.insertEpgPrograms(it) }
         }
         return toInsert.size
+    }
+
+    private fun rethrowIfCancelled(error: Throwable) {
+        if (error is CancellationException) throw error
     }
 
     private fun findMissingIsraeliChannels(
@@ -408,7 +427,14 @@ class IptvCatalogRepository(
             acceptSourceBatch(if (idx == 0) "ספק" else "חיצוני", parsed)
         }
 
-        val finalPrograms = merged.values.toList()
+        val finalPrograms = trimToBudget(
+            programs = merged.values.toList(),
+            nowMs = nowMs,
+            maxPrograms = memoryBudget.epgMaxPrograms,
+            startOf = { it.startTimeMs },
+            endOf = { it.endTimeMs }
+        )
+        merged.clear()
         if (finalPrograms.isNotEmpty()) {
             dao.replaceEpg(playlistId, finalPrograms)
         }
