@@ -5,15 +5,63 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    env:
-      KEY: ${{ secrets.HIGHLIGHTLY_KEY }}
     steps:
       - run: |
           set +e
-          B=https://soccer.highlightly.net
-          g() { curl -s -m 30 -H "x-rapidapi-key: $KEY" "$B/$1"; }
-          echo "== keylen ${#KEY}"
-          g "matches/1323788301" | jq -c '.[0]|del(.news,.predictions,.homeTeam.topPlayers,.awayTeam.topPlayers,.homeTeam.shots,.awayTeam.shots)' > m.json
-          echo "== MATCHJSON $(cat m.json)"
-          echo "== LINEUPJSON $(g "lineups/1323788301" | jq -c .)"
-          echo "== MATCHLIST $(g "matches?leagueId=326717&date=2026-12-05&timezone=Asia/Jerusalem" | jq -c .)"
+          for u in https://epgshare01.online/epgshare01/epg_ripper_IL1.xml.gz https://iptv-epg.org/files/epg-il.xml.gz https://www.open-epg.com/files/israel.xml.gz https://epg.pw/xmltv/epg_IL.xml.gz https://epg.lat/files/il.xml.gz https://dor2500.github.io/israel-tv-plus/epg.xml; do
+            f=$(echo $u | md5sum | cut -c1-8)
+            curl -sL -m 60 -o $f.raw "$u"; echo "== DL $u $(stat -c %s $f.raw 2>/dev/null)"
+            (gunzip -c $f.raw > $f.xml 2>/dev/null) || cp $f.raw $f.xml
+            [ -s $f.xml ] || cp $f.raw $f.xml
+            echo "$u" > $f.url
+          done
+          cat > a.py <<'PY'
+          import glob, re, datetime as dt, xml.etree.ElementTree as ET
+          from zoneinfo import ZoneInfo
+          IL=ZoneInfo("Asia/Jerusalem")
+          now=dt.datetime.now(dt.timezone.utc)
+          def parse(s, il):
+              s=s.strip(); m=re.match(r'(\d{14})\s*([+-]\d{4})?', s)
+              if not m: return None
+              d=dt.datetime.strptime(m.group(1), "%Y%m%d%H%M%S")
+              if m.group(2):
+                  z=m.group(2); off=dt.timedelta(hours=int(z[1:3]), minutes=int(z[3:5]))*(1 if z[0]=='+' else -1)
+                  return d.replace(tzinfo=dt.timezone(off))
+              return d.replace(tzinfo=IL if il else dt.timezone.utc)
+          for x in sorted(glob.glob("*.xml")):
+              url=open(x[:-4]+".url").read().strip(); il=any(k in url.lower() for k in ["il1.xml","/il.xml","epg_il","epg-il","israel"])
+              try: root=ET.parse(x).getroot()
+              except Exception as e: print("==", url, "PARSE FAIL", e); continue
+              progs={}
+              samples=[]
+              for p in root.iter("programme"):
+                  ch=p.get("channel"); st=p.get("start",""); sp=p.get("stop","")
+                  if len(samples)<2: samples.append((ch,st,sp))
+                  a=parse(st,il); b=parse(sp,il)
+                  if a and b: progs.setdefault(ch,[]).append((a,b,(p.findtext("title") or "")[:40]))
+              shifts=0; shiftch=set(); unsorted=0
+              for ch,l in progs.items():
+                  prev=None
+                  for a,b,t in l:
+                      if prev and prev>a:
+                          unsorted+=1
+                          gap=(prev-a).total_seconds()/3600
+                          if 15<=gap<=25: shifts+=1; shiftch.add(ch)
+                      if prev is None or b>prev: prev=b
+              print("== FEED", url, "channels", len(progs), "progs", sum(map(len,progs.values())), "backward", unsorted, "repairTriggers", shifts, "samples", samples)
+              for ch in list(shiftch)[:3]:
+                  l=progs[ch]; prev=None
+                  for i,(a,b,t) in enumerate(l):
+                      if prev and 15<= (prev-a).total_seconds()/3600 <=25:
+                          ctx=l[max(0,i-2):i+3]
+                          print("   ", ch, [(x[0].astimezone(IL).strftime("%a %d %H:%M"), x[1].astimezone(IL).strftime("%H:%M"), x[2]) for x in ctx]); break
+                      if prev is None or b>prev: prev=b
+              # what's on now for sport channels
+              for ch,l in progs.items():
+                  if re.search(r"sport|ספורט|one|5", ch, re.I):
+                      cur=[(a.astimezone(IL).strftime("%d %H:%M"),b.astimezone(IL).strftime("%H:%M"),t) for a,b,t in l if a<=now<b]
+                      first=min(a for a,b,t in l).astimezone(IL).strftime("%d %H:%M"); last=max(b for a,b,t in l).astimezone(IL).strftime("%d %H:%M")
+                      print("   NOW", ch, cur[:2], "range", first, last)
+                      break
+          PY
+          python3 a.py 2>&1 | head -80
