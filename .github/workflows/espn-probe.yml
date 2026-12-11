@@ -13,15 +13,7 @@ jobs:
           B=https://soccer.highlightly.net
           g() { curl -s -m 30 -H "x-rapidapi-key: $KEY" "$B/$1"; }
           echo "== keylen ${#KEY}"
-          LID=326717
-          curl -s -m 30 -D h.txt -o /dev/null -H "x-rapidapi-key: $KEY" "$B/leagues/$LID"
-          echo "== headers $(grep -iv 'set-cookie\|cf-\|date\|server' h.txt | tr '\r\n' '  ')"
-          for d in 2026-12-11 2026-12-12 2026-12-13; do
-            echo "== matches $d $(g "matches?leagueId=$LID&date=$d&timezone=Asia/Jerusalem" | jq -c '[.data[]?|{id, date, state, round, h:.homeTeam, a:.awayTeam.name}]')"
-          done
-          g "matches/1323785748" > m.json
-          echo "== matchkeys $(jq -c '.[0]|keys' m.json)"
-          echo "== matchtop $(jq -c '.[0]|del(.events,.statistics,.news,.highlights,.predictions)' m.json | head -c 3000)"
-          echo "== matchstatsdup $(jq -c '.[0].statistics|length' m.json)"
-          echo "== evtypes $(g "events/1323784897" | jq -c '[.[]?.type]|unique')"
-          echo "== bets $(g "events/1323788301" | jq -c '[.[]?|{type,time,player,substituted,assist}]' | head -c 1500)"
+          g "matches/1323788301" | jq -c '.[0]|del(.news,.predictions,.homeTeam.topPlayers,.awayTeam.topPlayers,.homeTeam.shots,.awayTeam.shots)' > m.json
+          echo "== MATCHJSON $(cat m.json)"
+          echo "== LINEUPJSON $(g "lineups/1323788301" | jq -c .)"
+          echo "== MATCHLIST $(g "matches?leagueId=326717&date=2026-12-05&timezone=Asia/Jerusalem" | jq -c .)"
