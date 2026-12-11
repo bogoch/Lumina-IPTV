@@ -13,20 +13,15 @@ jobs:
           B=https://soccer.highlightly.net
           g() { curl -s -m 30 -H "x-rapidapi-key: $KEY" "$B/$1"; }
           echo "== keylen ${#KEY}"
-          g 'leagues?countryCode=IL&limit=50' > lg.json
-          echo "== leagues $(head -c 3000 lg.json)"
-          LID=$(jq -r '[.data[]? | select((.name|test("Premier|Ligat";"i")))][0].id // empty' lg.json)
-          echo "== LID $LID"
-          [ -z "$LID" ] && exit 0
-          echo "== league $(g "leagues/$LID" | head -c 1500)"
-          for d in 2026-12-05 2026-12-06 2026-12-07 2026-12-08; do
-            g "matches?leagueId=$LID&date=$d&timezone=Asia/Jerusalem" > m_$d.json
-            echo "== matches $d $(jq -c '{plan, pagination, n:(.data|length), m:[.data[]?|{id, date, state, h:.homeTeam.name, a:.awayTeam.name}]}' m_$d.json 2>/dev/null || head -c 800 m_$d.json)"
+          LID=326717
+          curl -s -m 30 -D h.txt -o /dev/null -H "x-rapidapi-key: $KEY" "$B/leagues/$LID"
+          echo "== headers $(grep -iv 'set-cookie\|cf-\|date\|server' h.txt | tr '\r\n' '  ')"
+          for d in 2026-12-11 2026-12-12 2026-12-13; do
+            echo "== matches $d $(g "matches?leagueId=$LID&date=$d&timezone=Asia/Jerusalem" | jq -c '[.data[]?|{id, date, state, round, h:.homeTeam, a:.awayTeam.name}]')"
           done
-          ID=$(cat m_*.json | jq -r '.data[]?.id' 2>/dev/null | head -1)
-          echo "== ID $ID"
-          [ -z "$ID" ] && exit 0
-          echo "== match $(g "matches/$ID" | head -c 4000)"
-          echo "== lineups $(g "lineups/$ID" | head -c 3000)"
-          echo "== stats $(g "statistics/$ID" | head -c 3000)"
-          echo "== events $(g "events/$ID" | head -c 3000)"
+          g "matches/1323785748" > m.json
+          echo "== matchkeys $(jq -c '.[0]|keys' m.json)"
+          echo "== matchtop $(jq -c '.[0]|del(.events,.statistics,.news,.highlights,.predictions)' m.json | head -c 3000)"
+          echo "== matchstatsdup $(jq -c '.[0].statistics|length' m.json)"
+          echo "== evtypes $(g "events/1323784897" | jq -c '[.[]?.type]|unique')"
+          echo "== bets $(g "events/1323788301" | jq -c '[.[]?|{type,time,player,substituted,assist}]' | head -c 1500)"
