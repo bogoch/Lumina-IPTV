@@ -179,6 +179,8 @@ fun LuminaAuthenticatedRoot(
     val followedTeamsPref by luminaViewModel.followedTeamsPref.collectAsStateWithLifecycle()
     val antiSpoilerModePref by luminaViewModel.antiSpoilerModePref.collectAsStateWithLifecycle()
     val preferIsraeliStreamsPref by luminaViewModel.preferIsraeliStreamsPref.collectAsStateWithLifecycle()
+    val highlightlyKeyPref by luminaViewModel.highlightlyKeyPref.collectAsStateWithLifecycle()
+    val highlightlyUsage by luminaViewModel.highlightlyUsage.collectAsStateWithLifecycle()
     val footballDayOffset by luminaViewModel.footballDayOffset.collectAsStateWithLifecycle()
     val footballFixtures by luminaViewModel.footballFixtures.collectAsStateWithLifecycle()
     val footballLoading by luminaViewModel.footballLoading.collectAsStateWithLifecycle()
@@ -398,7 +400,7 @@ fun LuminaAuthenticatedRoot(
                                         onOpenChannelQuickActions = { ch -> quickActionsChannel = ch },
                                         onOpenFootballCenter = {
                                             showFootballCenter = true
-                                            luminaViewModel.refreshFootballFixtures(footballDayOffset)
+                                            luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true)
                                         },
                                         onOpenSportsMultiView = luminaViewModel::openSportsMultiView
                                     )
@@ -443,7 +445,7 @@ fun LuminaAuthenticatedRoot(
                                         onOpenChannelQuickActions = { ch -> quickActionsChannel = ch },
                                         onOpenFootballCenter = {
                                             showFootballCenter = true
-                                            luminaViewModel.refreshFootballFixtures(footballDayOffset)
+                                            luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true)
                                         },
                                         scheduledRemindersCount = scheduledReminders.size,
                                         onOpenMyReminders = { showMyReminders = true },
@@ -566,9 +568,12 @@ fun LuminaAuthenticatedRoot(
                                         followedTeamsCount = followedTeamsPref.size,
                                         onToggleAntiSpoilerMode = luminaViewModel::setAntiSpoilerMode,
                                         onTogglePreferIsraeliStreams = luminaViewModel::setPreferIsraeliStreams,
+                                        highlightlyKey = highlightlyKeyPref,
+                                        highlightlyUsage = highlightlyUsage,
+                                        onSaveHighlightlyKey = luminaViewModel::setHighlightlyKey,
                                         onOpenFootballCenter = {
                                             showFootballCenter = true
-                                            luminaViewModel.refreshFootballFixtures(footballDayOffset)
+                                            luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true)
                                         },
                                         hebrewChannelNames = hebrewChannelNamesPref,
                                         autoIsraeliEpg = autoIsraeliEpgPref,
@@ -794,8 +799,8 @@ fun LuminaAuthenticatedRoot(
                     antiSpoilerMode = antiSpoilerModePref,
                     preferIsraeliStreams = preferIsraeliStreamsPref,
                     scheduledReminderKeys = scheduledReminderKeys,
-                    onSelectDayOffset = luminaViewModel::refreshFootballFixtures,
-                    onRefreshFixtures = { luminaViewModel.refreshFootballFixtures(footballDayOffset) },
+                    onSelectDayOffset = { luminaViewModel.refreshFootballFixtures(it, userInitiated = true) },
+                    onRefreshFixtures = { luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true) },
                     onToggleLeague = luminaViewModel::toggleFollowedLeague,
                     onToggleTeam = luminaViewModel::toggleFollowedTeam,
                     onSetAntiSpoilerMode = luminaViewModel::setAntiSpoilerMode,

@@ -102,7 +102,9 @@ data class LineupPlayer(
     val subbedIn: Boolean = false,
     val subbedOut: Boolean = false,
     /** Minute of the substitution, e.g. "60'". */
-    val subMinute: String = ""
+    val subMinute: String = "",
+    /** Source player id, to match events to players (Highlightly only). */
+    val playerId: String = ""
 )
 
 data class FootballMatchDetails(
@@ -301,8 +303,12 @@ object FootballDirectory {
  * public soccer API (no API key required).
  */
 class FootballApiClient(
-    private val okHttpClient: OkHttpClient = XtreamClient.defaultIptvOkHttpClient()
+    private val okHttpClient: OkHttpClient = XtreamClient.defaultIptvOkHttpClient(),
+    highlightlyKey: () -> String = { "" }
 ) {
+    /** Israeli Premier League live data, with the viewer's own free key (see [HighlightlyClient]). */
+    val highlightly = HighlightlyClient(okHttpClient, highlightlyKey, { h, a -> buildStatRows(h, a) })
+
     private val isoUtcFormats = listOf(
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") },
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
@@ -318,7 +324,8 @@ class FootballApiClient(
      */
     suspend fun fetchScoreboards(
         leagueSlugs: Set<String>,
-        dayOffset: Int = 0
+        dayOffset: Int = 0,
+        quota: QuotaUse = QuotaUse.CACHE_ONLY
     ): List<FootballFixture> = withContext(Dispatchers.IO) {
         val targetSlugs = leagueSlugs.ifEmpty { FootballDirectory.defaultFollowedLeagueSlugs }
             .map { FootballDirectory.canonicalLeagueSlug(it) }
@@ -329,7 +336,7 @@ class FootballApiClient(
         coroutineScope {
             targetSlugs.map { slug ->
                 async {
-                    runCatching { fetchLeagueScoreboard(slug, dateStr) }
+                    runCatching { fetchLeagueScoreboard(slug, dateStr, quota) }
                         .getOrDefault(emptyList())
                 }
             }.awaitAll()
@@ -347,7 +354,14 @@ class FootballApiClient(
         }
     }
 
-    private fun fetchLeagueScoreboard(leagueSlug: String, dateStr: String): List<FootballFixture> {
+    private suspend fun fetchLeagueScoreboard(leagueSlug: String, dateStr: String, quota: QuotaUse): List<FootballFixture> {
+        if (leagueSlug in Highlightly.leagueIds && dateStr.length == 8) {
+            val day = "${dateStr.substring(0, 4)}-${dateStr.substring(4, 6)}-${dateStr.substring(6, 8)}"
+            val hl = runCatching {
+                highlightly.scoreboard(leagueSlug, FootballDirectory.leagueNameHe(leagueSlug), day, quota)
+            }.getOrNull()
+            if (hl != null) return hl
+        }
         val espn = fetchEspnScoreboard(leagueSlug, dateStr)
         if (espn.isNotEmpty()) return espn
         // ESPN stopped updating some leagues (the Israeli Premier League is stuck on 2024-25),
@@ -397,7 +411,13 @@ class FootballApiClient(
      * Fetches real-time match summary: live stats (possession, shots, corners, fouls),
      * match timeline events (goals, cards, subs), and starting XI + bench lineups.
      */
-    suspend fun fetchMatchDetails(fixture: FootballFixture): FootballMatchDetails = withContext(Dispatchers.IO) {
+    suspend fun fetchMatchDetails(
+        fixture: FootballFixture,
+        quota: QuotaUse = QuotaUse.CACHE_ONLY
+    ): FootballMatchDetails = withContext(Dispatchers.IO) {
+        if (fixture.eventId.startsWith(Highlightly.ID_PREFIX)) {
+            return@withContext runCatching { highlightly.details(fixture, quota) }.getOrNull() ?: FootballMatchDetails(fixture)
+        }
         // Fixtures from TheSportsDB have no ESPN summary (stats, lineups).
         if (fixture.eventId.startsWith(TheSportsDb.ID_PREFIX)) return@withContext FootballMatchDetails(fixture)
         val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/${fixture.leagueSlug}/summary?event=${fixture.eventId}"
@@ -614,6 +634,16 @@ class FootballApiClient(
             val h = kotlin.math.round(hPos)
             val a = aPos?.let { kotlin.math.round(it) } ?: (100f - h)
             out += row(STAT_POSSESSION, h, a, "%")
+        }
+        val hXg = num(homeStats["expectedGoals"])
+        val aXg = num(awayStats["expectedGoals"])
+        if (hXg != null && aXg != null) {
+            out += MatchStatRow(
+                labelHe = "שערים צפויים",
+                homeValue = String.format(Locale.US, "%.2f", hXg),
+                awayValue = String.format(Locale.US, "%.2f", aXg),
+                homeFraction = if (hXg + aXg <= 0f) 0.5f else hXg / (hXg + aXg)
+            )
         }
         val counted = listOf(
             "totalShots" to "בעיטות",
