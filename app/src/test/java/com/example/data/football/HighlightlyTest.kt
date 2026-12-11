@@ -55,8 +55,8 @@ class HighlightlyTest {
     @Test
     fun eventsNewestFirstWithSubsAndPenalties() {
         val events = Highlightly.parseEvents(matchJson.optJSONArray("events"), fixture)
-        // 18 in the feed, the VAR review is dropped.
-        assertEquals(17, events.size)
+        // 17 in the feed, the VAR review is dropped.
+        assertEquals(16, events.size)
         assertEquals("90+2'", events.first().minute)
         val goals = events.filter { it.type == "GOAL" }
         assertEquals(listOf("Dor Peretz", "Mohamed Ali Camara"), goals.map { it.playerName })
