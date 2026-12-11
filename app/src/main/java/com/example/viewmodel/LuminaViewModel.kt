@@ -15,6 +15,8 @@ import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.FootballMatchDetails
+import com.example.data.football.HighlightlyUsage
+import com.example.data.football.QuotaUse
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
 import com.example.data.football.MatchStreamResolution
@@ -264,7 +266,25 @@ class LuminaViewModel(
 
     // --- FOOTBALL MATCHDAY HUB, LIVE STATS & BACKUP STREAMS ---
 
-    private val footballApiClient = FootballApiClient(catalogRepo.xtreamClient.okHttpClient)
+    /** The viewer's Highlightly key (Israeli Premier League live data), read on every call. */
+    val highlightlyKeyPref: StateFlow<String> = prefsRepo.highlightlyApiKey
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    private val footballApiClient = FootballApiClient(
+        catalogRepo.xtreamClient.okHttpClient,
+        highlightlyKey = { highlightlyKeyPref.value }
+    )
+
+    /** Requests left today on the Highlightly free plan, as the server last reported. */
+    val highlightlyUsage: StateFlow<HighlightlyUsage> = footballApiClient.highlightly.usage
+
+    fun setHighlightlyKey(key: String) {
+        viewModelScope.launch {
+            prefsRepo.setHighlightlyApiKey(key)
+            footballApiClient.highlightly.resetUsage()
+            _statusBanner.value = if (key.isBlank()) "מפתח הנתונים לליגת העל נמחק" else "מפתח הנתונים לליגת העל נשמר"
+        }
+    }
 
     val followedLeaguesPref: StateFlow<Set<String>> = prefsRepo.followedLeagues
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), FootballDirectory.defaultFollowedLeagueSlugs)
@@ -1999,8 +2019,9 @@ class LuminaViewModel(
         val slugs = FootballDirectory.supportedLeagues.map { it.slug }.toSet()
         val fetched = runCatching {
             coroutineScope {
-                val today = async { footballApiClient.fetchScoreboards(slugs, 0) }
-                val yesterday = async { footballApiClient.fetchScoreboards(slugs, -1) }
+                // Only called from the stats screen, so it may spend Highlightly requests.
+                val today = async { footballApiClient.fetchScoreboards(slugs, 0, QuotaUse.USER) }
+                val yesterday = async { footballApiClient.fetchScoreboards(slugs, -1, QuotaUse.USER) }
                 today.await() + yesterday.await()
             }
         }.getOrNull()
@@ -2022,13 +2043,23 @@ class LuminaViewModel(
         return relevant
     }
 
-    fun refreshFootballFixtures(dayOffset: Int = _footballDayOffset.value, silent: Boolean = false) {
+    /**
+     * [userInitiated]: the viewer opened or refreshed the football hub, so Highlightly (Israeli
+     * Premier League) may be called. Anything else, including the background goal check, reads
+     * Highlightly from cache only, to keep within its free daily allowance.
+     */
+    fun refreshFootballFixtures(
+        dayOffset: Int = _footballDayOffset.value,
+        silent: Boolean = false,
+        userInitiated: Boolean = false
+    ) {
         _footballDayOffset.value = dayOffset
         viewModelScope.launch {
             if (!silent) _footballLoading.value = true
             val leagues = prefsRepo.followedLeagues.first()
             val list = runCatching {
-                footballApiClient.fetchScoreboards(leagues, dayOffset)
+                val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
+                footballApiClient.fetchScoreboards(leagues, dayOffset, quota)
             }.getOrDefault(emptyList())
 
             // Detect live goals on OTHER parallel matches (always silencing the currently-watched match!)
@@ -2142,7 +2173,7 @@ class LuminaViewModel(
         activeMatchAutoDetected = false
         activeMatchChannelIds = (backupCandidates.map { it.streamId } + channel.streamId).toSet()
         playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
-        loadMatchDetails(fixture)
+        loadMatchDetails(fixture, fromStatsScreen = false)
     }
 
     fun switchToBackupChannel(channel: CachedChannelEntity) {
@@ -2199,11 +2230,15 @@ class LuminaViewModel(
             ?: emptyList()
     }
 
-    private fun loadMatchDetails(fixture: FootballFixture) {
+    /** [fromStatsScreen]: the stats screen is open, so Highlightly requests may be spent. */
+    private fun loadMatchDetails(fixture: FootballFixture, fromStatsScreen: Boolean = true) {
         viewModelScope.launch {
             _activeMatchDetailsLoading.value = true
             val details = runCatching {
-                footballApiClient.fetchMatchDetails(fixture)
+                footballApiClient.fetchMatchDetails(
+                    fixture,
+                    if (fromStatsScreen) QuotaUse.USER else QuotaUse.CACHE_ONLY
+                )
             }.getOrElse { FootballMatchDetails(fixture) }
             _activeMatchDetails.value = details
             _activeMatchDetailsLoading.value = false

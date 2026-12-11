@@ -47,6 +47,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.data.football.HighlightlyUsage
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -149,6 +151,9 @@ fun SettingsScreen(
     onToggleAntiSpoilerMode: (Boolean) -> Unit = {},
     onTogglePreferIsraeliStreams: (Boolean) -> Unit = {},
     onOpenFootballCenter: () -> Unit = {},
+    highlightlyKey: String = "",
+    highlightlyUsage: HighlightlyUsage = HighlightlyUsage(),
+    onSaveHighlightlyKey: (String) -> Unit = {},
     hebrewChannelNames: Boolean = true,
     autoIsraeliEpg: Boolean = true,
     lastEpgSources: String = "",
@@ -236,7 +241,7 @@ fun SettingsScreen(
         item(key = "settings_football_prefs") {
             SettingsSectionCard(
                 title = "כדורגל חי, ספוילרים ועדיפות שידור",
-                subtitle = "$followedLeaguesCount ליגות • $followedTeamsCount קבוצות במעקב • נתוני משחקים בזמן אמת ללא מפתח API"
+                subtitle = "$followedLeaguesCount ליגות • $followedTeamsCount קבוצות במעקב • נתוני משחקים בזמן אמת"
             ) {
                 Row(
                     modifier = Modifier
@@ -303,6 +308,12 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("toggle_prefer_israeli")
                     )
                 }
+
+                HighlightlyKeySection(
+                    savedKey = highlightlyKey,
+                    usage = highlightlyUsage,
+                    onSave = onSaveHighlightlyKey
+                )
 
                 OutlinedButton(
                     onClick = onOpenFootballCenter,
@@ -1128,5 +1139,75 @@ private fun SettingsSectionCard(
             )
         }
         content()
+    }
+}
+
+/** Usage line under the Highlightly key field, in plain Hebrew. */
+internal fun highlightlyUsageText(hasKey: Boolean, usage: HighlightlyUsage): String = when {
+    !hasKey -> "בלי מפתח: ליגת העל תציג משחקים ותוצאות סיום בלבד"
+    usage.status == HighlightlyUsage.Status.INVALID_KEY -> "המפתח לא התקבל. כדאי לבדוק שהועתק במלואו"
+    usage.status == HighlightlyUsage.Status.EXHAUSTED -> "נגמרו הבקשות להיום. מחר המכסה מתחדשת"
+    usage.remaining != null && usage.limit != null -> "נשארו היום ${usage.remaining} מתוך ${usage.limit} בקשות"
+    usage.remaining != null -> "נשארו היום ${usage.remaining} בקשות"
+    else -> "המפתח שמור. המונה יופיע אחרי הפתיחה הראשונה של מסך הסטטיסטיקה"
+}
+
+@Composable
+private fun HighlightlyKeySection(
+    savedKey: String,
+    usage: HighlightlyUsage,
+    onSave: (String) -> Unit
+) {
+    var input by remember(savedKey) { mutableStateOf(savedKey) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(ObsidianSurfaceElevated)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "נתונים חיים לליגת העל",
+            style = MaterialTheme.typography.titleSmall,
+            color = PlatinumText
+        )
+        Text(
+            text = "סטטיסטיקה, אירועים והרכבים מ־Highlightly. מפתח חינמי (100 בקשות ביום) נשמר רק במכשיר הזה.",
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMutedText
+        )
+        OutlinedTextField(
+            value = input,
+            onValueChange = { input = it.trim() },
+            label = { Text("מפתח Highlightly") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("highlightly_key_input")
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = highlightlyUsageText(savedKey.isNotBlank(), usage),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (usage.status == HighlightlyUsage.Status.INVALID_KEY ||
+                    usage.status == HighlightlyUsage.Status.EXHAUSTED
+                ) LiveCrimson else SlateMutedText,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = { onSave(input) },
+                enabled = input != savedKey,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("save_highlightly_key_button")
+            ) {
+                Text(if (input.isBlank() && savedKey.isNotBlank()) "מחק" else "שמור")
+            }
+        }
     }
 }

@@ -198,6 +198,7 @@ class PreferencesRepository(private val context: Context) {
     private val keyFollowedTeams = stringSetPreferencesKey("football_followed_teams")
     private val keyAntiSpoilerMode = booleanPreferencesKey("football_anti_spoiler")
     private val keyPreferIsraeliStreams = booleanPreferencesKey("football_prefer_israeli")
+    private val keyHighlightlyApiKey = stringPreferencesKey("football_highlightly_key")
     private val keyHebrewChannelNames = booleanPreferencesKey("hebrew_channel_names")
     private val keyAutoIsraeliEpg = booleanPreferencesKey("auto_israeli_epg")
     private val keyLastEpgSources = stringPreferencesKey("last_epg_sources")
@@ -285,6 +286,11 @@ class PreferencesRepository(private val context: Context) {
 
     val preferIsraeliStreams: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
         prefs[keyPreferIsraeliStreams] ?: true
+    }
+
+    /** The viewer's own Highlightly key (free plan). Stays on the device: never synced or committed. */
+    val highlightlyApiKey: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyHighlightlyApiKey] ?: ""
     }
 
     val hebrewChannelNames: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
@@ -450,6 +456,13 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setPreferIsraeliStreams(enabled: Boolean) {
         context.luminaDataStore.edit { it[keyPreferIsraeliStreams] = enabled }
+    }
+
+    suspend fun setHighlightlyApiKey(key: String) {
+        context.luminaDataStore.edit { prefs ->
+            val clean = key.trim()
+            if (clean.isEmpty()) prefs.remove(keyHighlightlyApiKey) else prefs[keyHighlightlyApiKey] = clean
+        }
     }
 
     suspend fun setHebrewChannelNames(enabled: Boolean) {
