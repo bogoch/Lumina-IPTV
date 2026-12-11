@@ -43,7 +43,8 @@ class HomeTvLayoutTest {
     }
     private val history = listOf(
         WatchProgress(id = "w1", playlistId = "p1", itemKey = "0", contentType = "MOVIE", title = "סרט 0",
-            positionMs = 1_000_000, durationMs = 6_000_000),
+            // A subtitle, so the card doesn't fall back to the text "המשך צפייה" (same as the row title).
+            subtitle = "חלק ראשון", positionMs = 1_000_000, durationMs = 6_000_000),
         WatchProgress(id = "w2", playlistId = "p1", itemKey = "2", contentType = "LIVE", title = "ערוץ 2")
     )
     private val favKeys = setOf(0, 1, 3).map { favoriteCompositeKey(MediaContentType.LIVE, "$it") }.toSet()
