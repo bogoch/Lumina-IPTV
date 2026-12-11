@@ -51,6 +51,7 @@ import com.example.ui.screens.LiveTvScreen
 import com.example.ui.screens.MoviesScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SeriesScreen
+import com.example.ui.screens.SettingsCategory
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LuminaTheme
 import com.example.ui.theme.ObsidianCanvas
@@ -236,7 +237,7 @@ class AppScreensScreenshotTest {
         onQueryChange = {}, onPlayChannel = {}, onToggleChannelFavorite = {}, onOpenMovie = {}, onOpenSeries = {}
     )
 
-    @Composable private fun Settings(isTv: Boolean) = SettingsScreen(
+    @Composable private fun Settings(isTv: Boolean, category: SettingsCategory = SettingsCategory.PROVIDERS) = SettingsScreen(
         userEmail = "user@example.com", userDisplayName = "יונתן", playlists = listOf(pl), activePlaylist = pl,
         accountInfo = XtreamAccountInfo("Active", "01/06/2027", "1", "2", "Asia/Jerusalem"), syncProgress = SyncProgress(),
         displayModePref = DisplayModePreference.AUTO, isHardwareTv = isTv, cleanChannelNames = true,
@@ -244,7 +245,7 @@ class AppScreensScreenshotTest {
         pinnedCategoriesCount = 3, hiddenCategoriesCount = 12, channelCount = 4210, vodCount = 18342, seriesCount = 2210,
         onAddProvider = {}, onEditProvider = {}, onSelectProvider = {}, onDeleteProvider = {}, onSyncNow = {},
         onRefreshEpg = {}, onChangeDisplayMode = {}, onToggleCleanChannelNames = {}, onChangeAutoSyncInterval = {},
-        onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}
+        onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}, initialCategory = category
     )
 
     @Composable private fun Football(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
@@ -301,6 +302,15 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun settings_tv() = capture("settings_tv") { Shell(true, LuminaTab.SETTINGS) { Settings(true) } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun settings_catalog_tv() = capture("settings_catalog_tv") { Shell(true, LuminaTab.SETTINGS) { Settings(true, SettingsCategory.CATALOG) } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun settings_player_tv() = capture("settings_player_tv") { Shell(true, LuminaTab.SETTINGS) { Settings(true, SettingsCategory.PLAYER) } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun settings_general_tv() = capture("settings_general_tv") { Shell(true, LuminaTab.SETTINGS) { Settings(true, SettingsCategory.GENERAL) } }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun football_tv() = capture("football_tv") { Football(true) }
