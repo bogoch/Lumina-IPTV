@@ -39,10 +39,10 @@ data class MemoryBudget(
         const val LOW_MEMORY_CLASS_MB = 192
 
         val NORMAL = MemoryBudget(
-            epgMaxPrograms = 80_000,
+            epgMaxPrograms = 60_000,
             epgMinPerChannel = 24,
             epgMaxPerChannel = 240,
-            epgWindowRowLimit = 60_000,
+            epgWindowRowLimit = 40_000,
             epgDescMaxChars = 400,
             providerLookbackHours = 4L,
             providerLookaheadHours = 32L,
@@ -54,7 +54,7 @@ data class MemoryBudget(
             epgMaxPrograms = 30_000,
             epgMinPerChannel = 12,
             epgMaxPerChannel = 96,
-            epgWindowRowLimit = 20_000,
+            epgWindowRowLimit = 15_000,
             epgDescMaxChars = 200,
             providerLookbackHours = 3L,
             providerLookaheadHours = 30L,

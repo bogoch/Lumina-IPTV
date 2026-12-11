@@ -138,12 +138,10 @@ class IptvCatalogRepository(
                         )
                     }.onFailure { rethrowIfCancelled(it) }.getOrNull()
 
-                    // A server that suddenly answers with nothing at all is far more likely to be
+                    // A server that suddenly answers with no live channels is far more likely to be
                     // having a bad moment than to have emptied the subscription: keep the cache.
-                    if (liveChannels.isEmpty() && vodMovies.isNullOrEmpty() && seriesList.isNullOrEmpty() &&
-                        hasCachedCatalog(profile.id)
-                    ) {
-                        throw IOException("השרת החזיר קטלוג ריק. הקטלוג הקיים נשמר.")
+                    if (liveChannels.isEmpty() && hasCachedCatalog(profile.id)) {
+                        throw IOException("השרת החזיר רשימת ערוצים ריקה. הקטלוג הקיים נשמר.")
                     }
 
                     onProgress(SyncProgress(true, "שומר קטלוג במטמון המהיר...", 0.84f))

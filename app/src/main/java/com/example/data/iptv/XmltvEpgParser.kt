@@ -118,8 +118,9 @@ class XmltvEpgParser(
         val lookaheadHours = if (assumeIsraeliFeed) budget.israeliLookaheadHours else budget.providerLookaheadHours
         // Fair share per XMLTV channel. Feeds usually list one channel's whole schedule before the
         // next, so a single global cap used to fill up on the first channels and leave later ones
-        // (often the ones the user watches) with no guide at all.
-        val perChannelCap = budget.perChannelCap(channels.size)
+        // (often the ones the user watches) with no guide at all. The share is worked out when the
+        // first <programme> arrives, from the <channel> entries that matched one of ours.
+        var perChannelCap = -1
         val maxPrograms = budget.epgMaxPrograms
         val descMaxChars = budget.epgDescMaxChars
         val windowStart = now - lookbackHours * 60L * 60L * 1000L
@@ -295,8 +296,17 @@ class XmltvEpgParser(
                                         }
                                     }
 
-                                    val keptForChannel = programsByXmlId[ch]?.size ?: 0
-                                    if (endMs >= windowStart && startMs <= windowEnd && keptForChannel < perChannelCap) {
+                                    if (perChannelCap < 0) {
+                                        val matchedXmlChannels = xmlIdToStreamIds.values.count { it.isNotEmpty() }
+                                        perChannelCap = budget.perChannelCap(
+                                            if (matchedXmlChannels > 0) matchedXmlChannels else channels.size
+                                        )
+                                    }
+                                    // When a channel is full, a programme that has already ended makes
+                                    // room for this one; otherwise this one is beyond the channel's share.
+                                    val kept = programsByXmlId[ch]
+                                    val hasRoom = kept == null || kept.size < perChannelCap || kept[0].endMs < now
+                                    if (endMs >= windowStart && startMs <= windowEnd && hasRoom) {
                                         inProgramme = true
                                         currentProgXmlId = ch
                                         targetsByXmlId.putIfAbsent(ch, targets)
@@ -355,18 +365,19 @@ class XmltvEpgParser(
                             if (currentTitle.isNotBlank() && currentProgXmlId.isNotBlank()) {
                                 val cleanTitle = currentTitle.take(180)
                                 val cleanDesc = currentDesc.take(descMaxChars)
-                                programsByXmlId
-                                    .getOrPut(currentProgXmlId) { ArrayList(32) }
-                                    .add(
-                                        RawParsedProgram(
-                                            startMs = currentStart,
-                                            endMs = currentEnd,
-                                            title = cleanTitle,
-                                            desc = cleanDesc,
-                                            isHebrew = currentTitleIsHebrew
-                                        )
+                                val kept = programsByXmlId.getOrPut(currentProgXmlId) { ArrayList(32) }
+                                val replacesEnded = kept.size >= perChannelCap && kept.isNotEmpty()
+                                if (replacesEnded) kept.removeAt(0)
+                                kept.add(
+                                    RawParsedProgram(
+                                        startMs = currentStart,
+                                        endMs = currentEnd,
+                                        title = cleanTitle,
+                                        desc = cleanDesc,
+                                        isHebrew = currentTitleIsHebrew
                                     )
-                                parsedProgramCount++
+                                )
+                                if (!replacesEnded) parsedProgramCount++
                             }
                             inProgramme = false
                         }

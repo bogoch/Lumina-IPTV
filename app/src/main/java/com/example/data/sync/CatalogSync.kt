@@ -19,7 +19,13 @@ object CatalogSync {
 
     private val lock = Mutex()
 
+    @Volatile
+    private var runningProfileId: String? = null
+
     val isRunning: Boolean get() = lock.isLocked
+
+    /** True while a full sync of [profileId] is in progress. */
+    fun isSyncing(profileId: String): Boolean = lock.isLocked && runningProfileId == profileId
 
     sealed interface Outcome {
         data class Success(val accountInfo: XtreamAccountInfo?) : Outcome
@@ -35,9 +41,15 @@ object CatalogSync {
         prefsRepo: PreferencesRepository,
         cloudRepo: CloudSyncRepository,
         localFileUri: Uri? = null,
+        /** Wait for a running sync of another provider instead of giving up (e.g. a newly added one). */
+        waitIfBusy: Boolean = false,
         onProgress: (SyncProgress) -> Unit = {}
     ): Outcome {
-        if (!lock.tryLock()) return Outcome.AlreadyRunning
+        if (!lock.tryLock()) {
+            if (!waitIfBusy || isSyncing(profile.id)) return Outcome.AlreadyRunning
+            lock.lock()
+        }
+        runningProfileId = profile.id
         try {
             val result = catalogRepo.syncPlaylist(
                 profile = profile,
@@ -53,6 +65,20 @@ object CatalogSync {
             } else {
                 Outcome.Failure(result.exceptionOrNull() ?: IllegalStateException("סנכרון הספק נכשל."))
             }
+        } finally {
+            runningProfileId = null
+            lock.unlock()
+        }
+    }
+
+    /**
+     * Runs [block] (for example an EPG-only refresh) under the same lock, or returns null
+     * without running it when a sync is already in progress.
+     */
+    suspend fun <T> tryExclusive(block: suspend () -> T): T? {
+        if (!lock.tryLock()) return null
+        try {
+            return block()
         } finally {
             lock.unlock()
         }

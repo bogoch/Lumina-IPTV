@@ -171,6 +171,7 @@ class XtreamClient(
         username: String,
         password: String,
         action: String,
+        idKey: String,
         wantedKeys: Set<String>,
         onItem: (fields: Map<String, String>, index: Int) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
@@ -183,12 +184,13 @@ class XtreamClient(
                 throw IOException("השרת החזיר שגיאה (${response.code}). בדוק את פרטי ההתחברות.")
             }
             val body = response.body ?: throw IOException("תגובה ריקה משרת ה-IPTV.")
-            var count = 0
+            var validItems = 0
             val isArray = XtreamJsonStream.readObjects(body.source(), wantedKeys) { fields, index ->
-                count++
+                if (!fields[idKey].isNullOrBlank()) validItems++
                 onItem(fields, index)
             }
-            if (!isArray && count == 0) {
+            // An error object ({"user_info":{"auth":0}}) is not a list and has no item with an id.
+            if (!isArray && validItems == 0) {
                 throw IOException("תגובה לא צפויה משרת ה-IPTV ($action).")
             }
         }
@@ -202,7 +204,7 @@ class XtreamClient(
     ): Map<String, String> {
         return try {
             val map = HashMap<String, String>()
-            streamList(serverUrl, username, password, action, CATEGORY_KEYS) { obj, _ ->
+            streamList(serverUrl, username, password, action, "category_id", CATEGORY_KEYS) { obj, _ ->
                 val id = obj["category_id"].orEmpty()
                 val name = obj["category_name"].orEmpty().trim()
                 if (id.isNotBlank() && name.isNotBlank()) {
@@ -226,7 +228,7 @@ class XtreamClient(
         val base = normalizeServerUrl(serverUrl)
         val categories = fetchCategoryMap(serverUrl, username, password, "get_live_categories")
         val result = ArrayList<CachedChannelEntity>()
-        streamList(serverUrl, username, password, "get_live_streams", LIVE_KEYS) { obj, i ->
+        streamList(serverUrl, username, password, "get_live_streams", "stream_id", LIVE_KEYS) { obj, i ->
             val streamId = obj["stream_id"].orEmpty()
             if (streamId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Channel $streamId" }
@@ -267,7 +269,7 @@ class XtreamClient(
         val base = normalizeServerUrl(serverUrl)
         val categories = fetchCategoryMap(serverUrl, username, password, "get_vod_categories")
         val result = ArrayList<CachedVodEntity>()
-        streamList(serverUrl, username, password, "get_vod_streams", VOD_KEYS) { obj, _ ->
+        streamList(serverUrl, username, password, "get_vod_streams", "stream_id", VOD_KEYS) { obj, _ ->
             val streamId = obj["stream_id"].orEmpty()
             if (streamId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Movie $streamId" }
@@ -304,7 +306,7 @@ class XtreamClient(
     ): List<CachedSeriesEntity> {
         val categories = fetchCategoryMap(serverUrl, username, password, "get_series_categories")
         val result = ArrayList<CachedSeriesEntity>()
-        streamList(serverUrl, username, password, "get_series", SERIES_KEYS) { obj, _ ->
+        streamList(serverUrl, username, password, "get_series", "series_id", SERIES_KEYS) { obj, _ ->
             val seriesId = obj["series_id"].orEmpty()
             if (seriesId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Series $seriesId" }

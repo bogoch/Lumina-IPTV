@@ -22,8 +22,8 @@ class XmltvEpgBudgetTest {
         CachedChannelEntity("u$streamId", "p", streamId, 1, name, "Documentary", "", "", epgId)
 
     /** A feed that lists all of channel A's programmes before channel B's, like most provider feeds. */
-    private fun feed(aCount: Int, bCount: Int, descLength: Int = 10): String {
-        val start = System.currentTimeMillis() - 60 * 60_000L
+    private fun feed(aCount: Int, bCount: Int, descLength: Int = 10, startMinutesAgo: Long = 60): String {
+        val start = System.currentTimeMillis() - startMinutesAgo * 60_000L
         val sb = StringBuilder("<tv>")
         sb.append("""<channel id="alpha.doc"><display-name>Alpha Docs</display-name></channel>""")
         sb.append("""<channel id="beta.doc"><display-name>Beta Docs</display-name></channel>""")
@@ -60,5 +60,17 @@ class XmltvEpgBudgetTest {
         val rows = parser.parseStream("p", feed(aCount = 3, bCount = 3, descLength = 1000).byteInputStream(), channels)
         assertTrue(rows.isNotEmpty())
         assertTrue(rows.all { it.description.length == budget.epgDescMaxChars })
+    }
+
+    @Test
+    fun aFullChannelKeepsWhatIsOnNowRatherThanThePast() {
+        val budget = MemoryBudget.NORMAL.copy(epgMaxPrograms = 1_000, epgMinPerChannel = 1, epgMaxPerChannel = 10)
+        val parser = XmltvEpgParser(budget = budget)
+        // 3 hours of 10-minute programmes before now, then more after.
+        val rows = parser.parseStream("p", feed(aCount = 60, bCount = 0, startMinutesAgo = 180).byteInputStream(), channels)
+        val now = System.currentTimeMillis()
+        assertEquals(10, rows.size)
+        assertTrue(rows.all { it.endTimeMs >= now - 60_000L })
+        assertTrue(rows.any { it.startTimeMs <= now && it.endTimeMs > now })
     }
 }

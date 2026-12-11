@@ -1307,9 +1307,12 @@ class LuminaViewModel(
     fun syncProvider(profile: PlaylistProfile? = activePlaylist.value, localUri: Uri? = null) {
         val target = profile ?: return
         if (_syncProgress.value.isSyncing) return
-        if (CatalogSync.isRunning) {
+        if (CatalogSync.isSyncing(target.id)) {
             _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
             return
+        }
+        if (CatalogSync.isRunning) {
+            _syncProgress.value = SyncProgress(true, "ממתין לסיום הסנכרון שרץ ברקע...", 0f)
         }
         viewModelScope.launch {
             val outcome = CatalogSync.run(
@@ -1318,7 +1321,8 @@ class LuminaViewModel(
                 catalogRepo = catalogRepo,
                 prefsRepo = prefsRepo,
                 cloudRepo = cloudRepo,
-                localFileUri = localUri
+                localFileUri = localUri,
+                waitIfBusy = true
             ) { progress ->
                 _syncProgress.value = progress
             }
@@ -1332,6 +1336,7 @@ class LuminaViewModel(
                         ?: "סנכרון הספק נכשל. בדוק את החיבור לאינטרנט ופרטי הספק."
                 }
                 CatalogSync.Outcome.AlreadyRunning -> {
+                    _syncProgress.value = SyncProgress()
                     _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
                 }
             }
@@ -1349,15 +1354,19 @@ class LuminaViewModel(
             val backupEpgUrl = prefsRepo.extraEpgUrl.first()
             val includeIsraeli = prefsRepo.autoIsraeliEpg.first()
             val channelsForEpg = rawLiveChannels.value.ifEmpty { liveChannels.value }
-            val res = catalogRepo.refreshEpgOnly(
-                profile = target,
-                channels = channelsForEpg,
-                extraEpgUrl = backupEpgUrl,
-                includeIsraeliEpg = includeIsraeli
-            ) { progress ->
-                _syncProgress.value = progress
+            val res = CatalogSync.tryExclusive {
+                catalogRepo.refreshEpgOnly(
+                    profile = target,
+                    channels = channelsForEpg,
+                    extraEpgUrl = backupEpgUrl,
+                    includeIsraeliEpg = includeIsraeli
+                ) { progress ->
+                    _syncProgress.value = progress
+                }
             }
-            if (res.isSuccess) {
+            if (res == null) {
+                _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
+            } else if (res.isSuccess) {
                 val summary = res.getOrNull()
                 val count = summary?.totalPrograms ?: 0
                 val charltonPart = if (summary != null && summary.charltonBucketsTotal > 0) {
