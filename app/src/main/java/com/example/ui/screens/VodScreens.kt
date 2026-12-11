@@ -60,6 +60,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
@@ -251,7 +252,7 @@ fun MoviesScreen(
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = if (isTv) 168.dp else 124.dp),
+            columns = GridCells.Adaptive(minSize = posterGridMinSize(isTv)),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = hPad,
@@ -259,8 +260,8 @@ fun MoviesScreen(
                 top = 10.dp,
                 bottom = if (isTv) 48.dp else 96.dp
             ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(posterGridSpacing(isTv)),
+            verticalArrangement = Arrangement.spacedBy(posterGridSpacing(isTv))
         ) {
             items(filtered, key = { it.uid }) { movie ->
                 PosterCard(
@@ -403,7 +404,7 @@ fun SeriesScreen(
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = if (isTv) 168.dp else 124.dp),
+            columns = GridCells.Adaptive(minSize = posterGridMinSize(isTv)),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = hPad,
@@ -411,8 +412,8 @@ fun SeriesScreen(
                 top = 10.dp,
                 bottom = if (isTv) 48.dp else 96.dp
             ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(posterGridSpacing(isTv)),
+            verticalArrangement = Arrangement.spacedBy(posterGridSpacing(isTv))
         ) {
             items(filtered, key = { it.uid }) { show ->
                 PosterCard(
@@ -1118,3 +1119,11 @@ private fun DetailHeroBackdrop(
         }
     }
 }
+
+/**
+ * Smallest poster width in the Movies and Series grids. Smaller than before so more posters fit
+ * in a row: about 5 on a TV (960dp wide with the side rail) and 3 on a typical phone (411dp).
+ */
+internal fun posterGridMinSize(isTv: Boolean): Dp = if (isTv) 108.dp else 100.dp
+
+internal fun posterGridSpacing(isTv: Boolean): Dp = if (isTv) 12.dp else 10.dp

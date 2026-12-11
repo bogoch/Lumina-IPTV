@@ -294,6 +294,9 @@ class AppScreensScreenshotTest {
     fun movies_tv() = capture("movies_tv") { Shell(true, LuminaTab.MOVIES) { Movies() } }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun series_tv() = capture("series_tv") { Shell(true, LuminaTab.SERIES) { Series() } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun movie_detail_tv() = capture("movie_detail_tv") { CompositionLocalProvider(LocalIsTvMode provides true) { MovieDetail() } }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
@@ -322,6 +325,9 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun live_phone() = capture("live_phone") { Shell(false, LuminaTab.LIVE) { Live(grid = false) } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun movies_phone() = capture("movies_phone") { Shell(false, LuminaTab.MOVIES) { Movies() } }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun series_phone() = capture("series_phone") { Shell(false, LuminaTab.SERIES) { Series() } }
