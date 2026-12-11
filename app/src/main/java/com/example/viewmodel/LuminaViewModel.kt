@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -151,6 +152,7 @@ class LuminaViewModel(
     companion object {
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
+        private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
         private const val CURRENT_EPG_PARSER_VERSION = 2
 
         fun create(context: Context, databaseId: String, currentUserId: String): LuminaViewModel {
@@ -554,8 +556,20 @@ class LuminaViewModel(
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    /**
+     * Re-runs the EPG window query every 30 minutes. The window (3h back, 28h ahead) is computed
+     * from the clock when the query starts, so without this a TV left on for a day kept the
+     * window of the moment the app opened.
+     */
+    private val epgWindowTicker = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(EPG_WINDOW_REFRESH_MS)
+        }
+    }
+
     val epgPrograms: StateFlow<List<CachedEpgEntity>> =
-        combine(activePlaylist, epgTimeOffsetMinutesPref) { pl, offsetMin -> pl to offsetMin }
+        combine(activePlaylist, epgTimeOffsetMinutesPref, epgWindowTicker) { pl, offsetMin, _ -> pl to offsetMin }
             .flatMapLatest { (pl, offsetMin) ->
                 if (pl == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(pl.id, offsetMin)
             }
