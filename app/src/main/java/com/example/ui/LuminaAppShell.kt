@@ -538,6 +538,7 @@ fun LuminaAuthenticatedRoot(
                                         onSelectProvider = luminaViewModel::selectActiveProvider,
                                         onDeleteProvider = luminaViewModel::deleteProvider,
                                         onSyncNow = { luminaViewModel.syncProvider() },
+                                        onToggleBackgroundSync = luminaViewModel::setBackgroundSyncEnabled,
                                         onRefreshEpg = luminaViewModel::refreshEpg,
                                         onChangeDisplayMode = luminaViewModel::setDisplayMode,
                                         onToggleCleanChannelNames = luminaViewModel::setCleanChannelNames,

@@ -58,13 +58,14 @@ interface IptvDao {
         SELECT * FROM cached_epg
         WHERE playlistId = :playlistId AND endTimeMs >= :windowStartMs AND startTimeMs <= :windowEndMs
         ORDER BY startTimeMs ASC
-        LIMIT 25000
+        LIMIT :rowLimit
         """
     )
     fun observeEpgWindow(
         playlistId: String,
         windowStartMs: Long,
-        windowEndMs: Long
+        windowEndMs: Long,
+        rowLimit: Int
     ): Flow<List<CachedEpgEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -84,19 +85,24 @@ interface IptvDao {
     fun searchSeries(playlistId: String, query: String): Flow<List<CachedSeriesEntity>>
 
     // --- ATOMIC REPLACE HELPERS ---
+    /** Replaces the cached catalog. A null [vod] or [series] list keeps what is cached (fetch failed). */
     @Transaction
     suspend fun replaceCatalog(
         playlistId: String,
         channels: List<CachedChannelEntity>,
-        vod: List<CachedVodEntity>,
-        series: List<CachedSeriesEntity>
+        vod: List<CachedVodEntity>?,
+        series: List<CachedSeriesEntity>?
     ) {
         deleteChannelsForPlaylist(playlistId)
-        deleteVodForPlaylist(playlistId)
-        deleteSeriesForPlaylist(playlistId)
         channels.chunked(500).forEach { insertChannels(it) }
-        vod.chunked(500).forEach { insertVod(it) }
-        series.chunked(500).forEach { insertSeries(it) }
+        if (vod != null) {
+            deleteVodForPlaylist(playlistId)
+            vod.chunked(500).forEach { insertVod(it) }
+        }
+        if (series != null) {
+            deleteSeriesForPlaylist(playlistId)
+            series.chunked(500).forEach { insertSeries(it) }
+        }
     }
 
     @Transaction

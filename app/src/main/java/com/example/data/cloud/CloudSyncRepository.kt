@@ -41,6 +41,14 @@ class CloudSyncRepository(
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
+    /** One-shot read of the user's playlists (used by background sync; falls back to Firestore's cache). */
+    suspend fun fetchPlaylistsOnce(userId: String): List<PlaylistProfile> {
+        if (userId.isBlank()) return emptyList()
+        return userDoc(userId).collection("playlists").get().await()
+            .toObjects(PlaylistProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+    }
+
     fun observePlaylists(userId: String): Flow<List<PlaylistProfile>> = flow {
         if (userId.isBlank()) {
             emit(emptyList())
