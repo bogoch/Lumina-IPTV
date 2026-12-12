@@ -1979,6 +1979,17 @@ fun LuminaPlayerScreen(
                                         }
                                     }
                                 }
+                                val curDescription = curProg?.description?.trim().orEmpty()
+                                if (curDescription.isNotEmpty()) {
+                                    Text(
+                                        text = curDescription,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PlatinumText.copy(alpha = 0.78f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("player_now_description")
+                                    )
+                                }
                                 if (curProg != null) {
                                     LinearProgressIndicator(
                                         progress = { nowNext.progressFraction() },

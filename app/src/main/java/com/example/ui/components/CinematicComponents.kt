@@ -50,6 +50,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -535,10 +540,14 @@ fun ChannelCard(
     val progress = nowNext?.progressFraction() ?: 0f
     val shape = RoundedCornerShape(14.dp)
     val menuAction: (() -> Unit)? = onLongClick ?: onOpenSchedule
+    // On TV the focused row also shows what the current programme is about (from the guide).
+    var rowFocused by remember { mutableStateOf(false) }
+    val nowDescription = currentProg?.description?.trim().orEmpty()
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .onFocusChanged { rowFocused = it.hasFocus }
             .luminaInteractive(
                 shape = shape,
                 tvScale = 1.02f,
@@ -670,6 +679,16 @@ fun ChannelCard(
                     gapSize = 0.dp,
                     drawStopIndicator = {}
                 )
+                if (isTv && rowFocused && nowDescription.isNotEmpty()) {
+                    Text(
+                        text = nowDescription,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateMutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("channel_now_description_${channel.streamId}")
+                    )
+                }
             } else {
                 Text(
                     text = channel.categoryName.ifBlank { "אין מידע על התוכנית" },
