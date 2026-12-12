@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.example.data.football.FixtureWatchTarget
+import com.example.data.football.MatchStreamResolution
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.player.PlayerMatchStatsDrawer
@@ -84,15 +85,7 @@ class MatchStatsScreenshotTest {
                 onClose = {},
                 suggestedFixtureIds = if (detected) emptyList() else listOf("1"),
                 initialTab = tab,
-                watchTarget = if (withWatchButton) FixtureWatchTarget(
-                    eventId = SampleFootball.main.eventId,
-                    channel = CachedChannelEntity(
-                        uid = "p_5", playlistId = "p", streamId = "5", number = 5, name = "Sport 5 HD",
-                        categoryName = "Sport", logoUrl = "", streamUrl = "", epgChannelId = ""
-                    ),
-                    backups = emptyList(),
-                    labelHe = "ספורט 5"
-                ) else null
+                watchTarget = if (withWatchButton) sampleWatchTarget() else null
             )
         }
     }
@@ -167,5 +160,18 @@ class MatchStatsScreenshotTest {
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun watchButton_phonePortrait() = capture("watch_button_phone_portrait") {
         Frame(isTv = false) { Drawer(isPortrait = true, withWatchButton = true) }
+    }
+
+    private fun sampleWatchTarget(): FixtureWatchTarget {
+        val channel = CachedChannelEntity(
+            uid = "p_5", playlistId = "p", streamId = "5", number = 5, name = "Sport 5 HD",
+            categoryName = "Sport", logoUrl = "", streamUrl = "", epgChannelId = ""
+        )
+        return FixtureWatchTarget(
+            eventId = SampleFootball.main.eventId,
+            channel = channel,
+            resolution = MatchStreamResolution(SampleFootball.main, directMatch = null, candidates = emptyList()),
+            labelHe = "ספורט 5"
+        )
     }
 }

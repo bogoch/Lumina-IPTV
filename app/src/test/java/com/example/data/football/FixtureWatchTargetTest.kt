@@ -38,7 +38,7 @@ class FixtureWatchTargetTest {
         assertEquals("e1", t.eventId)
         assertEquals("5", t.channel.streamId)
         assertEquals("ספורט 5", t.labelHe)
-        assertEquals(listOf("5", "6"), t.backups.map { it.streamId })
+        assertEquals(listOf("5", "6"), t.resolution.candidates.map { it.channel.streamId })
     }
 
     @Test
