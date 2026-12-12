@@ -85,6 +85,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 fun favoriteCompositeKey(contentType: MediaContentType, itemKey: String): String =
     "${contentType.name}::$itemKey"
@@ -180,6 +181,7 @@ class LuminaViewModel(
     companion object {
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
+        private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
         private const val CURRENT_EPG_PARSER_VERSION = 2
         private const val BACKGROUND_SYNC_RUNNING_MESSAGE = "סנכרון כבר רץ ברקע. הנתונים יתעדכנו כשיסתיים."
@@ -2425,31 +2427,95 @@ class LuminaViewModel(
         updateShownFixtureWatchTarget(fixture)
     }
 
+    /**
+     * Channel lookups for matches, kept while the catalog, guide and settings they came from stay
+     * the same. Scanning ~14k channels takes seconds on a TV stick, so the drawer's button used to
+     * appear late; now each match is looked up once (and the drawer's other matches ahead of time).
+     */
+    private data class WatchLookupStamp(val channels: Int, val epg: Int, val favorites: Int, val preferIsraeli: Boolean)
+    private class CachedWatchLookup(val stamp: WatchLookupStamp, val atMs: Long, val resolution: MatchStreamResolution?)
+    private val watchLookupCache = java.util.concurrent.ConcurrentHashMap<String, CachedWatchLookup>()
+    private var watchPrefetchJob: Job? = null
+    private var watchTargetEventId: String? = null
+
+    private fun currentWatchLookupStamp() = WatchLookupStamp(
+        channels = System.identityHashCode(liveChannels.value),
+        epg = System.identityHashCode(epgByChannelId.value),
+        favorites = System.identityHashCode(favoriteKeys.value),
+        preferIsraeli = preferIsraeliStreamsPref.value
+    )
+
+    private fun cachedWatchLookup(fixture: FootballFixture, stamp: WatchLookupStamp, nowMs: Long): CachedWatchLookup? =
+        watchLookupCache[fixture.eventId]?.takeIf { it.stamp == stamp && nowMs - it.atMs < WATCH_LOOKUP_TTL_MS }
+
+    /** Runs on a background thread. */
+    private fun lookUpWatchResolution(fixture: FootballFixture, stamp: WatchLookupStamp): MatchStreamResolution? {
+        val now = System.currentTimeMillis()
+        cachedWatchLookup(fixture, stamp, now)?.let { return it.resolution }
+        val channels = liveChannels.value
+        if (channels.isEmpty()) return null
+        val resolution = runCatching {
+            MatchStreamMatcher.resolveStreamsForFixture(
+                fixture = fixture,
+                channels = channels,
+                epgByChannelId = epgByChannelId.value,
+                favoriteKeys = favoriteKeys.value,
+                preferIsraeliStreams = preferIsraeliStreamsPref.value
+            )
+        }.getOrNull()
+        if (watchLookupCache.size > 64) watchLookupCache.clear()
+        watchLookupCache[fixture.eventId] = CachedWatchLookup(stamp, now, resolution)
+        return resolution
+    }
+
     /** Finds the channel for the match shown in the stats drawer. Only looks, never switches. */
     private fun updateShownFixtureWatchTarget(fixture: FootballFixture?) {
+        // The same match is being looked up right now: let that lookup finish.
+        if (fixture != null && watchTargetJob?.isActive == true && watchTargetEventId == fixture.eventId) return
         watchTargetJob?.cancel()
+        watchTargetEventId = fixture?.eventId
         if (fixture == null) {
             _shownFixtureWatchTarget.value = null
             return
         }
         if (_shownFixtureWatchTarget.value?.eventId != fixture.eventId) _shownFixtureWatchTarget.value = null
         val currentId = _activePlayback.value?.itemKey
-        val channels = liveChannels.value
-        if (channels.isEmpty()) return
+        if (liveChannels.value.isEmpty()) return
+        val stamp = currentWatchLookupStamp()
+        // Looked up already (when the drawer opened): show the button right away.
+        cachedWatchLookup(fixture, stamp, System.currentTimeMillis())?.let { hit ->
+            _shownFixtureWatchTarget.value = FixtureWatchTargets.from(hit.resolution, currentId)
+            prefetchDrawerWatchTargets(stamp)
+            return
+        }
         watchTargetJob = safeScope.launch {
-            val resolution = withContext(Dispatchers.Default) {
-                runCatching {
-                    MatchStreamMatcher.resolveStreamsForFixture(
-                        fixture = fixture,
-                        channels = channels,
-                        epgByChannelId = epgByChannelId.value,
-                        favoriteKeys = favoriteKeys.value,
-                        preferIsraeliStreams = preferIsraeliStreamsPref.value
-                    )
-                }.getOrNull()
-            }
+            val resolution = withContext(Dispatchers.Default) { lookUpWatchResolution(fixture, stamp) }
             if (!isActive || _activeMatchFixture.value?.eventId != fixture.eventId) return@launch
             _shownFixtureWatchTarget.value = FixtureWatchTargets.from(resolution, currentId)
+            prefetchDrawerWatchTargets(stamp)
+        }
+    }
+
+    /**
+     * After the shown match, looks up the drawer's other live or soon-starting matches one by one
+     * in the background, so switching to one of them shows its button at once.
+     */
+    private fun prefetchDrawerWatchTargets(stamp: WatchLookupStamp) {
+        if (watchPrefetchJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        val todo = _matchCenterFixtures.value
+            .filter { fx ->
+                !fx.isFinished && (fx.isLive || (fx.kickoffMs > 0 && kotlin.math.abs(fx.kickoffMs - now) < 3 * 60 * 60_000L))
+            }
+            .filter { cachedWatchLookup(it, stamp, now) == null }
+            .take(24)
+        if (todo.isEmpty()) return
+        watchPrefetchJob = safeScope.launch(Dispatchers.Default) {
+            for (fx in todo) {
+                if (!isActive || currentWatchLookupStamp() != stamp) return@launch
+                lookUpWatchResolution(fx, stamp)
+                yield()
+            }
         }
     }
 
@@ -2468,6 +2534,9 @@ class LuminaViewModel(
     fun refreshActiveMatchDetails() {
         safeScope.launch {
             val chosen = _activeMatchFixture.value
+            // Start the channel lookup for the match already shown, without waiting for the
+            // fixtures download below (the result is cached, so the second call is free).
+            if (chosen != null) updateShownFixtureWatchTarget(chosen)
             if (chosen == null || activeMatchAutoDetected) {
                 val fixtures = loadMatchCenterFixtures()
                 val ranked = rankFixturesForCurrentPlayback(fixtures)
