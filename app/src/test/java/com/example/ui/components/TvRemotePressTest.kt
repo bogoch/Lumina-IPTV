@@ -35,7 +35,7 @@ class TvRemotePressTest {
 
     private var clicks = 0
     private var longClicks = 0
-    private val onClick = { clicks++ }
+    private val onClick: () -> Unit = { clicks++ }
     private val onLong: () -> Unit = { longClicks++ }
 
     @Test
