@@ -25,6 +25,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.data.iptv.MatchReminderManager
 import kotlinx.coroutines.launch
 import com.example.data.cloud.authStateFlow
+import com.example.ui.LowMemoryImageLoader
 import com.example.ui.LuminaAuthenticatedRoot
 import com.example.ui.auth.AuthScreen
 import com.example.ui.components.LocalAutoPipSetter
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LowMemoryImageLoader.installIfNeeded(this)
         // Alarms are cleared by a force-stop or a reboot; restore saved reminders.
         lifecycleScope.launch { runCatching { MatchReminderManager.rescheduleAll(applicationContext) } }
         enableEdgeToEdge(

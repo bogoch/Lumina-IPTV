@@ -112,6 +112,12 @@ interface IptvDao {
     }
 
     @Transaction
+    suspend fun clearVodAndSeries(playlistId: String) {
+        deleteVodForPlaylist(playlistId)
+        deleteSeriesForPlaylist(playlistId)
+    }
+
+    @Transaction
     suspend fun deleteAllForPlaylist(playlistId: String) {
         deleteChannelsForPlaylist(playlistId)
         deleteVodForPlaylist(playlistId)
