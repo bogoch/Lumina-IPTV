@@ -25,7 +25,9 @@
         android:required="false" />
 
     <application
+        android:name=".LuminaApp"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:banner="@drawable/tv_banner"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
