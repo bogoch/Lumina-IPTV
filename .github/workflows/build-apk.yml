@@ -94,6 +94,15 @@ jobs:
           echo "Signing certificate fingerprints:"
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
 
+      # Robolectric downloads android-all jars from Maven Central during the tests; a failed download
+      # failed main builds (AssertionError in MavenArtifactFetcher). Keep them between runs.
+      - name: Cache Robolectric android-all jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+
       - name: Build optimized APK and run unit tests
         env:
           # Every run gets a higher versionCode (100 + run number) so installed apps can update.
