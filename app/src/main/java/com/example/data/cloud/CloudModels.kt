@@ -70,6 +70,18 @@ data class PlaylistProfile(
         get() = pinnedCategories.firstOrNull { it.startsWith(HIGHLIGHTLY_KEY_PREFIX) }
             ?.removePrefix(HIGHLIGHTLY_KEY_PREFIX)
 
+    /** Hidden categories chosen by the user, without the tagged stream-quality entries. */
+    val realHiddenCategories: List<String>
+        get() = hiddenCategories.filterNot { it.startsWith(STREAM_QUALITY_PREFIX) }
+
+    /**
+     * The account copy of the measured stream qualities of this provider, keyed by stream id.
+     * Kept as tagged entries in [hiddenCategories]: the deployed Firestore rules already allow
+     * that field (and cap only the number of entries), so no rules change is needed.
+     */
+    val cloudStreamQualities: Map<String, com.example.data.local.MeasuredQuality>
+        get() = decodeStreamQualities(hiddenCategories)
+
     /** [encodePinnedAndFavOrder] that keeps this playlist's Highlightly key entry. */
     fun encodePinnedKeepingSettings(realPinned: List<String>, favOrder: List<String>): List<String> =
         encodePinnedAndFavOrder(realPinned, favOrder, cloudHighlightlyKey)
@@ -107,6 +119,62 @@ data class PlaylistProfile(
         const val FAV_ORDER_PREFIX = "__favord__:"
         const val WATCHLIST_KEY_PREFIX = "wl::"
         const val HIGHLIGHTLY_KEY_PREFIX = "__hlkey__:"
+
+        const val STREAM_QUALITY_PREFIX = "__sq__:"
+        private const val STREAM_QUALITY_CHUNK_CHARS = 20_000
+        const val MAX_STREAM_QUALITIES = 4000
+
+        /** Firestore rules cap hiddenCategories at 300 entries. */
+        const val MAX_HIDDEN_ENTRIES = 300
+
+        /** "id=w,h,fps,codec;id=..." split into a few long entries. */
+        fun encodeStreamQualities(byStreamId: Map<String, com.example.data.local.MeasuredQuality>): List<String> {
+            val items = byStreamId.entries
+                .filter { (id, q) -> q.isKnown && id.isNotBlank() && id.none { it in ";=,\n" } }
+                .sortedBy { it.key }
+                .take(MAX_STREAM_QUALITIES)
+                .map { (id, q) -> "$id=${q.width},${q.height},${q.frameRate},${q.codec.filter { it !in ";=,\n" }}" }
+            val chunks = mutableListOf<String>()
+            val current = StringBuilder()
+            for (item in items) {
+                if (current.isNotEmpty() && current.length + item.length + 1 > STREAM_QUALITY_CHUNK_CHARS) {
+                    chunks += STREAM_QUALITY_PREFIX + current
+                    current.clear()
+                }
+                if (current.isNotEmpty()) current.append(';')
+                current.append(item)
+            }
+            if (current.isNotEmpty()) chunks += STREAM_QUALITY_PREFIX + current
+            return chunks
+        }
+
+        fun decodeStreamQualities(hidden: List<String>): Map<String, com.example.data.local.MeasuredQuality> {
+            val out = mutableMapOf<String, com.example.data.local.MeasuredQuality>()
+            hidden.filter { it.startsWith(STREAM_QUALITY_PREFIX) }.forEach { entry ->
+                entry.removePrefix(STREAM_QUALITY_PREFIX).split(';').forEach { item ->
+                    val eq = item.indexOf('=')
+                    if (eq <= 0) return@forEach
+                    val parts = item.substring(eq + 1).split(',')
+                    val w = parts.getOrNull(0)?.toIntOrNull() ?: return@forEach
+                    val h = parts.getOrNull(1)?.toIntOrNull() ?: return@forEach
+                    val q = com.example.data.local.MeasuredQuality(
+                        w, h, parts.getOrNull(2)?.toIntOrNull() ?: 0, parts.getOrNull(3).orEmpty()
+                    )
+                    if (q.isKnown) out[item.substring(0, eq)] = q
+                }
+            }
+            return out
+        }
+
+        /** [hidden] with its stream-quality entries replaced, real hidden categories first. */
+        fun withStreamQualities(
+            hidden: List<String>,
+            byStreamId: Map<String, com.example.data.local.MeasuredQuality>
+        ): List<String> {
+            val real = hidden.filterNot { it.startsWith(STREAM_QUALITY_PREFIX) }.distinct()
+            val encoded = encodeStreamQualities(byStreamId)
+            return real.take(MAX_HIDDEN_ENTRIES - encoded.size) + encoded
+        }
 
         /** Firestore rules cap pinnedCategories at 200 entries. */
         const val MAX_PINNED_ENTRIES = 200

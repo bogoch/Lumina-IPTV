@@ -97,4 +97,4 @@ internal fun remoteSeekStepMs(repeatCount: Int): Long = when {
 }
 
 /** Which controls button gets the focus when the controls show on TV. */
-internal enum class HudFocusTarget { PLAY_PAUSE, MATCH_STATS, CHANNEL_DRAWER, SCHEDULE }
+internal enum class HudFocusTarget { PLAY_PAUSE, MATCH_STATS, CHANNEL_DRAWER, SCHEDULE, BACKUP, MORE }

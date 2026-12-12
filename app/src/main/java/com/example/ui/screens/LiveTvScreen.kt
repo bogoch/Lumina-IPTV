@@ -450,6 +450,13 @@ private fun ChannelLogoGridCard(
                 )
             }
 
+            com.example.ui.components.StreamQualityChip(
+                channel,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+            )
+
             if (channel.tvArchive) {
                 Surface(
                     color = ObsidianSurface.copy(alpha = 0.92f),
