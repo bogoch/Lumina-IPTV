@@ -1357,7 +1357,7 @@ private fun HighlightlyKeySection(
             color = PlatinumText
         )
         Text(
-            text = "סטטיסטיקה, אירועים והרכבים מ־Highlightly. מפתח חינמי (100 בקשות ביום) נשמר רק במכשיר הזה.",
+            text = "סטטיסטיקה, אירועים והרכבים מ־Highlightly. מפתח חינמי (100 בקשות ביום) נשמר בחשבון שלך ועובר אוטומטית לכל מכשיר שמחובר אליו.",
             style = MaterialTheme.typography.labelSmall,
             color = SlateMutedText
         )

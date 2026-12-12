@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -135,6 +136,57 @@ class CloudSyncRepository(
                 }
         )
     }
+
+    /**
+     * Account settings (users/{uid}/settings/app). Emits null when the server confirms there is no
+     * document yet. A "missing" answer that comes only from the local cache is skipped, so a device
+     * whose cache is empty never overwrites a key another device already saved. Errors (offline,
+     * rules not yet published) end the flow quietly: the device key keeps working on its own.
+     */
+    fun observeAppSettings(userId: String): Flow<CloudAppSettings?> = flow {
+        if (userId.isBlank()) return@flow
+        emitAll(
+            appSettingsDoc(userId).snapshots()
+                .filter { snap -> snap.exists() || !snap.metadata.isFromCache }
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else CloudAppSettings(
+                        highlightlyKey = snap.getString(CloudAppSettings.FIELD_HIGHLIGHTLY_KEY).orEmpty()
+                    )
+                }
+                .catch { error ->
+                    if (error is CancellationException &&
+                        generateSequence(error.cause) { it.cause }.none { it is FirebaseFirestoreException }
+                    ) throw error
+                    if (auth.currentUser?.uid == userId) {
+                        handleFirestoreError(error, OperationType.GET, "users/$userId/settings/app")
+                    }
+                }
+        )
+    }
+
+    /** Saves the Highlightly key to the account. An empty key is saved too, so a deletion syncs. */
+    suspend fun saveHighlightlyKey(userId: String, key: String): Result<Unit> {
+        val path = "users/$userId/settings/app"
+        return try {
+            val uid = requireUserId(userId)
+            appSettingsDoc(uid).set(
+                mapOf(
+                    CloudAppSettings.FIELD_HIGHLIGHTLY_KEY to CloudAppSettings.cleanKey(key),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun appSettingsDoc(uid: String) =
+        userDoc(uid).collection(CloudAppSettings.COLLECTION).document(CloudAppSettings.DOC_ID)
 
     suspend fun savePlaylist(
         userId: String,

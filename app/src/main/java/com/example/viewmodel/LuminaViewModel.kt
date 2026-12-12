@@ -16,6 +16,8 @@ import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.FootballMatchDetails
 import com.example.data.football.HighlightlyUsage
+import com.example.data.cloud.HighlightlyKeySync
+import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
@@ -297,6 +299,27 @@ class LuminaViewModel(
             prefsRepo.setHighlightlyApiKey(key)
             footballApiClient.highlightly.resetUsage()
             _statusBanner.value = if (key.isBlank()) "מפתח הנתונים לליגת העל נמחק" else "מפתח הנתונים לליגת העל נשמר"
+            // Account copy, so the viewer's other devices get it after sign-in. Failure keeps the device key.
+            if (currentUserId.isNotBlank()) cloudRepo.saveHighlightlyKey(currentUserId, key)
+        }
+    }
+
+    /** Keeps the device Highlightly key in step with the account copy (users/{uid}/settings/app). */
+    private fun startHighlightlyKeySync() {
+        if (currentUserId.isBlank()) return
+        viewModelScope.launch {
+            cloudRepo.observeAppSettings(currentUserId).collect { remote ->
+                val local = prefsRepo.highlightlyApiKey.first()
+                when (val action = HighlightlyKeySync.decide(local, remote)) {
+                    HighlightlyKeySyncAction.None -> Unit
+                    is HighlightlyKeySyncAction.ApplyToDevice -> {
+                        prefsRepo.setHighlightlyApiKey(action.key)
+                        footballApiClient.highlightly.resetUsage()
+                    }
+                    is HighlightlyKeySyncAction.UploadToAccount ->
+                        cloudRepo.saveHighlightlyKey(currentUserId, action.key)
+                }
+            }
         }
     }
 
@@ -803,6 +826,8 @@ class LuminaViewModel(
     private var hasTriggeredAutoPlay: Boolean = false
 
     init {
+        startHighlightlyKeySync()
+
         // Stagger football fixtures load so cold launch stays instantaneous and responsive
         viewModelScope.launch {
             delay(1200L)

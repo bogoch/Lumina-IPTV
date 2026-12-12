@@ -135,6 +135,22 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(favoriteId);
       }
 
+      // Account settings shared by the owner's devices (one document: settings/app).
+      // Holds the owner's own Highlightly key so a new device gets it after sign-in.
+      match /settings/{settingsId} {
+        allow get: if isOwner(userId) && settingsId == 'app';
+
+        allow create, update: if isOwner(userId) &&
+                                 settingsId == 'app' &&
+                                 incoming().keys().hasAll(['highlightlyKey', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['highlightlyKey', 'updatedAt']) &&
+                                 incoming().highlightlyKey is string &&
+                                 incoming().highlightlyKey.size() <= 200 &&
+                                 isValidTimestamp(incoming().updatedAt);
+
+        allow delete: if isOwner(userId) && settingsId == 'app';
+      }
+
       // Watch history / continue watching subcollection
       match /watchHistory/{historyId} {
         allow get: if isOwner(userId) && isValidId(historyId);

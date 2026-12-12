@@ -288,7 +288,7 @@ class PreferencesRepository(private val context: Context) {
         prefs[keyPreferIsraeliStreams] ?: true
     }
 
-    /** The viewer's own Highlightly key (free plan). Stays on the device: never synced or committed. */
+    /** The viewer's own Highlightly key (free plan). Device copy; the account copy syncs it (never committed). */
     val highlightlyApiKey: Flow<String> = context.luminaDataStore.data.map { prefs ->
         prefs[keyHighlightlyApiKey] ?: ""
     }
