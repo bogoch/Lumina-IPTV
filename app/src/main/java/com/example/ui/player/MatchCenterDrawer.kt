@@ -74,6 +74,7 @@ import coil.compose.AsyncImage
 import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballFixture
 import com.example.data.football.FootballMatchDetails
+import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.LineupLayout
 import com.example.data.football.LineupPlayer
 import com.example.data.football.MatchStatRow
@@ -177,7 +178,9 @@ fun PlayerMatchStatsDrawer(
     onAddParallelToMultiView: (FootballFixture) -> Unit,
     onClose: () -> Unit,
     suggestedFixtureIds: List<String> = emptyList(),
-    initialTab: Int = 0
+    initialTab: Int = 0,
+    watchTarget: FixtureWatchTarget? = null,
+    onWatchShownFixture: () -> Unit = {}
 ) {
     // 0 = stats, 1 = events, 2 = lineups, 3 = table, 4 = other matches
     var selectedTab by remember { mutableIntStateOf(initialTab) }
@@ -232,6 +235,10 @@ fun PlayerMatchStatsDrawer(
                 compact = isPortrait || selectedTab == 2,
                 onReveal = { revealed = !revealed }
             )
+            // Browsing another match's stats never changes the stream; this button does, on request.
+            watchTarget?.takeIf { it.eventId == fixture.eventId }?.let { target ->
+                WatchMatchButton(channelLabel = target.labelHe, onClick = onWatchShownFixture)
+            }
             DrawerTabs(
                 selected = selectedTab,
                 labels = listOf("נתונים", "אירועים", "הרכבים", "טבלה", if (otherLive.isEmpty()) "משחקים" else "משחקים ${otherLive.size}"),
@@ -1363,6 +1370,40 @@ private fun TeamLine(name: String, score: String, color: Color) {
         if (score.isNotBlank()) {
             Text(score, style = NumberStyle, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = PlatinumText)
         }
+    }
+}
+
+@Composable
+private fun WatchMatchButton(channelLabel: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(LiveCrimson.copy(alpha = 0.16f))
+            .border(1.dp, LiveCrimson.copy(alpha = 0.45f), shape)
+            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onClick)
+            .testTag("player_drawer_watch_shown_match")
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PlatinumText, modifier = Modifier.size(20.dp))
+        Text(
+            text = "עבור לשידור של המשחק",
+            style = MaterialTheme.typography.labelLarge,
+            color = PlatinumText,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = channelLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = SlateMutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 150.dp)
+        )
     }
 }
 

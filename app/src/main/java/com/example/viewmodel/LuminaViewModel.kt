@@ -19,6 +19,8 @@ import com.example.data.football.HighlightlyUsage
 import com.example.data.football.QuotaUse
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
+import com.example.data.football.FixtureWatchTarget
+import com.example.data.football.FixtureWatchTargets
 import com.example.data.football.MatchStreamResolution
 import com.example.data.iptv.ChannelNameCleaner
 import com.example.data.iptv.IptvCatalogRepository
@@ -54,6 +56,8 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -338,6 +342,14 @@ class LuminaViewModel(
     private val _suggestedMatchIds = MutableStateFlow<List<String>>(emptyList())
     val suggestedMatchIds: StateFlow<List<String>> = _suggestedMatchIds.asStateFlow()
     val activeMatchFixture: StateFlow<FootballFixture?> = _activeMatchFixture.asStateFlow()
+
+    /**
+     * Channel airing the match the stats drawer shows, when the EPG confirms it and the viewer is
+     * on another channel. Drives the drawer's "watch this match" button; never switches by itself.
+     */
+    private val _shownFixtureWatchTarget = MutableStateFlow<FixtureWatchTarget?>(null)
+    val shownFixtureWatchTarget: StateFlow<FixtureWatchTarget?> = _shownFixtureWatchTarget.asStateFlow()
+    private var watchTargetJob: Job? = null
 
     private val _activeMatchDetails = MutableStateFlow<FootballMatchDetails?>(null)
     val activeMatchDetails: StateFlow<FootballMatchDetails?> = _activeMatchDetails.asStateFlow()
@@ -1589,6 +1601,8 @@ class LuminaViewModel(
             activeMatchChannelIds = emptySet()
             activeMatchAutoDetected = false
         }
+        watchTargetJob?.cancel()
+        _shownFixtureWatchTarget.value = null
         if (!preserveContext) {
             _zapContextChannels.value = contextChannels?.takeIf { it.isNotEmpty() }
         }
@@ -2260,6 +2274,43 @@ class LuminaViewModel(
         // The viewer chose this match for what they are watching: keep it while they stay here.
         _activePlayback.value?.itemKey?.let { activeMatchChannelIds = activeMatchChannelIds + it }
         loadMatchDetails(fixture)
+        updateShownFixtureWatchTarget(fixture)
+    }
+
+    /** Finds the channel for the match shown in the stats drawer. Only looks, never switches. */
+    private fun updateShownFixtureWatchTarget(fixture: FootballFixture?) {
+        watchTargetJob?.cancel()
+        if (fixture == null) {
+            _shownFixtureWatchTarget.value = null
+            return
+        }
+        if (_shownFixtureWatchTarget.value?.eventId != fixture.eventId) _shownFixtureWatchTarget.value = null
+        val currentId = _activePlayback.value?.itemKey
+        val channels = liveChannels.value
+        if (channels.isEmpty()) return
+        watchTargetJob = viewModelScope.launch {
+            val resolution = withContext(Dispatchers.Default) {
+                runCatching {
+                    MatchStreamMatcher.resolveStreamsForFixture(
+                        fixture = fixture,
+                        channels = channels,
+                        epgByChannelId = epgByChannelId.value,
+                        favoriteKeys = favoriteKeys.value,
+                        preferIsraeliStreams = preferIsraeliStreamsPref.value
+                    )
+                }.getOrNull()
+            }
+            if (!isActive || _activeMatchFixture.value?.eventId != fixture.eventId) return@launch
+            _shownFixtureWatchTarget.value = FixtureWatchTargets.from(resolution, currentId)
+        }
+    }
+
+    /** The viewer tapped "watch this match" in the stats drawer. */
+    fun watchShownFixture() {
+        val fixture = _activeMatchFixture.value ?: return
+        val target = _shownFixtureWatchTarget.value?.takeIf { it.eventId == fixture.eventId } ?: return
+        _shownFixtureWatchTarget.value = null
+        playFixtureOnChannel(fixture = fixture, channel = target.channel, backupCandidates = target.backups)
     }
 
     /**
@@ -2290,6 +2341,7 @@ class LuminaViewModel(
                 loadMatchCenterFixtures()
             }
             _activeMatchFixture.value?.let { loadMatchDetails(it) }
+            updateShownFixtureWatchTarget(_activeMatchFixture.value)
         }
     }
 

@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import com.example.data.football.FixtureWatchTarget
+import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.player.PlayerMatchStatsDrawer
 import com.example.ui.theme.LuminaTheme
@@ -66,7 +68,7 @@ class MatchStatsScreenshotTest {
     }
 
     @Composable
-    private fun Drawer(isPortrait: Boolean, tab: Int = 0, detected: Boolean = true) {
+    private fun Drawer(isPortrait: Boolean, tab: Int = 0, detected: Boolean = true, withWatchButton: Boolean = false) {
         Box(Modifier.fillMaxSize(), contentAlignment = if (isPortrait) Alignment.BottomCenter else Alignment.CenterEnd) {
             PlayerMatchStatsDrawer(
                 isPortrait = isPortrait,
@@ -81,7 +83,16 @@ class MatchStatsScreenshotTest {
                 onAddParallelToMultiView = {},
                 onClose = {},
                 suggestedFixtureIds = if (detected) emptyList() else listOf("1"),
-                initialTab = tab
+                initialTab = tab,
+                watchTarget = if (withWatchButton) FixtureWatchTarget(
+                    eventId = SampleFootball.main.eventId,
+                    channel = CachedChannelEntity(
+                        uid = "p_5", playlistId = "p", streamId = "5", number = 5, name = "Sport 5 HD",
+                        categoryName = "Sport", logoUrl = "", streamUrl = "", epgChannelId = ""
+                    ),
+                    backups = emptyList(),
+                    labelHe = "ספורט 5"
+                ) else null
             )
         }
     }
@@ -144,5 +155,17 @@ class MatchStatsScreenshotTest {
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun tableDrawer_phonePortrait() = capture("table_drawer_phone_portrait") {
         Frame(isTv = false) { Drawer(isPortrait = true, tab = 3) }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun watchButton_tv() = capture("watch_button_tv") {
+        Frame(isTv = true) { Drawer(isPortrait = false, withWatchButton = true) }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun watchButton_phonePortrait() = capture("watch_button_phone_portrait") {
+        Frame(isTv = false) { Drawer(isPortrait = true, withWatchButton = true) }
     }
 }
