@@ -94,27 +94,44 @@ jobs:
           echo "Signing certificate fingerprints:"
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
 
-      - name: Build Debug APK and run unit tests
+      - name: Build optimized APK and run unit tests
         env:
           # Every run gets a higher versionCode (100 + run number) so installed apps can update.
           LUMINA_BUILD_NUMBER: ${{ github.run_number }}
           LUMINA_UPDATE_REPO: ${{ github.repository }}
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon
+          # "optimized" = R8-shrunk, non-debuggable, signed with the same key as debug builds.
+          ./gradlew :app:assembleOptimized :app:testDebugUnitTest --no-daemon
 
       - name: Prepare versioned APK
         id: meta
         run: |
-          META=app/build/outputs/apk/debug/output-metadata.json
+          META=app/build/outputs/apk/optimized/output-metadata.json
           VERSION_NAME=$(jq -r '.elements[0].versionName' "$META")
           VERSION_CODE=$(jq -r '.elements[0].versionCode' "$META")
           APK_NAME="LuminaTV-v${VERSION_NAME}-b${VERSION_CODE}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+          cp app/build/outputs/apk/optimized/app-optimized.apk "$APK_NAME"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION_NAME}-b${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Smoke test the APK on an emulator (R8 must not break startup)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/smoke-test.sh "${{ steps.meta.outputs.apk_name }}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

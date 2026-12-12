@@ -1,21 +1,23 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# R8 rules for the optimized (sideload) and release builds.
+# Most libraries (Media3, Room, Firebase, OkHttp, Coil, Compose, coroutines) ship their own rules
+# inside their AARs. The rules below cover what this app does by reflection itself.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Readable Crashlytics stack traces: keep line numbers, hide the source file name.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+-keep public class * extends java.lang.Exception
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Firestore maps documents onto these classes by reflection (toObjects / @DocumentId /
+# @ServerTimestamp). @Keep already protects them; this also keeps their getters, setters
+# and the annotations Firestore reads, should someone drop @Keep.
+-keepattributes Signature,*Annotation*,EnclosingMethod,InnerClasses
+-keepclassmembers class com.example.data.cloud.PlaylistProfile { *; }
+-keepclassmembers class com.example.data.cloud.FavoriteItem { *; }
+-keepclassmembers class com.example.data.cloud.WatchProgress { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Credential Manager finds its Play Services provider by class name.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }
+
+# Google ID token credential is created reflectively from the sign-in response bundle.
+-keep class com.google.android.libraries.identity.googleid.** { *; }
