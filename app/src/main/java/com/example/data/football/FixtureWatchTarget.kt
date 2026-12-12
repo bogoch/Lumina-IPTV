@@ -9,7 +9,8 @@ import com.example.data.local.CachedChannelEntity
 data class FixtureWatchTarget(
     val eventId: String,
     val channel: CachedChannelEntity,
-    val backups: List<CachedChannelEntity>,
+    /** The full lookup, so switching keeps the same backups as the other "watch" buttons. */
+    val resolution: MatchStreamResolution,
     val labelHe: String
 )
 
@@ -28,7 +29,7 @@ object FixtureWatchTargets {
         return FixtureWatchTarget(
             eventId = resolution.fixture.eventId,
             channel = direct.channel,
-            backups = resolution.candidates.map { it.channel },
+            resolution = resolution,
             labelHe = resolution.exactBroadcasterLabelHe.ifBlank { direct.channel.name }
         )
     }

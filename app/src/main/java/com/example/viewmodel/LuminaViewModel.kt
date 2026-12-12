@@ -2310,7 +2310,7 @@ class LuminaViewModel(
         val fixture = _activeMatchFixture.value ?: return
         val target = _shownFixtureWatchTarget.value?.takeIf { it.eventId == fixture.eventId } ?: return
         _shownFixtureWatchTarget.value = null
-        playFixtureOnChannel(fixture = fixture, channel = target.channel, backupCandidates = target.backups)
+        playFixtureOnChannel(fixture = fixture, channel = target.channel, resolution = target.resolution)
     }
 
     /**
