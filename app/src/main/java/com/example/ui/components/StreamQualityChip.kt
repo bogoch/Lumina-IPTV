@@ -8,6 +8,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -21,8 +24,15 @@ import com.example.ui.theme.ElectricSapphire
 /** The quality this stream really had last time it was watched, or null if never watched. */
 @Composable
 fun rememberMeasuredQuality(channel: CachedChannelEntity): MeasuredQuality? {
-    val entries by StreamQualityMemory.entries(LocalContext.current).collectAsState()
-    return entries[StreamQualityMemory.key(channel.playlistId, channel.streamId)]
+    val context = LocalContext.current
+    val key = StreamQualityMemory.key(channel.playlistId, channel.streamId)
+    // Each card follows only its own stream's value, so a new measurement redraws one card,
+    // not every card on screen.
+    val flow = remember(key) {
+        StreamQualityMemory.entries(context).map { it[key] }.distinctUntilChanged()
+    }
+    val quality by flow.collectAsState(initial = StreamQualityMemory.all.value[key])
+    return quality
 }
 
 /**

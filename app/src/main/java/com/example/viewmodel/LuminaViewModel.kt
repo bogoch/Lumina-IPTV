@@ -351,7 +351,9 @@ class LuminaViewModel(
                         val local = com.example.data.local.StreamQualityMemory.forPlaylist(entries, pl.id)
                         if (local.isEmpty()) return@forEach
                         val cloud = pl.cloudStreamQualities
-                        val merged = cloud + local
+                        // Newest measurement per stream wins, on every device the same way,
+                        // so two devices never keep overwriting each other.
+                        val merged = PlaylistProfile.newestStreamQualities(cloud, local)
                         // Compare what would be stored (capped), so a full list can't loop writes.
                         if (PlaylistProfile.encodeStreamQualities(merged) != PlaylistProfile.encodeStreamQualities(cloud)) {
                             cloudRepo.saveStreamQualities(currentUserId, pl.id, merged)
@@ -1379,7 +1381,10 @@ class LuminaViewModel(
         hidden: List<String>
     ) {
         safeScope.launch {
-            val res = cloudRepo.updateCategoryPreferences(currentUserId, playlistId, pinned, hidden)
+            // Real hidden categories first, so the rules' 300-entry cap never cuts one of them
+            // in favour of the stream-quality entries that ride along in the same list.
+            val ordered = hidden.sortedBy { it.startsWith(PlaylistProfile.STREAM_QUALITY_PREFIX) }
+            val res = cloudRepo.updateCategoryPreferences(currentUserId, playlistId, pinned, ordered)
             if (res.isFailure) {
                 _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "שמירת העדפות הקטגוריות נכשלה."
             }

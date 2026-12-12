@@ -127,13 +127,13 @@ data class PlaylistProfile(
         /** Firestore rules cap hiddenCategories at 300 entries. */
         const val MAX_HIDDEN_ENTRIES = 300
 
-        /** "id=w,h,fps,codec;id=..." split into a few long entries. */
+        /** "id=w,h,fps,codec,measuredAtMin;id=..." split into a few long entries. */
         fun encodeStreamQualities(byStreamId: Map<String, com.example.data.local.MeasuredQuality>): List<String> {
             val items = byStreamId.entries
                 .filter { (id, q) -> q.isKnown && id.isNotBlank() && id.none { it in ";=,\n" } }
                 .sortedBy { it.key }
                 .take(MAX_STREAM_QUALITIES)
-                .map { (id, q) -> "$id=${q.width},${q.height},${q.frameRate},${q.codec.filter { it !in ";=,\n" }}" }
+                .map { (id, q) -> "$id=${q.width},${q.height},${q.frameRate},${q.codec.filter { it !in ";=,\n" }},${q.measuredAtMin}" }
             val chunks = mutableListOf<String>()
             val current = StringBuilder()
             for (item in items) {
@@ -158,7 +158,8 @@ data class PlaylistProfile(
                     val w = parts.getOrNull(0)?.toIntOrNull() ?: return@forEach
                     val h = parts.getOrNull(1)?.toIntOrNull() ?: return@forEach
                     val q = com.example.data.local.MeasuredQuality(
-                        w, h, parts.getOrNull(2)?.toIntOrNull() ?: 0, parts.getOrNull(3).orEmpty()
+                        w, h, parts.getOrNull(2)?.toIntOrNull() ?: 0, parts.getOrNull(3).orEmpty(),
+                        parts.getOrNull(4)?.toLongOrNull() ?: 0L
                     )
                     if (q.isKnown) out[item.substring(0, eq)] = q
                 }
@@ -166,14 +167,30 @@ data class PlaylistProfile(
             return out
         }
 
-        /** [hidden] with its stream-quality entries replaced, real hidden categories first. */
+        /**
+         * [hidden] with its stream-quality entries replaced. The user's real hidden categories
+         * always come first and are never cut; quality entries only use the room that is left.
+         */
         fun withStreamQualities(
             hidden: List<String>,
             byStreamId: Map<String, com.example.data.local.MeasuredQuality>
         ): List<String> {
             val real = hidden.filterNot { it.startsWith(STREAM_QUALITY_PREFIX) }.distinct()
-            val encoded = encodeStreamQualities(byStreamId)
-            return real.take(MAX_HIDDEN_ENTRIES - encoded.size) + encoded
+            val room = (MAX_HIDDEN_ENTRIES - real.size).coerceAtLeast(0)
+            return real + encodeStreamQualities(byStreamId).take(room)
+        }
+
+        /** Per stream, the newer of two measurements (ties keep [base]). */
+        fun newestStreamQualities(
+            base: Map<String, com.example.data.local.MeasuredQuality>,
+            other: Map<String, com.example.data.local.MeasuredQuality>
+        ): Map<String, com.example.data.local.MeasuredQuality> {
+            val out = base.toMutableMap()
+            other.forEach { (id, q) ->
+                val b = out[id]
+                if (b == null || q.measuredAtMin > b.measuredAtMin) out[id] = q
+            }
+            return out
         }
 
         /** Firestore rules cap pinnedCategories at 200 entries. */

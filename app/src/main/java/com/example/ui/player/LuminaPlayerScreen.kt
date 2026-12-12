@@ -631,16 +631,22 @@ fun LuminaPlayerScreen(
 
     // Remember the real picture quality of each live stream you watch, for the channel lists
     // and the source switcher (only measured values, never guesses from the channel name).
+    // Within one viewing only the best variant counts: adaptive streams start low and can dip
+    // on a slow network for a moment; neither should be saved over the real quality.
+    var bestQualityThisViewing by remember(request.streamUrl) { mutableStateOf<MeasuredQuality?>(null) }
     LaunchedEffect(streamQuality, request.streamUrl) {
         val measured = streamQuality.toMeasured()
-        if (isTrueLive && measured.isKnown) {
-            delay(1500L) // let the first variant settle (adaptive streams start low)
-            StreamQualityMemory.record(
-                context,
-                StreamQualityMemory.key(request.playlistId, request.itemKey),
-                measured
-            )
-        }
+        if (!isTrueLive || !measured.isKnown) return@LaunchedEffect
+        val best = bestQualityThisViewing
+        if (best != null && measured.rank <= best.rank) return@LaunchedEffect
+        delay(3000L) // a variant must play steadily for a few seconds to count
+        val stamped = measured.copy(measuredAtMin = MeasuredQuality.nowMin())
+        bestQualityThisViewing = stamped
+        StreamQualityMemory.record(
+            context,
+            StreamQualityMemory.key(request.playlistId, request.itemKey),
+            stamped
+        )
     }
 
     // Periodic UI progress update & cloud progress sync for VOD/Episodes
@@ -850,6 +856,9 @@ fun LuminaPlayerScreen(
                     return@onPreviewKeyEvent true
                 }
                 interactionCounter++
+                // A menu is open inside the player: every key is the menu's (no channel digits,
+                // CH+/- or media keys acting on the video behind it).
+                if (isMenuOpen) return@onPreviewKeyEvent false
                 val typedDigit: String? = when (keyEvent.key) {
                     Key.Zero, Key.NumPad0 -> "0"
                     Key.One, Key.NumPad1 -> "1"
@@ -2189,7 +2198,10 @@ fun LuminaPlayerScreen(
             val activeChannel = remember(allLiveChannels, request.itemKey) {
                 allLiveChannels.firstOrNull { it.streamId == request.itemKey }
             }
-            if (activeChannel != null) {
+            if (activeChannel == null) {
+                // Nothing to show for this stream: don't leave an invisible menu holding the remote.
+                LaunchedEffect(Unit) { showScheduleDialog = false }
+            } else {
                 ChannelScheduleDialog(
                     channel = activeChannel,
                     programs = channelSchedulePrograms,

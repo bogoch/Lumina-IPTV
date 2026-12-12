@@ -8,8 +8,8 @@ import org.junit.Test
 /** Measured stream qualities ride along in the playlist's hiddenCategories (rules allow it). */
 class StreamQualitySyncTest {
 
-    private val fhd = MeasuredQuality(1920, 1080, 50, "HEVC")
-    private val hd = MeasuredQuality(1280, 720, 25, "H.264")
+    private val fhd = MeasuredQuality(1920, 1080, 50, "HEVC", measuredAtMin = 29_000_000L)
+    private val hd = MeasuredQuality(1280, 720, 25, "H.264", measuredAtMin = 29_000_100L)
 
     @Test
     fun roundTripsThroughTheAccountEntries() {
@@ -31,10 +31,26 @@ class StreamQualitySyncTest {
     @Test
     fun staysWithinTheRulesEntryCap() {
         val many = (1..4000).associate { "$it" to fhd }
-        val hidden = (1..300).map { "cat$it" }
+        val hidden = (1..290).map { "cat$it" }
         val updated = PlaylistProfile.withStreamQualities(hidden, many)
         assertTrue(updated.size <= PlaylistProfile.MAX_HIDDEN_ENTRIES)
+        assertEquals(hidden, PlaylistProfile(hiddenCategories = updated).realHiddenCategories)
         assertEquals(4000, PlaylistProfile.decodeStreamQualities(updated).size)
+    }
+
+    @Test
+    fun neverCutsARealHiddenCategoryForQualityEntries() {
+        val hidden = (1..300).map { "cat$it" }
+        val updated = PlaylistProfile.withStreamQualities(hidden, mapOf("1" to hd))
+        assertEquals(hidden, updated)
+    }
+
+    @Test
+    fun newestMeasurementWinsTheSameWayOnEveryDevice() {
+        val tvOld = mapOf("x" to fhd.copy(measuredAtMin = 10))
+        val phoneNew = mapOf("x" to hd.copy(measuredAtMin = 20))
+        assertEquals(phoneNew, PlaylistProfile.newestStreamQualities(tvOld, phoneNew))
+        assertEquals(phoneNew, PlaylistProfile.newestStreamQualities(phoneNew, tvOld))
     }
 
     @Test

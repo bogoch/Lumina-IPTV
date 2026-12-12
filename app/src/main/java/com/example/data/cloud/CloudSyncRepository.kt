@@ -211,18 +211,27 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val docRef = userDoc(uid).collection("playlists").document(playlistId)
-            val doc = docRef.get().await()
-            if (!doc.exists()) return Result.success(Unit)
-            val hidden = (doc.get("hiddenCategories") as? List<*>)?.filterIsInstance<String>().orEmpty()
-            val updated = PlaylistProfile.withStreamQualities(hidden, byStreamId)
-            if (updated != hidden) {
-                docRef.update(
-                    mapOf(
-                        "hiddenCategories" to updated,
-                        "updatedAt" to FieldValue.serverTimestamp()
+            // A transaction, so a category hidden at the same moment is not lost.
+            db.runTransaction { tx ->
+                val doc = tx.get(docRef)
+                if (doc.exists()) {
+                    val hidden = (doc.get("hiddenCategories") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    val updated = PlaylistProfile.withStreamQualities(
+                        hidden,
+                        PlaylistProfile.newestStreamQualities(PlaylistProfile.decodeStreamQualities(hidden), byStreamId)
                     )
-                ).await()
-            }
+                    if (updated != hidden) {
+                        tx.update(
+                            docRef,
+                            mapOf(
+                                "hiddenCategories" to updated,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+                null
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

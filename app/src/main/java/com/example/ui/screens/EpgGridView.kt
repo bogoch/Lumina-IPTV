@@ -849,11 +849,17 @@ fun ChannelScheduleDialog(
     // first press works. Needed for the inline panel; harmless in the dialog.
     val nowRowFocusRequester = remember { FocusRequester() }
     val playLiveFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(isTv, sortedPrograms.size, filterLiveOnly) {
-        if (!isTv) return@LaunchedEffect
+    // Only once, when it opens (retried until the list has items): never pull the focus away
+    // later, e.g. from the live-only filter or while the guide fills in.
+    var initialFocusDone by remember { mutableStateOf(false) }
+    LaunchedEffect(isTv, sortedPrograms.isNotEmpty()) {
+        if (!isTv || initialFocusDone) return@LaunchedEffect
         withFrameNanos { }
-        if (runCatching { nowRowFocusRequester.requestFocus() }.isFailure) {
-            runCatching { playLiveFocusRequester.requestFocus() }
+        val onRow = runCatching { nowRowFocusRequester.requestFocus() }.isSuccess
+        if (onRow) {
+            initialFocusDone = true
+        } else if (runCatching { playLiveFocusRequester.requestFocus() }.isSuccess && sortedPrograms.isEmpty()) {
+            initialFocusDone = true
         }
     }
 
