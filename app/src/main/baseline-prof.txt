@@ -1,0 +1,30 @@
+# Baseline profile: code that ART compiles ahead of time when the app is installed, instead of
+# interpreting it and compiling it slowly while you use the app. ProfileInstaller (dependency in
+# app/build.gradle.kts) applies it to sideloaded APKs. Compose and the other AndroidX libraries add
+# their own profiles on top of this file.
+#
+# Rules use wildcards on purpose: the app is small enough to precompile all of it, and a hand-kept
+# list of methods would go stale with every change. Startup, the channel lists, the football hub and
+# the player all run from precompiled code on weak TV sticks.
+
+# All app code (screens, view model, catalog/EPG parsing, matching).
+HSPLcom/example/**->**(**)**
+Lcom/example/**;
+
+# Playback: ExoPlayer core, HLS/DASH, the OkHttp data source and the player UI.
+HSPLandroidx/media3/**->**(**)**
+Landroidx/media3/**;
+
+# Networking and JSON used by the catalog, EPG and stream loading.
+HSPLokhttp3/**->**(**)**
+Lokhttp3/**;
+HSPLokio/**->**(**)**
+Lokio/**;
+HSPLcom/squareup/moshi/**->**(**)**
+Lcom/squareup/moshi/**;
+
+# Images (channel logos, posters) and coroutines.
+HSPLcoil/**->**(**)**
+Lcoil/**;
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;

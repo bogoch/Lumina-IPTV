@@ -23,6 +23,13 @@ class XtreamClient(
     companion object {
         const val USER_AGENT = "LuminaTV/1.0 (Android; IPTV Player)"
 
+        /**
+         * One client for every player (single, multi-view, every channel change). Reusing it keeps
+         * the open connection to the provider warm, so the next channel skips the TCP/TLS handshake,
+         * and opening the player no longer starts a new connection pool and thread pool each time.
+         */
+        val playbackOkHttpClient: OkHttpClient by lazy { defaultIptvOkHttpClient() }
+
         fun defaultIptvOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)

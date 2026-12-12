@@ -119,6 +119,12 @@ jobs:
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION_NAME}-b${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          # The baseline profile must be inside the APK, or sideloaded installs run interpreted.
+          if unzip -l "$APK_NAME" | grep -q 'assets/dexopt/baseline.prof'; then
+            echo "Baseline profile is packaged in the APK."
+          else
+            echo "::warning title=No baseline profile::assets/dexopt/baseline.prof is missing from the APK."
+          fi
 
       - name: Enable KVM for the emulator
         run: |
@@ -134,7 +140,9 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash .github/scripts/smoke-test.sh "${{ steps.meta.outputs.apk_name }}"
+          script: |
+            bash .github/scripts/smoke-test.sh "${{ steps.meta.outputs.apk_name }}"
+            bash .github/scripts/startup-benchmark.sh
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

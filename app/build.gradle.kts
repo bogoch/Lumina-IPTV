@@ -159,6 +159,10 @@ dependencies {
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   implementation(libs.androidx.work.runtime)
+  // Installs the bundled baseline profile (src/main/baseline-prof.txt + the profiles inside the
+  // Compose/AndroidX libraries) on a sideloaded APK, so the app runs precompiled instead of
+  // interpreted for its first days. Play Store installs get this from the cloud; sideloads don't.
+  implementation(libs.androidx.profileinstaller)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
