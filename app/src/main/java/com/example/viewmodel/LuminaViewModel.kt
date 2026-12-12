@@ -16,6 +16,8 @@ import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.FootballMatchDetails
 import com.example.data.football.HighlightlyUsage
+import com.example.data.cloud.HighlightlyKeySync
+import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
@@ -306,6 +308,27 @@ class LuminaViewModel(
             prefsRepo.setHighlightlyApiKey(key)
             footballApiClient.highlightly.resetUsage()
             _statusBanner.value = if (key.isBlank()) "מפתח הנתונים לליגת העל נמחק" else "מפתח הנתונים לליגת העל נשמר"
+            // Account copy, so the viewer's other devices get it after sign-in. Failure keeps the device key.
+            if (currentUserId.isNotBlank()) cloudRepo.saveHighlightlyKey(currentUserId, key)
+        }
+    }
+
+    /** Keeps the device Highlightly key in step with the account copy (kept in the playlist documents). */
+    private fun startHighlightlyKeySync() {
+        if (currentUserId.isBlank()) return
+        viewModelScope.launch {
+            cloudRepo.observeHighlightlyKey(currentUserId).collect { remote ->
+                val local = prefsRepo.highlightlyApiKey.first()
+                when (val action = HighlightlyKeySync.decide(local, remote)) {
+                    HighlightlyKeySyncAction.None -> Unit
+                    is HighlightlyKeySyncAction.ApplyToDevice -> {
+                        prefsRepo.setHighlightlyApiKey(action.key)
+                        footballApiClient.highlightly.resetUsage()
+                    }
+                    is HighlightlyKeySyncAction.UploadToAccount ->
+                        cloudRepo.saveHighlightlyKey(currentUserId, action.key)
+                }
+            }
         }
     }
 
@@ -830,6 +853,8 @@ class LuminaViewModel(
     private var hasTriggeredAutoPlay: Boolean = false
 
     init {
+        startHighlightlyKeySync()
+
         // Stagger football fixtures load so cold launch stays instantaneous and responsive
         viewModelScope.launch {
             delay(1200L)
@@ -1264,7 +1289,7 @@ class LuminaViewModel(
             currentPinned.add(0, category)
             currentHidden.remove(category) // Pinning unhides automatically
         }
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(currentPinned, pl.cloudFavoriteOrder)
+        val mergedPinned = pl.encodePinnedKeepingSettings(currentPinned, pl.cloudFavoriteOrder)
         saveCategoryPrefs(pl.id, mergedPinned, currentHidden)
     }
 
@@ -1278,13 +1303,13 @@ class LuminaViewModel(
             currentHidden.add(category)
             currentPinned.remove(category)
         }
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(currentPinned, pl.cloudFavoriteOrder)
+        val mergedPinned = pl.encodePinnedKeepingSettings(currentPinned, pl.cloudFavoriteOrder)
         saveCategoryPrefs(pl.id, mergedPinned, currentHidden)
     }
 
     fun resetCategoryPreferences() {
         val pl = activePlaylist.value ?: return
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(emptyList(), pl.cloudFavoriteOrder)
+        val mergedPinned = pl.encodePinnedKeepingSettings(emptyList(), pl.cloudFavoriteOrder)
         saveCategoryPrefs(pl.id, mergedPinned, emptyList())
         _statusBanner.value = "כל הקטגוריות אופסו להצגה מלאה."
     }
@@ -1706,7 +1731,7 @@ class LuminaViewModel(
             // Sync favorite order to Firestore across Phone & Android TV
             val pl = activePlaylist.value
             if (pl != null) {
-                val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(pl.realPinnedCategories, orderedIds)
+                val mergedPinned = pl.encodePinnedKeepingSettings(pl.realPinnedCategories, orderedIds)
                 cloudRepo.updateCategoryPreferences(currentUserId, pl.id, mergedPinned, pl.hiddenCategories)
             }
         }
@@ -1717,7 +1742,7 @@ class LuminaViewModel(
             prefsRepo.setFavoriteChannelOrder(emptyList())
             val pl = activePlaylist.value
             if (pl != null) {
-                val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(pl.realPinnedCategories, emptyList())
+                val mergedPinned = pl.encodePinnedKeepingSettings(pl.realPinnedCategories, emptyList())
                 cloudRepo.updateCategoryPreferences(currentUserId, pl.id, mergedPinned, pl.hiddenCategories)
             }
             _statusBanner.value = "סדר המועדפים אופס לברירת המחדל."

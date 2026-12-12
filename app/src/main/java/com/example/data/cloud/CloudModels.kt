@@ -59,7 +59,20 @@ data class PlaylistProfile(
         get() = PlaylistType.fromRaw(type)
 
     val realPinnedCategories: List<String>
-        get() = pinnedCategories.filterNot { it.startsWith(FAV_ORDER_PREFIX) }
+        get() = pinnedCategories.filterNot { it.startsWith(FAV_ORDER_PREFIX) || it.startsWith(HIGHLIGHTLY_KEY_PREFIX) }
+
+    /**
+     * The account copy of the Highlightly key, kept as a tagged entry in [pinnedCategories] (the
+     * deployed Firestore rules already allow that field, so no rules change is needed). Null when
+     * this playlist carries no entry; an empty string means the key was deleted on purpose.
+     */
+    val cloudHighlightlyKey: String?
+        get() = pinnedCategories.firstOrNull { it.startsWith(HIGHLIGHTLY_KEY_PREFIX) }
+            ?.removePrefix(HIGHLIGHTLY_KEY_PREFIX)
+
+    /** [encodePinnedAndFavOrder] that keeps this playlist's Highlightly key entry. */
+    fun encodePinnedKeepingSettings(realPinned: List<String>, favOrder: List<String>): List<String> =
+        encodePinnedAndFavOrder(realPinned, favOrder, cloudHighlightlyKey)
 
     val cloudFavoriteOrder: List<String>
         get() = pinnedCategories.mapNotNull { entry ->
@@ -93,21 +106,33 @@ data class PlaylistProfile(
     companion object {
         const val FAV_ORDER_PREFIX = "__favord__:"
         const val WATCHLIST_KEY_PREFIX = "wl::"
+        const val HIGHLIGHTLY_KEY_PREFIX = "__hlkey__:"
+
+        /** Firestore rules cap pinnedCategories at 200 entries. */
+        const val MAX_PINNED_ENTRIES = 200
 
         fun encodePinnedAndFavOrder(
             realPinned: List<String>,
-            favOrder: List<String>
+            favOrder: List<String>,
+            highlightlyKey: String? = null
         ): List<String> {
+            val keyEntry = highlightlyKey?.let { listOf(HIGHLIGHTLY_KEY_PREFIX + CloudAppSettings.cleanKey(it)) }.orEmpty()
             val cleanPinned = realPinned
-                .filterNot { it.startsWith(FAV_ORDER_PREFIX) }
+                .filterNot { it.startsWith(FAV_ORDER_PREFIX) || it.startsWith(HIGHLIGHTLY_KEY_PREFIX) }
                 .distinct()
                 .take(80)
             val encodedFavs = favOrder
                 .filter { it.isNotBlank() }
                 .distinct()
-                .take(120)
+                .take(MAX_PINNED_ENTRIES - 80 - keyEntry.size)
                 .map { "$FAV_ORDER_PREFIX$it" }
-            return cleanPinned + encodedFavs
+            return keyEntry + cleanPinned + encodedFavs
+        }
+
+        /** [pinned] with its Highlightly key entry replaced by [key], within the rules' size cap. */
+        fun withHighlightlyKey(pinned: List<String>, key: String): List<String> {
+            val rest = pinned.filterNot { it.startsWith(HIGHLIGHTLY_KEY_PREFIX) }.distinct()
+            return (listOf(HIGHLIGHTLY_KEY_PREFIX + CloudAppSettings.cleanKey(key)) + rest).take(MAX_PINNED_ENTRIES)
         }
     }
 }
