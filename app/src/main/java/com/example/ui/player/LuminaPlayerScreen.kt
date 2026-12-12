@@ -721,7 +721,9 @@ fun LuminaPlayerScreen(
     // focused button just disappears, focus is lost and the next press on the remote does nothing.
     val isHudVisible = showControls && !isAudioOnlyMode && !showChannelDrawer && !showMatchStatsDrawer &&
         !showScheduleDialog && !isLocked && !isInPipMode
-    val isDrawerOpen = (showChannelDrawer || showMatchStatsDrawer) && !isLocked && !isInPipMode
+    // The schedule is drawn inside the player (not a dialog window), so it owns the remote too.
+    val isDrawerOpen = (showChannelDrawer || showMatchStatsDrawer || (showScheduleDialog && isTrueLive)) &&
+        !isLocked && !isInPipMode
     val hudHoldsFocus = isHudVisible && (hudInteractive || !isTv)
 
     LaunchedEffect(showControls) {
@@ -2159,7 +2161,8 @@ fun LuminaPlayerScreen(
                         onPlayCatchupProgram(prog)
                     },
                     onToggleReminder = onToggleProgramReminder,
-                    onDismiss = { showScheduleDialog = false }
+                    onDismiss = { showScheduleDialog = false },
+                    inline = true
                 )
             }
         }

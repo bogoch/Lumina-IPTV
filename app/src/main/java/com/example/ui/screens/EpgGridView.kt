@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,8 +60,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -810,7 +816,13 @@ fun ChannelScheduleDialog(
     onPlayLive: () -> Unit,
     onPlayCatchup: (CachedEpgEntity) -> Unit,
     onToggleReminder: (CachedEpgEntity) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /**
+     * Draw inside the current screen instead of in a separate dialog window. The player uses
+     * this: on some TV boxes a dialog window over the playing video made the video flicker
+     * and go black behind it (the sound stayed fine).
+     */
+    inline: Boolean = false
 ) {
     val isTv = LocalIsTvMode.current
     val nowMs = remember { System.currentTimeMillis() }
@@ -832,14 +844,25 @@ fun ChannelScheduleDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
+    // Remote: start on the programme that is on now (or the "watch live" button), so the
+    // first press works. Needed for the inline panel; harmless in the dialog.
+    val nowRowFocusRequester = remember { FocusRequester() }
+    val playLiveFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv, sortedPrograms.size, filterLiveOnly) {
+        if (!isTv) return@LaunchedEffect
+        withFrameNanos { }
+        if (runCatching { nowRowFocusRequester.requestFocus() }.isFailure) {
+            runCatching { playLiveFocusRequester.requestFocus() }
+        }
+    }
+
+    val card: @Composable () -> Unit = {
         Surface(
             color = ObsidianCanvas,
             shape = RoundedCornerShape(22.dp),
             modifier = Modifier
+                // Taps on the card itself must not reach the scrim behind it (inline mode).
+                .pointerInput(Unit) { detectTapGestures { } }
                 .fillMaxWidth(if (isTv) 0.72f else 0.94f)
                 .heightIn(max = if (isTv) 620.dp else 660.dp)
                 .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
@@ -932,6 +955,7 @@ fun ChannelScheduleDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .focusRequester(playLiveFocusRequester)
                             .testTag("schedule_play_live_button")
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -995,6 +1019,11 @@ fun ChannelScheduleDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(
+                                        if (prog === sortedPrograms.getOrNull(currentIndex)) {
+                                            Modifier.focusRequester(nowRowFocusRequester)
+                                        } else Modifier
+                                    )
                                     .luminaInteractive(
                                         shape = RoundedCornerShape(14.dp),
                                         tvScale = 1.02f,
@@ -1130,6 +1159,25 @@ fun ChannelScheduleDialog(
                     }
                 }
             }
+        }
+    }
+
+    if (inline) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+            contentAlignment = Alignment.Center
+        ) {
+            card()
+        }
+    } else {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            card()
         }
     }
 }
