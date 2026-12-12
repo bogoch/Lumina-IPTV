@@ -134,6 +134,7 @@ fun SettingsScreen(
     onToggleCleanChannelNames: (Boolean) -> Unit,
     onChangeAutoSyncInterval: (AutoSyncInterval) -> Unit,
     onToggleAutoSyncWifiOnly: (Boolean) -> Unit,
+    onToggleBackgroundSync: (Boolean) -> Unit = {},
     onOpenCategoryManager: () -> Unit,
     onSignOut: () -> Unit,
     bufferProfile: BufferProfile = BufferProfile.BALANCED,
@@ -472,34 +473,68 @@ fun SettingsScreen(
                 }
             }
 
-            // 1c. Auto-Sync Frequency & Data-Saver Card
+                // 1c. Background sync: on/off, interval, Wi-Fi only, sync now, last sync time
             if (show(SettingsCategory.CATALOG)) {
                 item(key = "settings_auto_sync") {
-                    val lastSyncText = if (lastLocalSyncMs > 0L) {
-                        val formatted = SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(lastLocalSyncMs))
-                        "סנכרון אחרון במכשיר: $formatted"
-                    } else {
-                        "שלוט בתדירות הרענון האוטומטי כדי לחסוך בחבילת הגלישה"
-                    }
+                    val backgroundSyncOn = autoSyncInterval != AutoSyncInterval.MANUAL
                     SettingsSectionCard(
-                        title = "רענון קטלוג אוטומטי (חיסכון בנתונים)",
-                        subtitle = lastSyncText
+                        title = "סנכרון ברקע",
+                        subtitle = lastSyncLabel(lastLocalSyncMs)
                     ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ObsidianSurfaceElevated)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            AutoSyncInterval.entries.forEach { interval ->
-                                LuminaFilterPill(
-                                    label = interval.labelHe,
-                                    selected = autoSyncInterval == interval,
-                                    onClick = { onChangeAutoSyncInterval(interval) },
-                                    testTag = "auto_sync_${interval.name.lowercase()}"
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "עדכון אוטומטי של ערוצים, סרטים ולוח שידורים",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = PlatinumText
+                                )
+                                Text(
+                                    text = if (backgroundSyncOn) {
+                                        "פועל גם כשהאפליקציה סגורה"
+                                    } else {
+                                        "כבוי: הקטלוג מתעדכן רק כשלוחצים על סנכרן עכשיו"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMutedText
                                 )
                             }
+                            Switch(
+                                checked = backgroundSyncOn,
+                                onCheckedChange = onToggleBackgroundSync,
+                                modifier = Modifier.testTag("toggle_background_sync")
+                            )
                         }
 
-                        if (autoSyncInterval != AutoSyncInterval.MANUAL) {
+                        if (backgroundSyncOn) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AutoSyncInterval.entries
+                                    .filter { it != AutoSyncInterval.MANUAL }
+                                    .forEach { interval ->
+                                        LuminaFilterPill(
+                                            label = interval.labelHe,
+                                            selected = autoSyncInterval == interval,
+                                            onClick = { onChangeAutoSyncInterval(interval) },
+                                            testTag = "auto_sync_${interval.name.lowercase()}"
+                                        )
+                                    }
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -516,12 +551,12 @@ fun SettingsScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "רענון אוטומטי ב-Wi-Fi בלבד",
+                                        text = "רק ב-Wi-Fi או בכבל רשת",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = PlatinumText
                                     )
                                     Text(
-                                        text = "מונע הורדת קטלוג אוטומטית על גבי רשת סלולרית",
+                                        text = "לא מוריד את הקטלוג על גבי רשת סלולרית",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SlateMutedText
                                     )
@@ -532,6 +567,24 @@ fun SettingsScreen(
                                     modifier = Modifier.testTag("toggle_auto_sync_wifi_only")
                                 )
                             }
+                        }
+
+                        Button(
+                            onClick = onSyncNow,
+                            enabled = activePlaylist != null && !syncProgress.isSyncing,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = PlatinumText
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("background_sync_now_button")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (syncProgress.isSyncing) "מסנכרן..." else "סנכרן עכשיו")
                         }
                     }
                 }
@@ -1342,3 +1395,11 @@ private fun HighlightlyKeySection(
         }
     }
 }
+
+/** Subtitle of the background-sync card: when the catalog was last synced on this device. */
+internal fun lastSyncLabel(lastSyncMs: Long): String =
+    if (lastSyncMs > 0L) {
+        "סנכרון אחרון: " + SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(lastSyncMs))
+    } else {
+        "עדיין לא בוצע סנכרון במכשיר הזה"
+    }
