@@ -49,4 +49,24 @@ class AppUpdateManagerTest {
     fun ignoresTagWithoutBuildNumber() {
         assertNull(AppUpdateManager.parseRelease(release("nightly", "app.apk")))
     }
+
+    @Test
+    fun releaseWithFixedNameCopyStillGetsBuildFromTag() {
+        // CI also uploads LuminaTV.apk (same file, fixed name) for the "latest" download link.
+        // GitHub may list it first; the build number must still come from the tag.
+        val json = JSONObject(
+            """
+            {
+              "tag_name": "v4.1.60-b160",
+              "assets": [
+                {"name": "LuminaTV.apk", "size": 99, "browser_download_url": "https://example.com/LuminaTV.apk"},
+                {"name": "LuminaTV-v4.1.60-b160.apk", "size": 99, "browser_download_url": "https://example.com/LuminaTV-v4.1.60-b160.apk"}
+              ]
+            }
+            """.trimIndent()
+        )
+        val info = AppUpdateManager.parseRelease(json)!!
+        assertEquals(160, info.versionCode)
+        assertEquals("4.1.60", info.versionName)
+    }
 }
