@@ -1,0 +1,29 @@
+name: probe-epg (temporary)
+on:
+  push:
+    branches: [claude/project-thread-merc68]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dump Israeli EPG around Como - Bologna
+        run: |
+          curl -sL https://epgshare01.online/epgshare01/epg_ripper_IL1.xml.gz -o il1.xml.gz
+          zcat il1.xml.gz > il1.xml
+          ls -la il1.xml
+          python3 - <<'PY'
+          import re, xml.etree.ElementTree as ET
+          root = ET.parse('il1.xml').getroot()
+          names = {c.get('id'): [d.text for d in c.findall('display-name')] for c in root.findall('channel')}
+          for p in root.findall('programme'):
+              st = p.get('start')
+              if not st.startswith('20261212') : continue
+              hh = int(st[8:10])
+              if hh < 17 or hh > 22: continue
+              ch = p.get('channel')
+              t = (p.findtext('title') or '')
+              d = (p.findtext('desc') or '')
+              txt = t + ' ' + d
+              if any(k in txt for k in ['קומו','בולוני','איטלק','ליגה']) or 'sport' in ch.lower() or 'one' in ch.lower():
+                  print(ch, names.get(ch), st, p.get('stop'), '|', t, '|', d[:200])
+          PY
