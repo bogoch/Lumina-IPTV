@@ -24,3 +24,6 @@ val SlateMutedText = Color(0xFF9BA4B5)
 val SubtleDivider = Color(0xFF1F2638)
 
 val FocusGlowRing = Color(0xFFE6EEFF)
+
+// Light fill behind a focused (not selected) item in side menus on TV.
+val NavFocusFill = Color(0x1FFFFFFF)

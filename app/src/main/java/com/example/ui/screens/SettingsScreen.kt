@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +98,7 @@ import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.NavFocusFill
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import java.text.SimpleDateFormat
@@ -1304,14 +1306,18 @@ private fun SettingsCategoryNav(
         )
         SettingsCategory.entries.forEach { category ->
             val isSelected = category == selected
+            var focused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
                     .testTag("settings_category_${category.name.lowercase()}")
+                    .onFocusChanged { focused = it.hasFocus }
                     .luminaInteractive(
                         shape = RoundedCornerShape(14.dp),
-                        tvScale = 1.03f,
+                        tvScale = 1f,
+                        focusShadow = false,
+                        focusedBackground = if (isSelected) Color.Transparent else NavFocusFill,
                         onClick = { onSelect(category) }
                     )
                     .background(if (isSelected) ElectricSapphireContainer else Color.Transparent)
@@ -1322,13 +1328,17 @@ private fun SettingsCategoryNav(
                 Icon(
                     imageVector = category.icon,
                     contentDescription = null,
-                    tint = if (isSelected) ElectricSapphireBright else SlateMutedText,
+                    tint = when {
+                        isSelected -> ElectricSapphireBright
+                        focused -> PlatinumText
+                        else -> SlateMutedText
+                    },
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
                     text = category.labelHe,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (isSelected) PlatinumText else SlateMutedText,
+                    color = if (isSelected || focused) PlatinumText else SlateMutedText,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1
                 )
