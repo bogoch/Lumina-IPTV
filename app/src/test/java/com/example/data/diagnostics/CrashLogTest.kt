@@ -52,6 +52,16 @@ class CrashLogTest {
     }
 
     @Test
+    fun `ANR cut skips group main lines of other threads`() {
+        val trace = "\"DefaultDispatcher-worker-1\" daemon prio=5 tid=20 Runnable\n" +
+            "  | group=\"main\" sCount=0 dsCount=0\n  at com.example.Busy.work(Busy.kt:1)\n\n" +
+            "\"main\" prio=5 tid=1 Native\n  | group=\"main\" sCount=1\n  at android.os.MessageQueue.nativePollOnce\n\n"
+        val main = CrashLog.mainThreadOfAnr(trace)
+        assertTrue(main.startsWith("\"main\" prio=5 tid=1"))
+        assertFalse(main.contains("Busy.kt"))
+    }
+
+    @Test
     fun `uncaught crash is saved, shown once, then cleared`() {
         CrashLog.install(context)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
