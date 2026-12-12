@@ -46,9 +46,9 @@ class ChannelNowDescriptionTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("channel_now_description_5").assertDoesNotExist()
+        composeRule.onNodeWithTag("channel_now_description_5", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("row").requestFocus()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("channel_now_description_5").assertIsDisplayed()
+        composeRule.onNodeWithTag("channel_now_description_5", useUnmergedTree = true).assertIsDisplayed()
     }
 }
