@@ -304,11 +304,11 @@ class LuminaViewModel(
         }
     }
 
-    /** Keeps the device Highlightly key in step with the account copy (users/{uid}/settings/app). */
+    /** Keeps the device Highlightly key in step with the account copy (kept in the playlist documents). */
     private fun startHighlightlyKeySync() {
         if (currentUserId.isBlank()) return
         viewModelScope.launch {
-            cloudRepo.observeAppSettings(currentUserId).collect { remote ->
+            cloudRepo.observeHighlightlyKey(currentUserId).collect { remote ->
                 val local = prefsRepo.highlightlyApiKey.first()
                 when (val action = HighlightlyKeySync.decide(local, remote)) {
                     HighlightlyKeySyncAction.None -> Unit
@@ -1238,7 +1238,7 @@ class LuminaViewModel(
             currentPinned.add(0, category)
             currentHidden.remove(category) // Pinning unhides automatically
         }
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(currentPinned, pl.cloudFavoriteOrder)
+        val mergedPinned = pl.encodePinnedKeepingSettings(currentPinned, pl.cloudFavoriteOrder)
         saveCategoryPrefs(pl.id, mergedPinned, currentHidden)
     }
 
@@ -1252,13 +1252,13 @@ class LuminaViewModel(
             currentHidden.add(category)
             currentPinned.remove(category)
         }
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(currentPinned, pl.cloudFavoriteOrder)
+        val mergedPinned = pl.encodePinnedKeepingSettings(currentPinned, pl.cloudFavoriteOrder)
         saveCategoryPrefs(pl.id, mergedPinned, currentHidden)
     }
 
     fun resetCategoryPreferences() {
         val pl = activePlaylist.value ?: return
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(emptyList(), pl.cloudFavoriteOrder)
+        val mergedPinned = pl.encodePinnedKeepingSettings(emptyList(), pl.cloudFavoriteOrder)
         saveCategoryPrefs(pl.id, mergedPinned, emptyList())
         _statusBanner.value = "כל הקטגוריות אופסו להצגה מלאה."
     }
@@ -1680,7 +1680,7 @@ class LuminaViewModel(
             // Sync favorite order to Firestore across Phone & Android TV
             val pl = activePlaylist.value
             if (pl != null) {
-                val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(pl.realPinnedCategories, orderedIds)
+                val mergedPinned = pl.encodePinnedKeepingSettings(pl.realPinnedCategories, orderedIds)
                 cloudRepo.updateCategoryPreferences(currentUserId, pl.id, mergedPinned, pl.hiddenCategories)
             }
         }
@@ -1691,7 +1691,7 @@ class LuminaViewModel(
             prefsRepo.setFavoriteChannelOrder(emptyList())
             val pl = activePlaylist.value
             if (pl != null) {
-                val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(pl.realPinnedCategories, emptyList())
+                val mergedPinned = pl.encodePinnedKeepingSettings(pl.realPinnedCategories, emptyList())
                 cloudRepo.updateCategoryPreferences(currentUserId, pl.id, mergedPinned, pl.hiddenCategories)
             }
             _statusBanner.value = "סדר המועדפים אופס לברירת המחדל."

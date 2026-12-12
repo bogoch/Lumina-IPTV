@@ -278,33 +278,3 @@ test("Owner can create and update watchHistory progress; negative durations reje
 
   await assertSucceeds(histCol.get());
 });
-
-// --- 5. ACCOUNT SETTINGS (HIGHLIGHTLY KEY SYNC) ---
-test("Owner can save and read settings/app; other users, other doc ids and extra fields fail", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const now = new Date(Date.now() - 1000);
-  const aliceSettings = aliceDb.collection("users").doc(ALICE_UID).collection("settings");
-
-  await assertSucceeds(aliceSettings.doc("app").set({ highlightlyKey: "abc123", updatedAt: now }));
-  await assertSucceeds(aliceSettings.doc("app").get());
-  // Deleting the key on purpose is stored as an empty string
-  await assertSucceeds(aliceSettings.doc("app").set({ highlightlyKey: "", updatedAt: now }));
-
-  // Only the "app" document, only the two known fields, bounded size, past timestamp
-  await assertFails(aliceSettings.doc("other").set({ highlightlyKey: "abc", updatedAt: now }));
-  await assertFails(aliceSettings.doc("app").set({ highlightlyKey: "abc", updatedAt: now, extra: true }));
-  await assertFails(aliceSettings.doc("app").set({ highlightlyKey: "x".repeat(201), updatedAt: now }));
-  await assertFails(aliceSettings.doc("app").set({ highlightlyKey: 42, updatedAt: now }));
-  await assertFails(aliceSettings.doc("app").set({ highlightlyKey: "abc", updatedAt: new Date(Date.now() + 3600000) }));
-  await assertFails(aliceSettings.get()); // no listing
-
-  // Another signed-in user can neither read nor write it
-  const bobView = bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("app");
-  await assertFails(bobView.get());
-  await assertFails(bobView.set({ highlightlyKey: "evil", updatedAt: now }));
-
-  // Signed-out access fails
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("settings").doc("app").get());
-});

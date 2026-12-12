@@ -138,55 +138,64 @@ class CloudSyncRepository(
     }
 
     /**
-     * Account settings (users/{uid}/settings/app). Emits null when the server confirms there is no
-     * document yet. A "missing" answer that comes only from the local cache is skipped, so a device
-     * whose cache is empty never overwrites a key another device already saved. Errors (offline,
-     * rules not yet published) end the flow quietly: the device key keeps working on its own.
+     * The account Highlightly key, read from the owner's playlist documents. Emits null only when
+     * the server confirms playlists exist and none carries a key entry. Answers that come only from
+     * the local cache without an entry are skipped, so a device with a stale cache never overwrites
+     * a key another device saved. Errors end the flow quietly: the device key keeps working.
      */
-    fun observeAppSettings(userId: String): Flow<CloudAppSettings?> = flow {
+    fun observeHighlightlyKey(userId: String): Flow<CloudAppSettings?> = flow {
         if (userId.isBlank()) return@flow
         emitAll(
-            appSettingsDoc(userId).snapshots()
-                .filter { snap -> snap.exists() || !snap.metadata.isFromCache }
+            userDoc(userId).collection("playlists").snapshots()
                 .map { snap ->
-                    if (!snap.exists()) null
-                    else CloudAppSettings(
-                        highlightlyKey = snap.getString(CloudAppSettings.FIELD_HIGHLIGHTLY_KEY).orEmpty()
+                    val playlists = snap.toObjects(
+                        PlaylistProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
+                    Triple(playlists, accountHighlightlyKey(playlists), snap.metadata.isFromCache)
                 }
+                .filter { (playlists, remote, fromCache) -> remote != null || (playlists.isNotEmpty() && !fromCache) }
+                .map { (_, remote, _) -> remote }
                 .catch { error ->
                     if (error is CancellationException &&
                         generateSequence(error.cause) { it.cause }.none { it is FirebaseFirestoreException }
                     ) throw error
                     if (auth.currentUser?.uid == userId) {
-                        handleFirestoreError(error, OperationType.GET, "users/$userId/settings/app")
+                        handleFirestoreError(error, OperationType.LIST, "users/$userId/playlists")
                     }
                 }
         )
     }
 
-    /** Saves the Highlightly key to the account. An empty key is saved too, so a deletion syncs. */
+    /**
+     * Saves the Highlightly key into every playlist of the owner. An empty key is saved too, so a
+     * deletion syncs. Only pinnedCategories and updatedAt change, which the rules already allow.
+     */
     suspend fun saveHighlightlyKey(userId: String, key: String): Result<Unit> {
-        val path = "users/$userId/settings/app"
+        val path = "users/$userId/playlists"
         return try {
             val uid = requireUserId(userId)
-            appSettingsDoc(uid).set(
-                mapOf(
-                    CloudAppSettings.FIELD_HIGHLIGHTLY_KEY to CloudAppSettings.cleanKey(key),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val col = userDoc(uid).collection("playlists")
+            col.get().await().documents.forEach { doc ->
+                val pinned = (doc.get("pinnedCategories") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                val updated = PlaylistProfile.withHighlightlyKey(pinned, key)
+                if (updated != pinned) {
+                    col.document(doc.id).update(
+                        mapOf(
+                            "pinnedCategories" to updated,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
-
-    private fun appSettingsDoc(uid: String) =
-        userDoc(uid).collection(CloudAppSettings.COLLECTION).document(CloudAppSettings.DOC_ID)
 
     suspend fun savePlaylist(
         userId: String,
