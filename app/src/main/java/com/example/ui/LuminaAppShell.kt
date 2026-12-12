@@ -826,6 +826,11 @@ fun LuminaAuthenticatedRoot(
 
             // 5c. Football & Sports Match Center Modal
             if (showFootballCenter) {
+                // Look up the channels of live and soon-starting matches while the hub is open
+                // (again when the day's fixtures or the catalog arrive), so a press plays at once.
+                LaunchedEffect(footballFixtures, liveChannels) {
+                    luminaViewModel.prefetchHubWatchTargets()
+                }
                 FootballCenterDialog(
                     sportsHub = sportsHub,
                     fixtures = footballFixtures,

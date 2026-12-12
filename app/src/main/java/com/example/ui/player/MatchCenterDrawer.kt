@@ -225,6 +225,21 @@ fun PlayerMatchStatsDrawer(
             runCatching { closeFocusRequester.requestFocus() }
         }
     }
+    // Picking a match removes the list item that had the focus, so the remote went dead until
+    // the drawer was reopened. Put the focus back on the tabs whenever the shown match changes
+    // or the match list closes.
+    var lastShownMatch by remember { mutableStateOf<Pair<String?, Boolean>?>(null) }
+    LaunchedEffect(isTv, showPicker, activeFixture?.eventId) {
+        if (!isTv) return@LaunchedEffect
+        val shown = activeFixture?.eventId to showPicker
+        val previous = lastShownMatch
+        lastShownMatch = shown
+        if (previous == null || showPicker || activeFixture == null) return@LaunchedEffect
+        withFrameNanos { }
+        if (runCatching { tabFocusRequester.requestFocus() }.isFailure) {
+            runCatching { closeFocusRequester.requestFocus() }
+        }
+    }
 
     // Stats, events, lineups and the table are mostly text with few or no buttons, so the
     // remote had nothing to move to and could not scroll them. On TV the list itself takes
