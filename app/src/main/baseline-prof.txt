@@ -7,24 +7,28 @@
 # list of methods would go stale with every change. Startup, the channel lists, the football hub and
 # the player all run from precompiled code on weak TV sticks.
 
+# Flags: H = hot, S = used at startup (placed first in the dex file), P = used after startup.
+# Libraries are H+P only, so the startup part of the dex stays small; their own startup code is
+# already marked in the profiles they ship.
+
 # All app code (screens, view model, catalog/EPG parsing, matching).
 HSPLcom/example/**->**(**)**
 Lcom/example/**;
 
 # Playback: ExoPlayer core, HLS/DASH, the OkHttp data source and the player UI.
-HSPLandroidx/media3/**->**(**)**
+HPLandroidx/media3/**->**(**)**
 Landroidx/media3/**;
 
 # Networking and JSON used by the catalog, EPG and stream loading.
-HSPLokhttp3/**->**(**)**
+HPLokhttp3/**->**(**)**
 Lokhttp3/**;
-HSPLokio/**->**(**)**
+HPLokio/**->**(**)**
 Lokio/**;
-HSPLcom/squareup/moshi/**->**(**)**
+HPLcom/squareup/moshi/**->**(**)**
 Lcom/squareup/moshi/**;
 
 # Images (channel logos, posters) and coroutines.
-HSPLcoil/**->**(**)**
+HPLcoil/**->**(**)**
 Lcoil/**;
-HSPLkotlinx/coroutines/**->**(**)**
+HPLkotlinx/coroutines/**->**(**)**
 Lkotlinx/coroutines/**;

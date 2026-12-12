@@ -55,6 +55,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -830,6 +831,9 @@ fun LuminaAuthenticatedRoot(
                 // (again when the day's fixtures or the catalog arrive), so a press plays at once.
                 LaunchedEffect(footballFixtures, liveChannels) {
                     luminaViewModel.prefetchHubWatchTargets()
+                }
+                DisposableEffect(Unit) {
+                    onDispose { luminaViewModel.cancelHubWatchPrefetch() }
                 }
                 FootballCenterDialog(
                     sportsHub = sportsHub,
