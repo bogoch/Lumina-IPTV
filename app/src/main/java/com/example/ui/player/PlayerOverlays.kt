@@ -147,12 +147,14 @@ internal fun PlayerHudIconButton(
     tint: Color = PlatinumText,
     size: Dp = 48.dp,
     testTag: String? = null,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .size(size)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .luminaInteractive(
                 shape = CircleShape,
                 tvScale = 1.12f,
@@ -385,8 +387,16 @@ internal fun SmartQuickZapDrawer(
         initialFirstVisibleItemIndex = (currentChannelIndex - 3).coerceAtLeast(0)
     )
     val activeChannelFocusRequester = remember { FocusRequester() }
+    val firstChannelFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(activeFilter, currentChannelIndex, displayedChannels.size) {
+        if (currentChannelIndex < 0 && displayedChannels.isNotEmpty() && isTv) {
+            // The playing channel is not in this list (e.g. favourites without it): start at
+            // the top instead of leaving the remote with nothing focused.
+            drawerListState.scrollToItem(0)
+            withFrameNanos { }
+            runCatching { firstChannelFocusRequester.requestFocus() }
+        }
         if (currentChannelIndex >= 0 && displayedChannels.isNotEmpty()) {
             val layoutInfo = snapshotFlow { drawerListState.layoutInfo }
                 .first {
@@ -535,7 +545,9 @@ internal fun SmartQuickZapDrawer(
                             .fillMaxWidth()
                             .then(
                                 if (isCurrent) Modifier.focusRequester(activeChannelFocusRequester)
-                                else Modifier
+                                else if (currentChannelIndex < 0 && ch === displayedChannels.first()) {
+                                    Modifier.focusRequester(firstChannelFocusRequester)
+                                } else Modifier
                             )
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
