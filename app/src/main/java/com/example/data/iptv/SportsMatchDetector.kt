@@ -59,7 +59,10 @@ object SportsMatchDetector {
 
     fun isSportsChannel(channel: CachedChannelEntity): Boolean {
         val haystack = "${channel.name} ${channel.categoryName}".lowercase()
-        return sportsChannelKeywords.any { kw -> haystack.contains(kw) }
+        if (sportsChannelKeywords.any { kw -> haystack.contains(kw) }) return true
+        // Israeli sports channels the keywords miss, e.g. "IL: ONE" or "וואן" (La Liga, Serie A).
+        val bucket = IsraeliChannelDictionary.resolveCanonicalBucket(channel.name, channel.categoryName)
+        return bucket != null && bucket in IsraeliChannelDictionary.SPORTS_BUCKETS
     }
 
     fun isDirectMatchProgram(program: CachedEpgEntity): Boolean {
