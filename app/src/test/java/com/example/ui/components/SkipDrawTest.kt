@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -8,13 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,25 +30,47 @@ import org.robolectric.annotation.GraphicsMode
 class SkipDrawTest {
 
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun notSkippingLeavesTheModifierAlone() {
+        val m = Modifier.size(1.dp)
+        assertSame(m, m.skipDrawWhen(false))
+    }
 
     @Test
     fun hiddenWhileCoveredAndBackAfter() {
         var covered by mutableStateOf(true)
         composeRule.setContent {
-            Box(Modifier.testTag("outer").size(20.dp).background(Color.Black)) {
-                Box(Modifier.size(20.dp).skipDrawWhen(covered).background(Color.Red))
+            Box(Modifier.size(40.dp).background(Color.Black)) {
+                Box(Modifier.size(40.dp).skipDrawWhen(covered).background(Color.Red))
             }
         }
-        assertEquals(Color.Black, centrePixel())
+        composeRule.waitForIdle()
+        assertEquals(Color.Black.toArgb(), pixelInsideBox())
 
         covered = false
         composeRule.waitForIdle()
-        assertEquals(Color.Red, centrePixel())
+        assertEquals(Color.Red.toArgb(), pixelInsideBox())
     }
 
-    private fun centrePixel(): Color {
-        val map = composeRule.onNodeWithTag("outer").captureToImage().toPixelMap()
-        return map[map.width / 2, map.height / 2]
+    /** Software-draws the window and reads a pixel inside the 40dp box (top-left corner). */
+    private fun pixelInsideBox(): Int {
+        var pixel = 0
+        composeRule.runOnUiThread {
+            val root = composeRule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bmp))
+            val px = (10 * root.resources.displayMetrics.density).toInt()
+            pixel = bmp.getPixel(px, px + statusBarOffset(root))
+        }
+        return pixel
+    }
+
+    private fun statusBarOffset(root: android.view.View): Int {
+        val content = root.findViewById<android.view.View>(android.R.id.content)
+        val loc = IntArray(2)
+        content.getLocationInWindow(loc)
+        return loc[1]
     }
 }
