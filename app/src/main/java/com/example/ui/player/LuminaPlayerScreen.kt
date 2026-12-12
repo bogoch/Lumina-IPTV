@@ -138,6 +138,7 @@ import coil.compose.AsyncImage
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.findActivity
 import com.example.data.football.FootballFixture
+import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.FootballMatchDetails
 import com.example.data.iptv.XtreamClient
 import com.example.data.local.AspectRatioMode
@@ -203,6 +204,8 @@ fun LuminaPlayerScreen(
     onSelectMatchForStats: (FootballFixture) -> Unit = {},
     onRefreshMatchStats: () -> Unit = {},
     onOpenParallelFixture: (FootballFixture) -> Unit = {},
+    shownFixtureWatchTarget: FixtureWatchTarget? = null,
+    onWatchShownFixture: () -> Unit = {},
     onAddParallelToMultiView: (FootballFixture) -> Unit = {},
     previousChannel: CachedChannelEntity? = null,
     onSwitchPreviousChannel: () -> Unit = {},
@@ -2014,7 +2017,12 @@ fun LuminaPlayerScreen(
                     showMatchStatsDrawer = false
                     onAddParallelToMultiView(fx)
                 },
-                onClose = { showMatchStatsDrawer = false }
+                onClose = { showMatchStatsDrawer = false },
+                watchTarget = shownFixtureWatchTarget,
+                onWatchShownFixture = {
+                    showMatchStatsDrawer = false
+                    onWatchShownFixture()
+                }
             )
         }
 

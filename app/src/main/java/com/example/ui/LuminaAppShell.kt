@@ -185,6 +185,7 @@ fun LuminaAuthenticatedRoot(
     val footballFixtures by luminaViewModel.footballFixtures.collectAsStateWithLifecycle()
     val footballLoading by luminaViewModel.footballLoading.collectAsStateWithLifecycle()
     val pendingStreamPicker by luminaViewModel.pendingStreamPicker.collectAsStateWithLifecycle()
+    val shownFixtureWatchTarget by luminaViewModel.shownFixtureWatchTarget.collectAsStateWithLifecycle()
     val activeMatchFixture by luminaViewModel.activeMatchFixture.collectAsStateWithLifecycle()
     val matchCenterFixtures by luminaViewModel.matchCenterFixtures.collectAsStateWithLifecycle()
     val suggestedMatchIds by luminaViewModel.suggestedMatchIds.collectAsStateWithLifecycle()
@@ -716,6 +717,8 @@ fun LuminaAuthenticatedRoot(
                     onSelectMatchForStats = luminaViewModel::selectActiveMatchForPlayer,
                     onRefreshMatchStats = luminaViewModel::refreshActiveMatchDetails,
                     onOpenParallelFixture = luminaViewModel::onFixtureWatchClicked,
+                    shownFixtureWatchTarget = shownFixtureWatchTarget,
+                    onWatchShownFixture = luminaViewModel::watchShownFixture,
                     onAddParallelToMultiView = luminaViewModel::addParallelMatchToMultiView,
                     previousChannel = previousLiveChannel,
                     onSwitchPreviousChannel = luminaViewModel::switchToPreviousChannel,
