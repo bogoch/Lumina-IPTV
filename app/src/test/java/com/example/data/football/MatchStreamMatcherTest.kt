@@ -131,4 +131,25 @@ class MatchStreamMatcherTest {
         assertEquals(TeamNames.skeletonWord("ווסטהאם"), TeamNames.skeletonWord("וסטהאם"))
         assertEquals("levante", TeamNames.skeletonWord("levante"))
     }
+
+    @Test
+    fun switchSource_offersOnlyConfirmedAndSameChannelFeeds() {
+        val oneFhd = channel("20", "וואן FHD", "ישראל")
+        val sport1 = channel("21", "IL: Sport 1 HD")
+        val sport3 = channel("22", "IL: Sport 3 HD")
+        val all = listOf(one, oneFhd, sport1, sport3, sport5)
+        // A Ligat Ha'Al match the guide doesn't confirm anywhere: the picker lists every sports channel.
+        val sakhnin = fx("5", "Bnei Sakhnin", "Maccabi Netanya", "2026-12-12T13:00:00Z", league = "isr.1")
+        val res = MatchStreamMatcher.resolveStreamsForFixture(sakhnin, all, epg, emptySet(), nowMs = now)
+        assertNull(res.directMatch)
+        assertTrue(res.candidates.size >= 4)
+        assertFalse(MatchStreamMatcher.isConfirmedStream(res, one))
+        val backups = MatchStreamMatcher.backupsForChosenStream(res, one, all).map { it.streamId }
+        assertEquals(listOf("20"), backups)
+
+        // Confirmed match: other confirmed channels stay available.
+        val confirmed = MatchStreamMatcher.resolveStreamsForFixture(levanteAlaves, all, epg, emptySet(), nowMs = now)
+        assertTrue(MatchStreamMatcher.isConfirmedStream(confirmed, one))
+        assertEquals(listOf("20"), MatchStreamMatcher.backupsForChosenStream(confirmed, one, all).map { it.streamId })
+    }
 }

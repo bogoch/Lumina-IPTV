@@ -826,8 +826,7 @@ fun LuminaAuthenticatedRoot(
                 MatchStreamPickerDialog(
                     resolution = streamPicker,
                     onSelectChannel = { ch ->
-                        val backups = streamPicker.candidates.map { it.channel }
-                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, backups)
+                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker)
                     },
                     onDismiss = luminaViewModel::dismissStreamPicker
                 )

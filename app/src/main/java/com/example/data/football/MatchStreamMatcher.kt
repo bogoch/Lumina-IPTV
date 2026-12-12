@@ -231,6 +231,26 @@ object MatchStreamMatcher {
     }
 
     /**
+     * Streams offered under "switch source" after the viewer starts [chosen] for a fixture: the
+     * channels the guide confirms are showing the match, and other qualities / feeds of [chosen]
+     * itself. Unconfirmed sports channels (the rest of the picker list) are left out.
+     */
+    fun backupsForChosenStream(
+        resolution: MatchStreamResolution,
+        chosen: CachedChannelEntity,
+        allChannels: List<CachedChannelEntity>
+    ): List<CachedChannelEntity> {
+        val confirmed = resolution.candidates.filter { it.isExactEpgMatch }.map { it.channel }
+        return (confirmed + findBackupStreamsForChannel(chosen, allChannels))
+            .distinctBy { it.streamId }
+            .filter { it.streamId != chosen.streamId }
+    }
+
+    /** True when the guide confirms [chosen] is showing the resolved fixture. */
+    fun isConfirmedStream(resolution: MatchStreamResolution, chosen: CachedChannelEntity): Boolean =
+        resolution.candidates.any { it.isExactEpgMatch && it.channel.streamId == chosen.streamId }
+
+    /**
      * Finds alternate quality / backup streams for the same live channel
      * (e.g., `Sport 5 FHD`, `Sport 5 HD`, `Sport 5 RAW`, `Sport 5 Backup`).
      */
@@ -240,11 +260,15 @@ object MatchStreamMatcher {
     ): List<CachedChannelEntity> {
         val baseKey = normalizeBaseChannelSignature(current.name)
         if (baseKey.length < 3) return emptyList()
+        // Israeli channels carry many provider spellings ("IL | ONE", "וואן FHD"); the canonical
+        // bucket ties them together where the cleaned names differ.
+        val bucket = IsraeliChannelDictionary.resolveCanonicalBucket(current.name, current.categoryName)
         return allChannels
             .filter { ch ->
                 ch.streamId != current.streamId &&
                     (
                         normalizeBaseChannelSignature(ch.name) == baseKey ||
+                            (bucket != null && IsraeliChannelDictionary.resolveCanonicalBucket(ch.name, ch.categoryName) == bucket) ||
                             (current.epgChannelId.isNotBlank() && ch.epgChannelId.equals(current.epgChannelId, ignoreCase = true))
                         )
             }
