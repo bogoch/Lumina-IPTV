@@ -15,7 +15,7 @@ Android IPTV player for phone, tablet and Android TV. Hebrew (RTL) UI. Personal 
   - `data/`: `iptv/` (Xtream client, M3U, XMLTV EPG parser, catalog), `cloud/` (Firestore sync), `local/` (Room, DataStore), `football/` (ESPN data), `update/` (in-app updates from GitHub Releases)
   - `ui/`: `screens/`, `player/`, `providers/`, `components/`, `auth/`, `LuminaAppShell.kt`
 - `firestore.rules` + `firestore.test.js`: Firestore security rules and their tests
-- `.github/workflows/build-apk.yml`: builds the debug APK on every PR and on push to main; publishes a GitHub Release only on push to main (versionCode = 100 + run number; the app offers each Release as an update)
+- `.github/workflows/build-apk.yml`: builds the `optimized` APK (R8 + resource shrinking, not debuggable, same key as debug) on every PR and on push to main, then launches it on an emulator as a startup smoke test; publishes a GitHub Release only on push to main (versionCode = 100 + run number; the app offers each Release as an update)
 - `.github/workflows/setup-signing-key.yml`: one-off, creates the permanent signing key
 
 ## Do not change
@@ -25,6 +25,8 @@ Android IPTV player for phone, tablet and Android TV. Hebrew (RTL) UI. Personal 
 - `app/google-services.json` is not committed. CI restores it from the secret `GOOGLE_SERVICES_JSON`; the signing key comes from `DEBUG_KEYSTORE_BASE64`.
 
 ## Building and testing
+- R8 is on for `optimized` and `release`. Code that Firestore or anything else reads by reflection needs `@Keep` or a rule in `app/proguard-rules.pro`.
+- Android backup and device transfer are off (`allowBackup=false`, rules exclude everything): app files hold the provider password inside stream links and the sign-in session.
 - The cloud sandbox usually cannot reach Google's Maven repository, so Gradle builds run in GitHub Actions. Open a PR and read the "Build Lumina TV APK" check.
 - Unit tests: `./gradlew :app:testDebugUnitTest` (JUnit + Robolectric, in `app/src/test`). CI runs them on every PR.
 - The APK from a PR's CI run (artifact on the run page) is the test build. The user installs it on the TV or phone before merge.
