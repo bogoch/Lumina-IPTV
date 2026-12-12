@@ -2,9 +2,11 @@
 # Most libraries (Media3, Room, Firebase, OkHttp, Coil, Compose, coroutines) ship their own rules
 # inside their AARs. The rules below cover what this app does by reflection itself.
 
-# Readable Crashlytics stack traces: keep line numbers, hide the source file name.
+# Readable crash reports straight from the device: keep class and method names, file names and
+# line numbers. The in-app crash dialog and Crashlytics then show where it failed without a
+# mapping file (CI does not keep one). R8 still removes unused code and optimizes.
+-dontobfuscate
 -keepattributes SourceFile,LineNumberTable
--renamesourcefileattribute SourceFile
 -keep public class * extends java.lang.Exception
 
 # Firestore maps documents onto these classes by reflection (toObjects / @DocumentId /

@@ -223,7 +223,7 @@ fun CategoryChipRow(
                 )
             }
         }
-        items(categories, key = { "cat_$it" }) { category ->
+        items(categories.distinct(), key = { "cat_name_$it" }) { category ->
             LuminaFilterPill(
                 label = category,
                 selected = selectedCategory == category && !favoritesSelected,

@@ -22,7 +22,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.data.diagnostics.CrashLog
 import com.example.data.iptv.MatchReminderManager
+import com.example.ui.components.CrashReportDialog
 import kotlinx.coroutines.launch
 import com.example.data.cloud.authStateFlow
 import com.example.ui.LowMemoryImageLoader
@@ -37,12 +39,14 @@ import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
     private var isInPipModeState by mutableStateOf(false)
+    private var pendingCrashReport by mutableStateOf<String?>(null)
     private var autoPipEnabled: Boolean = false
     private var isHardwareTvDevice: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LowMemoryImageLoader.installIfNeeded(this)
+        pendingCrashReport = CrashLog.takePendingReport(this)
         // Alarms are cleared by a force-stop or a reboot; restore saved reminders.
         lifecycleScope.launch { runCatching { MatchReminderManager.rescheduleAll(applicationContext) } }
         enableEdgeToEdge(
@@ -63,6 +67,13 @@ class MainActivity : ComponentActivity() {
                     LocalAutoPipSetter provides ::updateAutoPipEnabled
                 ) {
                     LuminaAppNavigation(isHardwareTv = isHardwareTv)
+                    pendingCrashReport?.let { report ->
+                        CrashReportDialog(
+                            title = "האפליקציה נסגרה בפעם הקודמת",
+                            report = report,
+                            onDismiss = { pendingCrashReport = null }
+                        )
+                    }
                 }
             }
         }

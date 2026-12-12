@@ -239,6 +239,9 @@ fun SettingsScreen(
                         AppUpdateSettingsContent()
                     }
                 }
+                item(key = "settings_error_log") {
+                    ErrorLogSettingsCard()
+                }
             }
 
             // Sync progress matters on both the providers and the sync pages.
@@ -1455,3 +1458,33 @@ internal fun lastSyncLabel(lastSyncMs: Long): String =
     } else {
         "עדיין לא בוצע סנכרון במכשיר הזה"
     }
+
+
+/** Settings card that opens the saved list of recent errors, for sending to whoever fixes them. */
+@Composable
+private fun ErrorLogSettingsCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var report by remember { mutableStateOf<String?>(null) }
+    SettingsSectionCard(
+        title = "דוח תקלות",
+        subtitle = "שגיאות אחרונות שהאפליקציה נתקלה בהן ושרדה. שימושי לשליחה כשמשהו לא עובד."
+    ) {
+        LuminaFilterPill(
+            label = "הצג דוח תקלות",
+            selected = false,
+            onClick = { report = com.example.data.diagnostics.CrashLog.recentErrors(context) ?: "לא נרשמו תקלות." },
+            testTag = "settings_error_log_open"
+        )
+    }
+    report?.let { text ->
+        com.example.ui.components.CrashReportDialog(
+            title = "דוח תקלות",
+            report = text,
+            onDismiss = { report = null },
+            onClear = {
+                com.example.data.diagnostics.CrashLog.clearRecentErrors(context)
+                report = null
+            }
+        )
+    }
+}
