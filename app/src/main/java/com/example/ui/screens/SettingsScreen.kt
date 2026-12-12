@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +98,7 @@ import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.NavFocusFill
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import java.text.SimpleDateFormat
@@ -167,6 +169,10 @@ fun SettingsScreen(
     lastEpgSources: String = "",
     onToggleHebrewChannelNames: (Boolean) -> Unit = {},
     onToggleAutoIsraeliEpg: (Boolean) -> Unit = {},
+    liveOnlyMode: Boolean = false,
+    /** True on a low-memory device, where "live TV only" is worth suggesting. */
+    liveOnlyRecommended: Boolean = false,
+    onToggleLiveOnlyMode: (Boolean) -> Unit = {},
     preferredAudioLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     onChangePreferredAudioLang: (PreferredLanguagePref) -> Unit = {},
@@ -377,6 +383,44 @@ fun SettingsScreen(
                         title = "חוויית צפייה וניהול קטגוריות",
                         subtitle = "נקה שמות ערוצים רועשים והצמד או הסתר קטגוריות מיותרות בענן"
                     ) {
+                        // "Live TV only" for weak devices (per device, not synced)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ObsidianSurfaceElevated)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LiveTv,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "שידור חי בלבד",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = PlatinumText
+                                )
+                                Text(
+                                    text = when {
+                                        liveOnlyMode -> "סרטים וסדרות לא נטענים במכשיר הזה. כיבוי יטען אותם מחדש"
+                                        liveOnlyRecommended -> "מומלץ למכשיר הזה: בלי סרטים וסדרות, פחות זיכרון ופחות קריסות"
+                                        else -> "בלי סרטים וסדרות, למכשירים חלשים. חל רק על המכשיר הזה"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (!liveOnlyMode && liveOnlyRecommended) CinemaGold else SlateMutedText
+                                )
+                            }
+                            Switch(
+                                checked = liveOnlyMode,
+                                onCheckedChange = onToggleLiveOnlyMode,
+                                modifier = Modifier.testTag("toggle_live_only_mode")
+                            )
+                        }
+
                         // Clean channel names toggle with live preview
                         Row(
                             modifier = Modifier
@@ -1262,14 +1306,18 @@ private fun SettingsCategoryNav(
         )
         SettingsCategory.entries.forEach { category ->
             val isSelected = category == selected
+            var focused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
                     .testTag("settings_category_${category.name.lowercase()}")
+                    .onFocusChanged { focused = it.hasFocus }
                     .luminaInteractive(
                         shape = RoundedCornerShape(14.dp),
-                        tvScale = 1.03f,
+                        tvScale = 1f,
+                        focusShadow = false,
+                        focusedBackground = if (isSelected) Color.Transparent else NavFocusFill,
                         onClick = { onSelect(category) }
                     )
                     .background(if (isSelected) ElectricSapphireContainer else Color.Transparent)
@@ -1280,13 +1328,17 @@ private fun SettingsCategoryNav(
                 Icon(
                     imageVector = category.icon,
                     contentDescription = null,
-                    tint = if (isSelected) ElectricSapphireBright else SlateMutedText,
+                    tint = when {
+                        isSelected -> ElectricSapphireBright
+                        focused -> PlatinumText
+                        else -> SlateMutedText
+                    },
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
                     text = category.labelHe,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (isSelected) PlatinumText else SlateMutedText,
+                    color = if (isSelected || focused) PlatinumText else SlateMutedText,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1
                 )

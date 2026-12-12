@@ -201,6 +201,7 @@ class PreferencesRepository(private val context: Context) {
     private val keyHighlightlyApiKey = stringPreferencesKey("football_highlightly_key")
     private val keyHebrewChannelNames = booleanPreferencesKey("hebrew_channel_names")
     private val keyAutoIsraeliEpg = booleanPreferencesKey("auto_israeli_epg")
+    private val keyLiveOnlyMode = booleanPreferencesKey("live_only_mode")
     private val keyLastEpgSources = stringPreferencesKey("last_epg_sources")
     private val keyEpgParserVersion = intPreferencesKey("epg_parser_version")
     private val keyFavoriteChannelOrder = stringPreferencesKey("favorite_channel_order")
@@ -299,6 +300,14 @@ class PreferencesRepository(private val context: Context) {
 
     val autoIsraeliEpg: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
         prefs[keyAutoIsraeliEpg] ?: true
+    }
+
+    /**
+     * "Live TV only" for weak devices: movies and series are not fetched, stored or shown.
+     * Kept per device on purpose (a weak TV stick wants it, the phone may not), so it is not synced.
+     */
+    val liveOnlyMode: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyLiveOnlyMode] ?: false
     }
 
     val lastEpgSources: Flow<String> = context.luminaDataStore.data.map { prefs ->
@@ -471,6 +480,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAutoIsraeliEpg(enabled: Boolean) {
         context.luminaDataStore.edit { it[keyAutoIsraeliEpg] = enabled }
+    }
+
+    suspend fun setLiveOnlyMode(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyLiveOnlyMode] = enabled }
     }
 
     suspend fun setLastEpgSources(summary: String) {

@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -113,6 +114,7 @@ import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.NavFocusFill
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.CatchupDialogState
@@ -134,6 +136,9 @@ enum class LuminaTab(
     SEARCH("חיפוש", Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
     SETTINGS("הגדרות", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
 }
+
+/** Tabs hidden in "live TV only" mode. */
+internal val LIVE_ONLY_HIDDEN_TABS: Set<LuminaTab> = setOf(LuminaTab.MOVIES, LuminaTab.SERIES)
 
 @Composable
 fun LuminaAuthenticatedRoot(
@@ -180,6 +185,7 @@ fun LuminaAuthenticatedRoot(
     val antiSpoilerModePref by luminaViewModel.antiSpoilerModePref.collectAsStateWithLifecycle()
     val preferIsraeliStreamsPref by luminaViewModel.preferIsraeliStreamsPref.collectAsStateWithLifecycle()
     val highlightlyKeyPref by luminaViewModel.highlightlyKeyPref.collectAsStateWithLifecycle()
+    val liveOnlyModePref by luminaViewModel.liveOnlyModePref.collectAsStateWithLifecycle()
     val highlightlyUsage by luminaViewModel.highlightlyUsage.collectAsStateWithLifecycle()
     val footballDayOffset by luminaViewModel.footballDayOffset.collectAsStateWithLifecycle()
     val footballFixtures by luminaViewModel.footballFixtures.collectAsStateWithLifecycle()
@@ -238,6 +244,16 @@ fun LuminaAuthenticatedRoot(
     }
 
     var currentTab by rememberSaveable { mutableStateOf(LuminaTab.HOME) }
+    // "Live TV only" (weak devices): no movies or series tabs, and never stay on one of them.
+    val hiddenTabs = if (liveOnlyModePref) LIVE_ONLY_HIDDEN_TABS else emptySet()
+    LaunchedEffect(liveOnlyModePref) {
+        if (currentTab in hiddenTabs) currentTab = LuminaTab.HOME
+    }
+    // Live-only: "continue watching" keeps only channels, no movie or episode cards.
+    val homeWatchHistory = remember(watchHistory, liveOnlyModePref) {
+        if (!liveOnlyModePref) watchHistory
+        else watchHistory.filter { MediaContentType.fromRaw(it.contentType) == MediaContentType.LIVE }
+    }
     var showProviderDialog by remember { mutableStateOf(false) }
     var editingProvider by remember { mutableStateOf<PlaylistProfile?>(null) }
     var showCategoryManager by remember { mutableStateOf(false) }
@@ -333,7 +349,8 @@ fun LuminaAuthenticatedRoot(
                         if (!useSideRail) {
                             LuminaBottomNavigationBar(
                                 currentTab = currentTab,
-                                onSelectTab = { currentTab = it }
+                                onSelectTab = { currentTab = it },
+                                hiddenTabs = hiddenTabs
                             )
                         }
                     }
@@ -347,7 +364,8 @@ fun LuminaAuthenticatedRoot(
                             LuminaSideNavigationRail(
                                 currentTab = currentTab,
                                 isTvMode = effectiveTvMode,
-                                onSelectTab = { currentTab = it }
+                                onSelectTab = { currentTab = it },
+                                hiddenTabs = hiddenTabs
                             )
                         }
 
@@ -372,7 +390,7 @@ fun LuminaAuthenticatedRoot(
                                         vodMovies = vodMovies,
                                         seriesList = seriesList,
                                         favoriteKeys = favoriteKeys,
-                                        watchHistory = watchHistory,
+                                        watchHistory = homeWatchHistory,
                                         epgMap = epgByChannel,
                                         findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
                                         onAddProvider = {
@@ -582,6 +600,9 @@ fun LuminaAuthenticatedRoot(
                                         lastEpgSources = lastEpgSourcesPref,
                                         onToggleHebrewChannelNames = luminaViewModel::setHebrewChannelNames,
                                         onToggleAutoIsraeliEpg = luminaViewModel::setAutoIsraeliEpg,
+                                        liveOnlyMode = liveOnlyModePref,
+                                        liveOnlyRecommended = luminaViewModel.isLowMemoryDevice,
+                                        onToggleLiveOnlyMode = luminaViewModel::setLiveOnlyMode,
                                         preferredAudioLang = preferredAudioLangPref,
                                         preferredSubtitleLang = preferredSubtitleLangPref,
                                         onChangePreferredAudioLang = luminaViewModel::setPreferredAudioLanguage,
@@ -1017,9 +1038,10 @@ internal fun PhoneTopBrandBar(
 @Composable
 internal fun LuminaBottomNavigationBar(
     currentTab: LuminaTab,
-    onSelectTab: (LuminaTab) -> Unit
+    onSelectTab: (LuminaTab) -> Unit,
+    hiddenTabs: Set<LuminaTab> = emptySet()
 ) {
-    val primaryTabs = listOf(LuminaTab.HOME, LuminaTab.LIVE, LuminaTab.MOVIES, LuminaTab.SERIES)
+    val primaryTabs = listOf(LuminaTab.HOME, LuminaTab.LIVE, LuminaTab.MOVIES, LuminaTab.SERIES) - hiddenTabs
     NavigationBar(
         containerColor = ObsidianSurface.copy(alpha = 0.96f),
         contentColor = PlatinumText,
@@ -1063,7 +1085,8 @@ internal fun LuminaBottomNavigationBar(
 internal fun LuminaSideNavigationRail(
     currentTab: LuminaTab,
     isTvMode: Boolean,
-    onSelectTab: (LuminaTab) -> Unit
+    onSelectTab: (LuminaTab) -> Unit,
+    hiddenTabs: Set<LuminaTab> = emptySet()
 ) {
     val railWidth = if (isTvMode) 210.dp else 92.dp
     Column(
@@ -1104,21 +1127,23 @@ internal fun LuminaSideNavigationRail(
 
         Spacer(Modifier.height(8.dp))
 
-        LuminaTab.entries.forEach { tab ->
+        LuminaTab.entries.filter { it !in hiddenTabs }.forEach { tab ->
             val selected = currentTab == tab
+            var focused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .testTag(tab.tag)
                     .fillMaxWidth()
                     .height(50.dp)
+                    .onFocusChanged { focused = it.hasFocus }
+                    // One look for "selected" (filled pill) and one for "focused"
+                    // (white ring + light fill). No zoom or shadow: on TV they drew a
+                    // dark, mis-sized box inside the ring.
                     .luminaInteractive(
                         shape = RoundedCornerShape(14.dp),
-                        tvScale = 1.05f,
-                        unfocusedBorderColor = if (selected) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                        } else {
-                            Color.Transparent
-                        },
+                        tvScale = 1f,
+                        focusShadow = false,
+                        focusedBackground = if (selected) Color.Transparent else NavFocusFill,
                         onClick = { onSelectTab(tab) }
                     )
                     .background(
@@ -1132,14 +1157,18 @@ internal fun LuminaSideNavigationRail(
                 Icon(
                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                     contentDescription = tab.labelHe,
-                    tint = if (selected) MaterialTheme.colorScheme.primary else SlateMutedText,
+                    tint = when {
+                        selected -> MaterialTheme.colorScheme.primary
+                        focused -> PlatinumText
+                        else -> SlateMutedText
+                    },
                     modifier = Modifier.size(24.dp)
                 )
                 if (isTvMode) {
                     Text(
                         text = tab.labelHe,
                         style = MaterialTheme.typography.titleSmall,
-                        color = if (selected) PlatinumText else SlateMutedText,
+                        color = if (selected || focused) PlatinumText else SlateMutedText,
                         maxLines = 1
                     )
                 }
