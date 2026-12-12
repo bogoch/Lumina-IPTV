@@ -15,7 +15,9 @@ data class RankedStreamCandidate(
     val matchReasonHe: String,
     val qualityTag: String,
     val isIsraeli: Boolean,
-    val isExactEpgMatch: Boolean
+    val isExactEpgMatch: Boolean,
+    /** The guide names both teams on this channel (stronger than one team on a sports channel). */
+    val bothTeamsInEpg: Boolean = false
 )
 
 data class MatchStreamResolution(
@@ -35,6 +37,7 @@ object MatchStreamMatcher {
     private val qualityWordsRegex =
         Regex("""\b(4k|uhd|fhd|hd|sd|raw|vip|hevc|h265|backup|bak|alt|1080p|720p|50fps|60fps|low|high|il|he|heb|israel|yes|hot)\b""")
     private val nonAlnumRegex = Regex("""[^a-z0-9\u0590-\u05FF]""")
+    private val ilWordRegex = Regex("""(?<![a-z])il(?![a-z])""")
 
 
     private val leagueChannelHints: Map<String, List<String>> = mapOf(
@@ -43,10 +46,10 @@ object MatchStreamMatcher {
         "uefa.europa" to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "tnt sport", "bein", "dazn"),
         FootballDirectory.CONFERENCE_LEAGUE_SLUG to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "tnt sport", "bein"),
         "eng.1" to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "charlton", "sky sports premier", "sky sports main", "tnt sport", "usa", "peacock", "bein"),
-        "esp.1" to listOf("one", "וואן", "la liga", "laliga", "movistar", "espn", "premier sports", "bein", "dazn"),
-        "ita.1" to listOf("one", "וואן", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "tnt sport", "dazn", "sky sport", "cbs", "bein"),
+        "esp.1" to listOf("one", "וואן", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "la liga", "laliga", "movistar", "espn", "premier sports", "bein", "dazn"),
+        "ita.1" to listOf("one", "וואן", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "tnt sport", "dazn", "sky sport", "cbs", "bein"),
         "ger.1" to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "sky sport", "dazn", "espn", "bein"),
-        "fra.1" to listOf("ספורט 5", "sport 5", "5plus", "5live", "bein", "dazn", "canal+")
+        "fra.1" to listOf("ספורט 5", "sport 5", "5plus", "5live", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "bein", "dazn", "canal+")
     )
 
     fun resolveStreamsForFixture(
@@ -71,7 +74,8 @@ object MatchStreamMatcher {
             // Look at every program around kickoff (or around now), not only the first one:
             // a pre-match magazine often sits right before the match slot.
             val progs = programsFor(ch, epgByChannelId)
-            val evidence = bestEvidence(teams, progs, fixture, nowMs, kickoffSlackMs = 45 * 60_000L)
+            // Same window as the fixtures screen label, so both pick from the same programs.
+            val evidence = bestEvidence(teams, progs, fixture, nowMs, kickoffSlackMs = 60 * 60_000L)
             val homeInEpg = evidence == Evidence.BOTH || evidence == Evidence.ONE
             val awayInEpg = evidence == Evidence.BOTH
             val exactEpg = (homeInEpg && awayInEpg) || (isSportCh && (homeInEpg || awayInEpg))
@@ -116,7 +120,8 @@ object MatchStreamMatcher {
                     matchReasonHe = reason,
                     qualityTag = qualityTag,
                     isIsraeli = isIsraeli,
-                    isExactEpgMatch = exactEpg
+                    isExactEpgMatch = exactEpg,
+                    bothTeamsInEpg = homeInEpg && awayInEpg
                 )
             )
         }
@@ -129,7 +134,18 @@ object MatchStreamMatcher {
 
         // When exact EPG confirmation exists (e.g. Israeli EPG specifically shows this game on "ספורט 5 פלוס"),
         // narrow down to ONLY those exact-confirmed streams (plus their FHD/HD/Backup variants) instead of showing all 8 sports channels!
-        val exactOnly = sortedAll.filter { it.isExactEpgMatch }
+        // Among confirmed channels the viewer's preference for Israeli channels comes first, as on
+        // the fixtures screen label ("ספורט 4"), then both teams named beats one team. A team plays
+        // one match at a time, so one team named on a sports channel at kickoff is this match
+        // (Hebrew guides often name a club we don't know, e.g. "ריאל בטיס מארחת את ראסינג סנטנדר").
+        // League hints and quality only order channels of the same kind, so play opens the channel
+        // the label shows, and the others stay as alternates.
+        val exactOnly = sortedAll.filter { it.isExactEpgMatch }.sortedWith(
+            compareByDescending<RankedStreamCandidate> { if (preferIsraeliStreams) israeliRank(it) else -israeliRank(it) }
+                .thenByDescending { it.bothTeamsInEpg }
+                .thenByDescending { it.score }
+                .thenBy { it.channel.number }
+        )
         val finalCandidates = if (exactOnly.isNotEmpty()) {
             exactOnly.take(12)
         } else {
@@ -168,8 +184,8 @@ object MatchStreamMatcher {
         val teams = FixtureTeamTerms.of(fixture)
         if (teams.isEmpty) return null
 
-        // Best label per strength: a channel naming both teams beats one naming a single team,
-        // and an Israeli channel beats a foreign one of the same strength.
+        // An Israeli channel beats a foreign one (the same order the watch button uses); within
+        // each, a channel naming both teams beats one naming a single team.
         var bestIsraeli: Pair<Evidence, String>? = null
         var bestFallback: Pair<Evidence, String>? = null
 
@@ -190,9 +206,19 @@ object MatchStreamMatcher {
         val israeli = bestIsraeli
         val fallback = bestFallback
         return when {
-            israeli != null && (fallback == null || israeli.first.ordinal >= fallback.first.ordinal) -> israeli.second
+            israeli != null -> israeli.second
             fallback != null -> fallback.second
             else -> null
+        }
+    }
+
+    /** 2 = a known Israeli channel (what the label names, e.g. "ספורט 4"), 1 = looks Israeli, 0 = foreign. */
+    private fun israeliRank(c: RankedStreamCandidate): Int {
+        val bucket = IsraeliChannelDictionary.resolveCanonicalBucket(c.channel.name, c.channel.categoryName)
+        return when {
+            bucket != null && IsraeliChannelDictionary.hebrewLabelForBucket(bucket) != null -> 2
+            c.isIsraeli -> 1
+            else -> 0
         }
     }
 
@@ -269,11 +295,14 @@ object MatchStreamMatcher {
         // Israeli channels carry many provider spellings ("IL | ONE", "וואן FHD"); the canonical
         // bucket ties them together where the cleaned names differ.
         val bucket = IsraeliChannelDictionary.resolveCanonicalBucket(current.name, current.categoryName)
+        // Cheap pre-check before cleaning each name: a same-name feed holds the start of the
+        // signature somewhere in its raw name.
+        val probe = baseKey.take(3)
         return allChannels
             .filter { ch ->
                 ch.streamId != current.streamId &&
                     (
-                        normalizeBaseChannelSignature(ch.name) == baseKey ||
+                        (rawHasProbe(ch.name, probe) && normalizeBaseChannelSignature(ch.name) == baseKey) ||
                             (bucket != null && IsraeliChannelDictionary.resolveCanonicalBucket(ch.name, ch.categoryName) == bucket) ||
                             (current.epgChannelId.isNotBlank() && ch.epgChannelId.equals(current.epgChannelId, ignoreCase = true))
                         )
@@ -282,7 +311,26 @@ object MatchStreamMatcher {
             .take(10)
     }
 
+    /** [probe] appears in [raw] once spaces and punctuation are dropped ("5 Plus" holds "5pl"). */
+    private fun rawHasProbe(raw: String, probe: String): Boolean {
+        val sb = StringBuilder(raw.length)
+        for (c in raw) if (c.isLetterOrDigit()) sb.append(c.lowercaseChar())
+        return sb.contains(probe)
+    }
+
+    // Memoized: "switch source" compares the chosen channel against every channel in the catalog
+    // (14k+ on big providers), and cleaning a name runs several regexes.
+    private val signatureCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private fun normalizeBaseChannelSignature(raw: String): String {
+        signatureCache[raw]?.let { return it }
+        val sig = computeBaseChannelSignature(raw)
+        if (signatureCache.size >= IsraeliChannelDictionary.MAX_CACHE_ENTRIES) signatureCache.clear()
+        signatureCache[raw] = sig
+        return sig
+    }
+
+    private fun computeBaseChannelSignature(raw: String): String {
         val cleaned = ChannelNameCleaner.format(raw, true).lowercase(Locale.ROOT)
         return cleaned
             .replace(qualityWordsRegex, "")
@@ -290,7 +338,8 @@ object MatchStreamMatcher {
     }
 
     private fun isIsraeliChannel(lowerHaystack: String): Boolean {
-        return lowerHaystack.contains("il") ||
+        // "il" as a word ("IL: Sport 4", "il|one"), not inside "Brazil" or "Chile".
+        return ilWordRegex.containsMatchIn(lowerHaystack) ||
             lowerHaystack.contains("israel") ||
             lowerHaystack.contains("hebrew") ||
             lowerHaystack.contains("ספורט") ||
