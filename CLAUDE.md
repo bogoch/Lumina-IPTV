@@ -35,6 +35,11 @@ Android IPTV player for phone, tablet and Android TV. Hebrew (RTL) UI. Personal 
 - The owner writes Hebrew and is not a full-time developer. Reply in short, plain Hebrew.
 - Never push to `main`. One branch and one PR per feature or fix, with tests where it makes sense.
 - Merge only after the owner's explicit OK. After merge, check that the main build passed and a Release was published.
+- Several threads open PRs in parallel. Two PRs can merge without a git conflict and still break `main` together (PR 17 changed a function signature, PR 18 called the old one; PR 19 fixed it). So right before merging:
+  1. Bring the PR branch up to date with the latest `main` (`gh api -X PUT repos/bogoch/Lumina-IPTV/pulls/<n>/update-branch`, or merge `origin/main` into the branch and push).
+  2. Wait for the "Build Lumina TV APK" check on that new head commit to pass. A green check from before the update does not count.
+  3. Merge one PR at a time. After each merge, the next PR goes back to step 1.
+  If `main` has branch protection with "require branches to be up to date", GitHub enforces this; follow it anyway if it is off.
 - Run code review and security review on every PR, and list findings and fixes in the PR body.
 - Bugs: find the root cause first (Crashlytics, reproduce, failing test), then fix.
 - Free tools only. Say the cost before suggesting anything paid.
