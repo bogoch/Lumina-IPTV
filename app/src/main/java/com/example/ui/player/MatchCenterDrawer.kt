@@ -438,9 +438,8 @@ private fun TopBarIcon(
     Box(
         modifier = modifier
             .size(if (isTv) 40.dp else 36.dp)
-            .clip(CircleShape)
-            .background(if (selected) selectedTint.copy(alpha = 0.16f) else Color.Transparent)
-            .luminaInteractive(shape = CircleShape, onClick = onClick),
+            .luminaInteractive(shape = CircleShape, onClick = onClick)
+            .background(if (selected) selectedTint.copy(alpha = 0.16f) else Color.Transparent),
         contentAlignment = Alignment.Center
     ) {
         if (loading) {
@@ -491,7 +490,6 @@ private fun ScoreBug(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .widthIn(min = 112.dp)
-                    .clip(RoundedCornerShape(12.dp))
                     .let { if (spoilerGuard && !fixture.isUpcoming) it.luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onReveal) else it }
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
@@ -696,7 +694,6 @@ private fun DrawerTabs(
                                 Modifier.focusRequester(selectedFocusRequester)
                             } else Modifier
                         )
-                        .clip(RoundedCornerShape(8.dp))
                         .luminaInteractive(shape = RoundedCornerShape(8.dp), tvScale = 1.02f, onClick = { onSelect(index) })
                         .padding(top = if (isTv) 8.dp else 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -1116,9 +1113,8 @@ private fun TeamSwitch(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (selected) ObsidianSurfaceHighest else Color.Transparent)
                     .luminaInteractive(shape = RoundedCornerShape(9.dp), tvScale = 1.02f, onClick = { onSelect(isHome) })
+                    .background(if (selected) ObsidianSurfaceHighest else Color.Transparent)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1423,9 +1419,8 @@ private fun FixtureRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(if (highlighted) ObsidianSurfaceHighest else ObsidianSurfaceElevated)
             .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onClick)
+            .background(if (highlighted) ObsidianSurfaceHighest else ObsidianSurfaceElevated)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1480,10 +1475,9 @@ private fun WatchMatchButton(channelLabel: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
+            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onClick)
             .background(LiveCrimson.copy(alpha = 0.16f))
             .border(1.dp, LiveCrimson.copy(alpha = 0.45f), shape)
-            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onClick)
             .testTag("player_drawer_watch_shown_match")
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1513,9 +1507,8 @@ private fun SmallAction(icon: ImageVector, description: String, onClick: () -> U
     Box(
         modifier = Modifier
             .size(36.dp)
-            .clip(CircleShape)
-            .background(ObsidianSurfaceHighest)
-            .luminaInteractive(shape = CircleShape, onClick = onClick),
+            .luminaInteractive(shape = CircleShape, onClick = onClick)
+            .background(ObsidianSurfaceHighest),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = description, tint = PlatinumText, modifier = Modifier.size(18.dp))
@@ -1551,10 +1544,9 @@ private fun SpoilerBlock(onReveal: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .luminaInteractive(shape = RoundedCornerShape(14.dp), onClick = onReveal)
             .background(CinemaGold.copy(alpha = 0.08f))
             .border(1.dp, CinemaGold.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-            .luminaInteractive(shape = RoundedCornerShape(14.dp), onClick = onReveal)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {

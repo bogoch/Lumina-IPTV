@@ -98,7 +98,6 @@ import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
-import com.example.ui.theme.NavFocusFill
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import java.text.SimpleDateFormat
@@ -1319,8 +1318,6 @@ private fun SettingsCategoryNav(
                     .luminaInteractive(
                         shape = RoundedCornerShape(14.dp),
                         tvScale = 1f,
-                        focusShadow = false,
-                        focusedBackground = if (isSelected) Color.Transparent else NavFocusFill,
                         onClick = { onSelect(category) }
                     )
                     .background(if (isSelected) ElectricSapphireContainer else Color.Transparent)

@@ -25,5 +25,5 @@ val SubtleDivider = Color(0xFF1F2638)
 
 val FocusGlowRing = Color(0xFFE6EEFF)
 
-// Light fill behind a focused (not selected) item in side menus on TV.
-val NavFocusFill = Color(0x1FFFFFFF)
+// Light overlay drawn over any focused item on TV (part of the shared focus style).
+val TvFocusOverlay = Color(0x1FFFFFFF)

@@ -33,6 +33,7 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.components.LocalAutoPipSetter
 import com.example.ui.components.LocalIsInPipMode
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.theme.LuminaTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -66,13 +67,15 @@ class MainActivity : ComponentActivity() {
                     LocalIsInPipMode provides isInPipModeState,
                     LocalAutoPipSetter provides ::updateAutoPipEnabled
                 ) {
-                    LuminaAppNavigation(isHardwareTv = isHardwareTv)
-                    pendingCrashReport?.let { report ->
-                        CrashReportDialog(
-                            title = "האפליקציה נסגרה בפעם הקודמת",
-                            report = report,
-                            onDismiss = { pendingCrashReport = null }
-                        )
+                    ProvideTvFocusIndication(isHardwareTv) {
+                        LuminaAppNavigation(isHardwareTv = isHardwareTv)
+                        pendingCrashReport?.let { report ->
+                            CrashReportDialog(
+                                title = "האפליקציה נסגרה בפעם הקודמת",
+                                report = report,
+                                onDismiss = { pendingCrashReport = null }
+                            )
+                        }
                     }
                 }
             }
