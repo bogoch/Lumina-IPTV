@@ -496,6 +496,14 @@ object IsraeliChannelDictionary {
 
     val CHARLTON_BUCKETS: Set<String> = setOf("il_sport1", "il_sport2", "il_sport3", "il_sport4")
 
+    /** Buckets of sports channels (football is shown on them), Israeli and international. */
+    val SPORTS_BUCKETS: Set<String> = setOf(
+        "il_sport5_4k", "il_sport5_plus", "il_sport5_live", "il_sport5_gold", "il_sport5_stars", "il_sport5_main",
+        "il_eurosport1", "il_eurosport2", "il_sport1", "il_sport2", "il_sport3", "il_sport4", "il_one1", "il_one2",
+        "uk_sky_pl", "uk_sky_football", "uk_sky_main", "uk_tnt1", "uk_tnt2", "uk_tnt3", "uk_tnt4",
+        "intl_bein1", "intl_bein2", "intl_bein3"
+    )
+
     fun isCharltonSportChannel(rawName: String, categoryName: String = ""): Boolean {
         return resolveCanonicalBucket(rawName, categoryName, assumeIsraeliFeed = false) in CHARLTON_BUCKETS
     }

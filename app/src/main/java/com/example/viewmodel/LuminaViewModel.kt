@@ -2214,7 +2214,7 @@ class LuminaViewModel(
                 playFixtureOnChannel(
                     fixture = fixture,
                     channel = resolution.directMatch.channel,
-                    backupCandidates = resolution.candidates.map { it.channel }
+                    resolution = resolution
                 )
             } else if (resolution.candidates.isNotEmpty()) {
                 _pendingStreamPicker.value = resolution
@@ -2231,12 +2231,17 @@ class LuminaViewModel(
     fun playFixtureOnChannel(
         fixture: FootballFixture,
         channel: CachedChannelEntity,
-        backupCandidates: List<CachedChannelEntity>
+        resolution: MatchStreamResolution
     ) {
         _pendingStreamPicker.value = null
+        // "Switch source" offers only channels the guide confirms plus other feeds of this channel,
+        // not every sports channel from the picker.
+        val backupCandidates = MatchStreamMatcher.backupsForChosenStream(resolution, channel, liveChannels.value)
         _matchBackupChannels.value = backupCandidates
         _activeMatchFixture.value = fixture
-        activeMatchAutoDetected = false
+        // Picked from the list without guide confirmation: let the stats screen switch to the
+        // match the channel's guide actually shows.
+        activeMatchAutoDetected = !MatchStreamMatcher.isConfirmedStream(resolution, channel)
         activeMatchChannelIds = (backupCandidates.map { it.streamId } + channel.streamId).toSet()
         playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
         loadMatchDetails(fixture, fromStatsScreen = false)

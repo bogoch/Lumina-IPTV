@@ -53,12 +53,7 @@ object MatchStreamMatcher {
     ): MatchStreamResolution {
         if (channels.isEmpty()) return MatchStreamResolution(fixture, null, emptyList())
 
-        val homeTerms = FootballDirectory.hebrewAliasesForTeam(fixture.homeTeam)
-            .map { it.lowercase(Locale.ROOT) }
-            .filter { it.length >= 3 }
-        val awayTerms = FootballDirectory.hebrewAliasesForTeam(fixture.awayTeam)
-            .map { it.lowercase(Locale.ROOT) }
-            .filter { it.length >= 3 }
+        val teams = FixtureTeamTerms.of(fixture)
         val leagueHints = leagueChannelHints[fixture.leagueSlug].orEmpty()
 
         val scored = mutableListOf<RankedStreamCandidate>()
@@ -67,20 +62,12 @@ object MatchStreamMatcher {
             val isSportCh = SportsMatchDetector.isSportsChannel(ch)
             val hay = "${ch.name} ${ch.categoryName}".lowercase(Locale.ROOT)
 
-            // Inspect current & near-kickoff EPG programs
-            val progs = epgByChannelId[ch.streamId]?.takeIf { it.isNotEmpty() }
-                ?: epgByChannelId[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
-                ?: emptyList()
-            val relevantProg = progs.firstOrNull { p ->
-                val nearNow = p.startTimeMs <= nowMs + 90 * 60_000L && p.endTimeMs >= nowMs - 15 * 60_000L
-                val nearKickoff = fixture.kickoffMs > 0L &&
-                    kotlin.math.abs(p.startTimeMs - fixture.kickoffMs) <= 45 * 60_000L
-                nearNow || nearKickoff
-            }
-            val epgText = "${relevantProg?.title.orEmpty()} ${relevantProg?.description.orEmpty()}".lowercase(Locale.ROOT)
-
-            val homeInEpg = epgText.isNotBlank() && homeTerms.any { epgText.contains(it) }
-            val awayInEpg = epgText.isNotBlank() && awayTerms.any { epgText.contains(it) }
+            // Look at every program around kickoff (or around now), not only the first one:
+            // a pre-match magazine often sits right before the match slot.
+            val progs = programsFor(ch, epgByChannelId)
+            val evidence = bestEvidence(teams, progs, fixture, nowMs, kickoffSlackMs = 45 * 60_000L)
+            val homeInEpg = evidence == Evidence.BOTH || evidence == Evidence.ONE
+            val awayInEpg = evidence == Evidence.BOTH
             val exactEpg = (homeInEpg && awayInEpg) || (isSportCh && (homeInEpg || awayInEpg))
 
             val matchesLeagueBroadcaster = leagueHints.any { hay.contains(it) }
@@ -172,43 +159,96 @@ object MatchStreamMatcher {
         nowMs: Long = System.currentTimeMillis()
     ): String? {
         if (sportsChannels.isEmpty() || epgByChannelId.isEmpty()) return null
-        val homeTerms = FootballDirectory.hebrewAliasesForTeam(fixture.homeTeam)
-            .map { it.lowercase(Locale.ROOT) }
-            .filter { it.length >= 3 }
-        val awayTerms = FootballDirectory.hebrewAliasesForTeam(fixture.awayTeam)
-            .map { it.lowercase(Locale.ROOT) }
-            .filter { it.length >= 3 }
+        val teams = FixtureTeamTerms.of(fixture)
+        if (teams.isEmpty) return null
 
-        var bestIsraeliLabel: String? = null
-        var bestFallbackLabel: String? = null
+        // Best label per strength: a channel naming both teams beats one naming a single team,
+        // and an Israeli channel beats a foreign one of the same strength.
+        var bestIsraeli: Pair<Evidence, String>? = null
+        var bestFallback: Pair<Evidence, String>? = null
 
         for (ch in sportsChannels) {
-            val progs = epgByChannelId[ch.streamId]?.takeIf { it.isNotEmpty() }
-                ?: epgByChannelId[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
-                ?: continue
-            val hit = progs.any { p ->
-                val nearNow = p.startTimeMs <= nowMs + 90 * 60_000L && p.endTimeMs >= nowMs - 15 * 60_000L
-                val nearKickoff = fixture.kickoffMs > 0L &&
-                    kotlin.math.abs(p.startTimeMs - fixture.kickoffMs) <= 60 * 60_000L
-                if (!nearNow && !nearKickoff) return@any false
-                val text = "${p.title} ${p.description}".lowercase(Locale.ROOT)
-                val h = homeTerms.any { text.contains(it) }
-                val a = awayTerms.any { text.contains(it) }
-                (h && a) || (h || a)
+            val progs = programsFor(ch, epgByChannelId)
+            if (progs.isEmpty()) continue
+            val evidence = bestEvidence(teams, progs, fixture, nowMs, kickoffSlackMs = 60 * 60_000L)
+            if (evidence == Evidence.NONE) continue
+            val bucket = IsraeliChannelDictionary.resolveCanonicalBucket(ch.name, ch.categoryName)
+            val heLabel = bucket?.let { IsraeliChannelDictionary.hebrewLabelForBucket(it) }
+            if (heLabel != null) {
+                if (bestIsraeli == null || evidence.ordinal > bestIsraeli.first.ordinal) bestIsraeli = evidence to heLabel
+            } else if (bestFallback == null || evidence.ordinal > bestFallback.first.ordinal) {
+                bestFallback = evidence to ChannelNameCleaner.format(ch.name, true)
             }
-            if (hit) {
-                val bucket = IsraeliChannelDictionary.resolveCanonicalBucket(ch.name, ch.categoryName)
-                val heLabel = bucket?.let { IsraeliChannelDictionary.hebrewLabelForBucket(it) }
-                if (heLabel != null) {
-                    bestIsraeliLabel = heLabel
-                    break
-                } else if (bestFallbackLabel == null) {
-                    bestFallbackLabel = ChannelNameCleaner.format(ch.name, true)
-                }
-            }
+            if (bestIsraeli?.first == Evidence.BOTH) break
         }
-        return bestIsraeliLabel ?: bestFallbackLabel
+        val israeli = bestIsraeli
+        val fallback = bestFallback
+        return when {
+            israeli != null && (fallback == null || israeli.first.ordinal >= fallback.first.ordinal) -> israeli.second
+            fallback != null -> fallback.second
+            else -> null
+        }
     }
+
+    /** How strongly a channel's guide points at a fixture. Order matters: stronger is later. */
+    internal enum class Evidence { NONE, ONE, BOTH }
+
+    private fun programsFor(
+        ch: CachedChannelEntity,
+        epgByChannelId: Map<String, List<CachedEpgEntity>>
+    ): List<CachedEpgEntity> =
+        epgByChannelId[ch.streamId]?.takeIf { it.isNotEmpty() }
+            ?: epgByChannelId[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
+            ?: emptyList()
+
+    /**
+     * Strongest evidence among the programs that could be this fixture's broadcast. With a known
+     * kickoff, a program counts when it starts within [kickoffSlackMs] of kickoff or is on air at
+     * kickoff; without one, programs on air now or starting soon count.
+     */
+    internal fun bestEvidence(
+        teams: FixtureTeamTerms,
+        programs: List<CachedEpgEntity>,
+        fixture: FootballFixture,
+        nowMs: Long,
+        kickoffSlackMs: Long
+    ): Evidence {
+        if (teams.isEmpty) return Evidence.NONE
+        var best = Evidence.NONE
+        for (p in programs) {
+            val fits = if (fixture.kickoffMs > 0L) {
+                kotlin.math.abs(p.startTimeMs - fixture.kickoffMs) <= kickoffSlackMs ||
+                    (p.startTimeMs <= fixture.kickoffMs && p.endTimeMs > fixture.kickoffMs + 10 * 60_000L)
+            } else {
+                p.startTimeMs <= nowMs + 90 * 60_000L && p.endTimeMs >= nowMs - 15 * 60_000L
+            }
+            if (!fits) continue
+            val e = teams.evidenceIn("${p.title} ${p.description}")
+            if (e.ordinal > best.ordinal) best = e
+            if (best == Evidence.BOTH) break
+        }
+        return best
+    }
+
+    /**
+     * Streams offered under "switch source" after the viewer starts [chosen] for a fixture: the
+     * channels the guide confirms are showing the match, and other qualities / feeds of [chosen]
+     * itself. Unconfirmed sports channels (the rest of the picker list) are left out.
+     */
+    fun backupsForChosenStream(
+        resolution: MatchStreamResolution,
+        chosen: CachedChannelEntity,
+        allChannels: List<CachedChannelEntity>
+    ): List<CachedChannelEntity> {
+        val confirmed = resolution.candidates.filter { it.isExactEpgMatch }.map { it.channel }
+        return (confirmed + findBackupStreamsForChannel(chosen, allChannels))
+            .distinctBy { it.streamId }
+            .filter { it.streamId != chosen.streamId }
+    }
+
+    /** True when the guide confirms [chosen] is showing the resolved fixture. */
+    fun isConfirmedStream(resolution: MatchStreamResolution, chosen: CachedChannelEntity): Boolean =
+        resolution.candidates.any { it.isExactEpgMatch && it.channel.streamId == chosen.streamId }
 
     /**
      * Finds alternate quality / backup streams for the same live channel
@@ -220,11 +260,15 @@ object MatchStreamMatcher {
     ): List<CachedChannelEntity> {
         val baseKey = normalizeBaseChannelSignature(current.name)
         if (baseKey.length < 3) return emptyList()
+        // Israeli channels carry many provider spellings ("IL | ONE", "וואן FHD"); the canonical
+        // bucket ties them together where the cleaned names differ.
+        val bucket = IsraeliChannelDictionary.resolveCanonicalBucket(current.name, current.categoryName)
         return allChannels
             .filter { ch ->
                 ch.streamId != current.streamId &&
                     (
                         normalizeBaseChannelSignature(ch.name) == baseKey ||
+                            (bucket != null && IsraeliChannelDictionary.resolveCanonicalBucket(ch.name, ch.categoryName) == bucket) ||
                             (current.epgChannelId.isNotBlank() && ch.epgChannelId.equals(current.epgChannelId, ignoreCase = true))
                         )
             }

@@ -211,6 +211,43 @@ object TeamNames {
         return isHebrew && prefixLetters.any { padded.contains(" $it$term ") }
     }
 
+    private val finalForms = mapOf('ך' to 'כ', 'ם' to 'מ', 'ן' to 'נ', 'ף' to 'פ', 'ץ' to 'צ')
+    private val vowelLetters = setOf('א', 'ו', 'י')
+
+    /**
+     * Spelling-tolerant form of one Hebrew word: drops the vowel letters א/ו/י (except the first letter), turns final
+     * letters into regular ones and merges doubled letters. Guides spell foreign names in
+     * different ways ("לבאנטה" / "לאבנטה", "ויאריאל" / "וייאריאל"); all of them share one skeleton.
+     * Words without Hebrew letters are returned as they are.
+     */
+    fun skeletonWord(word: String): String {
+        if (word.none { it in '֐'..'׿' }) return word
+        val sb = StringBuilder(word.length)
+        for ((i, raw) in word.withIndex()) {
+            // The first letter stays: a leading א/ו/י is a consonant ("אלאבס", "ויאריאל").
+            if (i > 0 && raw in vowelLetters) continue
+            val ch = finalForms[raw] ?: raw
+            if (sb.isNotEmpty() && sb.last() == ch) continue
+            sb.append(ch)
+        }
+        return sb.toString()
+    }
+
+    /** [skeletonWord] applied to every word of an already normalised text. */
+    fun skeleton(normalizedText: String): String =
+        normalizedText.split(' ').filter { it.isNotEmpty() }.joinToString(" ") { skeletonWord(it) }
+
+    /**
+     * Like [containsTerm], but on skeletons ([skeleton]) so spelling variants of Hebrew names match.
+     * Weaker evidence than an exact hit: terms whose skeleton is shorter than 3 letters never match.
+     */
+    fun containsTermLoose(skeletonText: String, term: String): Boolean {
+        if (term.isBlank() || term.none { it in '֐'..'׿' }) return false
+        val sk = skeleton(term)
+        if (sk.replace(" ", "").length < 3) return false
+        return containsTerm(skeletonText, sk)
+    }
+
     /** Clubs whose English keys match one of [englishNames] (ESPN short or full name). */
     fun entriesFor(vararg englishNames: String): List<Entry> {
         val names = englishNames.map { normalize(it) }.filter { it.isNotBlank() }
