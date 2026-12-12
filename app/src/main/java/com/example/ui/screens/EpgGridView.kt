@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
@@ -1163,6 +1164,8 @@ fun ChannelScheduleDialog(
     }
 
     if (inline) {
+        // No dialog window to catch Back, so close on Back here (the player also handles it).
+        BackHandler(onBack = onDismiss)
         Box(
             modifier = Modifier
                 .fillMaxSize()
