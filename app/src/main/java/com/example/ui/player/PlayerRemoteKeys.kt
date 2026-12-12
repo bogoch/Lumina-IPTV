@@ -1,0 +1,100 @@
+package com.example.ui.player
+
+import androidx.compose.ui.input.key.Key
+
+/** What a remote key does in the player when no on-screen button should handle it. */
+internal enum class PlayerRemoteAction {
+    /** Not ours: let the focused button or the focus system handle the key. */
+    PASS,
+    ZAP_NEXT,
+    ZAP_PREVIOUS,
+    OPEN_CHANNEL_DRAWER,
+    SHOW_CONTROLS,
+    SEEK_BACK,
+    SEEK_FORWARD,
+    TOGGLE_PLAY,
+    PLAY,
+    PAUSE,
+    CONFIRM_DIGITS
+}
+
+/** The player state that decides what a remote key means. */
+internal data class PlayerKeyState(
+    val isTrueLive: Boolean,
+    /** The controls overlay is on screen (its buttons hold the focus). */
+    val controlsVisible: Boolean,
+    /** A side drawer (channels, match centre) is open and owns the arrows and OK. */
+    val drawerOpen: Boolean,
+    /** Channel digits typed with the remote, waiting for OK. */
+    val hasPendingDigits: Boolean,
+    val isRtl: Boolean
+)
+
+/**
+ * Maps a remote key press to a player action.
+ *
+ * With the controls hidden the arrows act directly on the video: on live TV up/down change
+ * channel and the arrow toward the channel drawer opens it (the drawer sits at the end side,
+ * so left in Hebrew); on films and series left/right seek. Any other arrow or OK only brings
+ * the controls back, so the first press never lands on a hidden button.
+ * With the controls on screen, arrows and OK belong to the focused button.
+ * Channel and media keys work in every state except inside a drawer.
+ */
+internal fun resolvePlayerKey(key: Key, state: PlayerKeyState): PlayerRemoteAction {
+    val live = state.isTrueLive
+
+    // Media keys on the remote work whatever is on screen.
+    when (key) {
+        Key.MediaPlayPause -> return PlayerRemoteAction.TOGGLE_PLAY
+        Key.MediaPlay -> return PlayerRemoteAction.PLAY
+        Key.MediaPause -> return PlayerRemoteAction.PAUSE
+        Key.ChannelUp -> return if (live) PlayerRemoteAction.ZAP_NEXT else PlayerRemoteAction.PASS
+        Key.ChannelDown -> return if (live) PlayerRemoteAction.ZAP_PREVIOUS else PlayerRemoteAction.PASS
+        Key.MediaFastForward -> return if (live) PlayerRemoteAction.PASS else PlayerRemoteAction.SEEK_FORWARD
+        Key.MediaRewind -> return if (live) PlayerRemoteAction.PASS else PlayerRemoteAction.SEEK_BACK
+    }
+
+    if (state.drawerOpen) return PlayerRemoteAction.PASS
+
+    if (key.isOkKey() && state.hasPendingDigits && live) return PlayerRemoteAction.CONFIRM_DIGITS
+
+    if (key == Key.MediaNext && live) return PlayerRemoteAction.ZAP_NEXT
+    if (key == Key.MediaPrevious && live) return PlayerRemoteAction.ZAP_PREVIOUS
+    if (key == Key.Guide && live) return PlayerRemoteAction.OPEN_CHANNEL_DRAWER
+
+    if (state.controlsVisible) return PlayerRemoteAction.PASS
+
+    val towardDrawer = if (state.isRtl) Key.DirectionLeft else Key.DirectionRight
+    return when (key) {
+        Key.DirectionUp -> if (live) PlayerRemoteAction.ZAP_NEXT else PlayerRemoteAction.SHOW_CONTROLS
+        Key.DirectionDown -> if (live) PlayerRemoteAction.ZAP_PREVIOUS else PlayerRemoteAction.SHOW_CONTROLS
+        // Films: the timeline always runs left to right (like the seek buttons), also in Hebrew.
+        Key.DirectionLeft -> when {
+            !live -> PlayerRemoteAction.SEEK_BACK
+            key == towardDrawer -> PlayerRemoteAction.OPEN_CHANNEL_DRAWER
+            else -> PlayerRemoteAction.SHOW_CONTROLS
+        }
+        Key.DirectionRight -> when {
+            !live -> PlayerRemoteAction.SEEK_FORWARD
+            key == towardDrawer -> PlayerRemoteAction.OPEN_CHANNEL_DRAWER
+            else -> PlayerRemoteAction.SHOW_CONTROLS
+        }
+        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Menu, Key.Info -> PlayerRemoteAction.SHOW_CONTROLS
+        else -> PlayerRemoteAction.PASS
+    }
+}
+
+internal fun Key.isOkKey(): Boolean = this == Key.DirectionCenter || this == Key.Enter || this == Key.NumPadEnter
+
+/**
+ * How far one seek press jumps. Holding the key speeds up: 10 seconds per step at first,
+ * 30 after about a second of holding, a minute after about three seconds.
+ */
+internal fun remoteSeekStepMs(repeatCount: Int): Long = when {
+    repeatCount >= 30 -> 60_000L
+    repeatCount >= 10 -> 30_000L
+    else -> 10_000L
+}
+
+/** Which controls button gets the focus when the controls show on TV. */
+internal enum class HudFocusTarget { PLAY_PAUSE, MATCH_STATS, CHANNEL_DRAWER, SCHEDULE }

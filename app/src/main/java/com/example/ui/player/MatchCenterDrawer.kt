@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +44,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,6 +66,16 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -85,6 +101,7 @@ import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.luminaInteractive
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
+import com.example.ui.theme.FocusGlowRing
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
@@ -95,6 +112,7 @@ import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.ui.theme.SubtleDivider
+import kotlinx.coroutines.launch
 
 internal val PitchDark = Color(0xFF173A26)
 internal val PitchLight = Color(0xFF1B4330)
@@ -196,6 +214,36 @@ fun PlayerMatchStatsDrawer(
         liveFixtures.filter { it.isLive && it.eventId != fixture?.eventId }
     }
 
+    // TV remote: the drawer takes the focus when it opens (on the selected tab, or on the close
+    // button while the match picker shows), so the first press on the remote works.
+    val tabFocusRequester = remember { FocusRequester() }
+    val closeFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv) {
+        if (!isTv) return@LaunchedEffect
+        withFrameNanos { }
+        if (runCatching { tabFocusRequester.requestFocus() }.isFailure) {
+            runCatching { closeFocusRequester.requestFocus() }
+        }
+    }
+
+    // Stats, events, lineups and the table are mostly text with few or no buttons, so the
+    // remote had nothing to move to and could not scroll them. On TV the list itself takes
+    // the focus there and the arrows scroll it; OK steps into its buttons (shot map filter,
+    // home/away switch).
+    val listState = rememberLazyListState()
+    val readingPane = isTv && fixture != null && !showPicker && selectedTab in 0..3
+    var paneFocused by remember { mutableStateOf(false) }
+    val paneFocusRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    fun scrollPane(down: Boolean): Boolean {
+        val canScroll = if (down) listState.canScrollForward else listState.canScrollBackward
+        if (!canScroll) return false
+        val step = listState.layoutInfo.viewportSize.height * 0.6f
+        scope.launch { listState.animateScrollBy(if (down) step else -step) }
+        return true
+    }
+
     val shape = if (isPortrait) RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     else RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
     val panelModifier = if (isPortrait) {
@@ -222,7 +270,8 @@ fun PlayerMatchStatsDrawer(
             onTogglePicker = { showPicker = !showPicker },
             onToggleSpoilers = { onToggleAntiSpoilerMode(!antiSpoilerMode) },
             onRefresh = onRefresh,
-            onClose = onClose
+            onClose = onClose,
+            closeFocusRequester = closeFocusRequester
         )
 
         if (fixture != null && !showPicker) {
@@ -241,13 +290,52 @@ fun PlayerMatchStatsDrawer(
             }
             DrawerTabs(
                 selected = selectedTab,
+                selectedFocusRequester = tabFocusRequester,
                 labels = listOf("נתונים", "אירועים", "הרכבים", "טבלה", if (otherLive.isEmpty()) "משחקים" else "משחקים ${otherLive.size}"),
                 onSelect = { selectedTab = it }
             )
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .then(
+                    if (readingPane) {
+                        Modifier
+                            .focusRequester(paneFocusRequester)
+                            .onFocusChanged { paneFocused = it.isFocused }
+                            .border(
+                                width = 2.dp,
+                                color = if (paneFocused) FocusGlowRing.copy(alpha = 0.55f) else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .onKeyEvent { ev ->
+                                if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                when (ev.key) {
+                                    Key.DirectionDown -> when {
+                                        paneFocused -> scrollPane(down = true)
+                                        // A button inside the list: go to the next one, or
+                                        // past the last one, keep reading downward.
+                                        focusManager.moveFocus(FocusDirection.Down) -> true
+                                        listState.canScrollForward -> {
+                                            runCatching { paneFocusRequester.requestFocus() }
+                                            scrollPane(down = true)
+                                        }
+                                        else -> false
+                                    }
+                                    Key.DirectionUp -> if (paneFocused) scrollPane(down = false) else false
+                                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
+                                        if (paneFocused) {
+                                            focusManager.moveFocus(FocusDirection.Next)
+                                            true
+                                        } else false
+                                    else -> false
+                                }
+                            }
+                            .focusable()
+                    } else Modifier
+                ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = PaddingValues(bottom = 10.dp)
         ) {
@@ -296,7 +384,8 @@ private fun DrawerTopBar(
     onTogglePicker: () -> Unit,
     onToggleSpoilers: () -> Unit,
     onRefresh: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    closeFocusRequester: FocusRequester? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -327,7 +416,9 @@ private fun DrawerTopBar(
         TopBarIcon(
             Icons.Filled.Close,
             "סגור",
-            modifier = Modifier.testTag("player_stats_drawer_close"),
+            modifier = Modifier
+                .testTag("player_stats_drawer_close")
+                .then(if (closeFocusRequester != null) Modifier.focusRequester(closeFocusRequester) else Modifier),
             onClick = onClose
         )
     }
@@ -586,7 +677,12 @@ private fun StatusPill(fixture: FootballFixture) {
 }
 
 @Composable
-private fun DrawerTabs(selected: Int, labels: List<String>, onSelect: (Int) -> Unit) {
+private fun DrawerTabs(
+    selected: Int,
+    labels: List<String>,
+    selectedFocusRequester: FocusRequester? = null,
+    onSelect: (Int) -> Unit
+) {
     val isTv = LocalIsTvMode.current
     Column {
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -595,6 +691,11 @@ private fun DrawerTabs(selected: Int, labels: List<String>, onSelect: (Int) -> U
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .then(
+                            if (isSelected && selectedFocusRequester != null) {
+                                Modifier.focusRequester(selectedFocusRequester)
+                            } else Modifier
+                        )
                         .clip(RoundedCornerShape(8.dp))
                         .luminaInteractive(shape = RoundedCornerShape(8.dp), tvScale = 1.02f, onClick = { onSelect(index) })
                         .padding(top = if (isTv) 8.dp else 6.dp),

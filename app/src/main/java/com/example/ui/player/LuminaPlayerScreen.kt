@@ -89,9 +89,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -103,6 +105,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -286,6 +289,16 @@ fun LuminaPlayerScreen(
     var nextEpisodeCountdown by remember(request.streamUrl) { mutableIntStateOf(10) }
 
     val rootFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val playPauseFocusRequester = remember { FocusRequester() }
+    val matchStatsButtonFocusRequester = remember { FocusRequester() }
+    val channelDrawerButtonFocusRequester = remember { FocusRequester() }
+    val scheduleCardFocusRequester = remember { FocusRequester() }
+    var hudFocusTarget by remember { mutableStateOf(HudFocusTarget.PLAY_PAUSE) }
+    // On TV the controls can show "passively" (after a channel change or when a stream starts):
+    // the remote then still acts on the video (up/down keep zapping) until OK moves the focus
+    // into the buttons. Pressing a key while the controls are hidden shows them "active".
+    var hudInteractive by remember { mutableStateOf(false) }
 
     // True immersive fullscreen: keep screen awake and hide status bar (battery/notifications) & nav bar
     DisposableEffect(activity, view, lifecycleOwner) {
@@ -701,8 +714,59 @@ fun LuminaPlayerScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        runCatching { rootFocusRequester.requestFocus() }
+    // ---- TV remote focus -------------------------------------------------------------
+    // The root box takes the remote keys while the controls are hidden or passive. When the
+    // controls become active, focus goes straight to a button (play/pause, or the button that
+    // opened the drawer that just closed). Otherwise focus goes back to the root at once: if the
+    // focused button just disappears, focus is lost and the next press on the remote does nothing.
+    val isHudVisible = showControls && !isAudioOnlyMode && !showChannelDrawer && !showMatchStatsDrawer &&
+        !showScheduleDialog && !isLocked && !isInPipMode
+    val isDrawerOpen = (showChannelDrawer || showMatchStatsDrawer) && !isLocked && !isInPipMode
+    val hudHoldsFocus = isHudVisible && (hudInteractive || !isTv)
+
+    LaunchedEffect(showControls) {
+        if (!showControls) hudInteractive = false
+    }
+
+    LaunchedEffect(isTv, hudHoldsFocus, isDrawerOpen, isLocked, isInPipMode) {
+        if (hudHoldsFocus && isTv) {
+            withFrameNanos { }
+            val wanted = when (hudFocusTarget) {
+                HudFocusTarget.PLAY_PAUSE -> playPauseFocusRequester
+                HudFocusTarget.MATCH_STATS -> matchStatsButtonFocusRequester
+                HudFocusTarget.CHANNEL_DRAWER -> channelDrawerButtonFocusRequester
+                HudFocusTarget.SCHEDULE -> scheduleCardFocusRequester
+            }
+            hudFocusTarget = HudFocusTarget.PLAY_PAUSE
+            if (runCatching { wanted.requestFocus() }.isFailure) {
+                runCatching { playPauseFocusRequester.requestFocus() }
+            }
+        } else if (!isDrawerOpen) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
+    fun retryPlayback() {
+        errorText = null
+        reconnectAttempts = 0
+        isReconnecting = false
+        isBuffering = true
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    fun seekByRemote(forward: Boolean, repeatCount: Int) {
+        val step = remoteSeekStepMs(repeatCount)
+        val maxPos = durationMs.coerceAtLeast(exoPlayer.currentPosition)
+        val target = (exoPlayer.currentPosition + if (forward) step else -step).coerceIn(0L, maxPos.coerceAtLeast(0L))
+        exoPlayer.seekTo(target)
+        currentPosMs = target
+        val stepSec = (step / 1000L).toInt() * if (forward) 1 else -1
+        val previous = gestureHud as? GestureHudState.SeekDelta
+        gestureHud = GestureHudState.SeekDelta(
+            if (previous != null && (previous.deltaSeconds > 0) == forward) previous.deltaSeconds + stepSec else stepSec
+        )
+        gestureTick++
     }
 
     fun handleBackAction() {
@@ -770,56 +834,74 @@ fun LuminaPlayerScreen(
                     }
                     return@onPreviewKeyEvent true
                 }
-                when (keyEvent.key) {
-                    Key.ChannelUp -> {
-                        if (isTrueLive) {
-                            onZapChannel(1)
-                            true
-                        } else false
+                // A playback error is on screen and the controls are not: OK retries.
+                if (keyEvent.key.isOkKey() && errorText != null && !hudHoldsFocus && !isDrawerOpen) {
+                    retryPlayback()
+                    return@onPreviewKeyEvent true
+                }
+                // The "next episode" card is up and the controls are not: OK plays it now.
+                if (keyEvent.key.isOkKey() && showNextEpisodeCard && !hudHoldsFocus && !isDrawerOpen) {
+                    onPlayNextEpisode()
+                    return@onPreviewKeyEvent true
+                }
+                val action = resolvePlayerKey(
+                    keyEvent.key,
+                    PlayerKeyState(
+                        isTrueLive = isTrueLive,
+                        controlsVisible = hudHoldsFocus,
+                        drawerOpen = isDrawerOpen,
+                        hasPendingDigits = channelDigitBuffer.isNotEmpty(),
+                        isRtl = isRtl
+                    )
+                )
+                when (action) {
+                    PlayerRemoteAction.PASS -> false
+                    PlayerRemoteAction.ZAP_NEXT -> {
+                        onZapChannel(1)
+                        true
                     }
-                    Key.ChannelDown -> {
-                        if (isTrueLive) {
-                            onZapChannel(-1)
-                            true
-                        } else false
+                    PlayerRemoteAction.ZAP_PREVIOUS -> {
+                        onZapChannel(-1)
+                        true
                     }
-                    Key.DirectionUp -> {
-                        if (!showControls && !showChannelDrawer && isTrueLive) {
-                            onZapChannel(1)
-                            true
-                        } else false
+                    PlayerRemoteAction.OPEN_CHANNEL_DRAWER -> {
+                        if (allLiveChannels.isNotEmpty()) showChannelDrawer = true else showControls = true
+                        true
                     }
-                    Key.DirectionDown -> {
-                        if (!showControls && !showChannelDrawer && isTrueLive) {
-                            onZapChannel(-1)
-                            true
-                        } else false
+                    PlayerRemoteAction.SHOW_CONTROLS -> {
+                        hudFocusTarget = HudFocusTarget.PLAY_PAUSE
+                        hudInteractive = true
+                        showControls = true
+                        true
                     }
-                    Key.DirectionLeft -> {
-                        if (!showControls && !showChannelDrawer && isTrueLive) {
-                            showChannelDrawer = true
-                            true
-                        } else false
+                    PlayerRemoteAction.SEEK_BACK, PlayerRemoteAction.SEEK_FORWARD -> {
+                        val forward = action == PlayerRemoteAction.SEEK_FORWARD
+                        seekByRemote(forward, keyEvent.nativeKeyEvent.repeatCount)
+                        true
                     }
-                    Key.DirectionCenter, Key.Enter -> {
-                        if (channelDigitBuffer.isNotEmpty() && isTrueLive) {
-                            val target = matchedDigitChannel
-                            channelDigitBuffer = ""
-                            if (target != null && target.streamId != request.itemKey) {
-                                onSelectChannel(target, allLiveChannels)
-                            }
-                            true
-                        } else if (!showControls && !showChannelDrawer) {
-                            showControls = true
-                            true
-                        } else false
-                    }
-                    Key.MediaPlayPause -> {
+                    PlayerRemoteAction.TOGGLE_PLAY -> {
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         showControls = true
                         true
                     }
-                    else -> false
+                    PlayerRemoteAction.PLAY -> {
+                        exoPlayer.play()
+                        showControls = true
+                        true
+                    }
+                    PlayerRemoteAction.PAUSE -> {
+                        exoPlayer.pause()
+                        showControls = true
+                        true
+                    }
+                    PlayerRemoteAction.CONFIRM_DIGITS -> {
+                        val target = matchedDigitChannel
+                        channelDigitBuffer = ""
+                        if (target != null && target.streamId != request.itemKey) {
+                            onSelectChannel(target, allLiveChannels)
+                        }
+                        true
+                    }
                 }
             }
             // Touch Gestures: tap to toggle HUD, double-tap left/right to seek ±10s, vertical drag left/right for brightness/volume
@@ -1362,14 +1444,7 @@ fun LuminaPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
-                        onClick = {
-                            errorText = null
-                            reconnectAttempts = 0
-                            isReconnecting = false
-                            isBuffering = true
-                            exoPlayer.prepare()
-                            exoPlayer.playWhenReady = true
-                        },
+                        onClick = ::retryPlayback,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = PlatinumText
@@ -1520,9 +1595,12 @@ fun LuminaPlayerScreen(
                                 tint = Color(0xFF10B981),
                                 onClick = {
                                     interactionCounter++
+                                    hudFocusTarget = HudFocusTarget.MATCH_STATS
+                                    hudInteractive = true
                                     showMatchStatsDrawer = true
                                 },
-                                testTag = "player_match_stats_button"
+                                testTag = "player_match_stats_button",
+                                focusRequester = matchStatsButtonFocusRequester
                             )
                         }
 
@@ -1574,9 +1652,12 @@ fun LuminaPlayerScreen(
                                 contentDescription = "מגירת ערוצים מהירה",
                                 onClick = {
                                     interactionCounter++
+                                    hudFocusTarget = HudFocusTarget.CHANNEL_DRAWER
+                                    hudInteractive = true
                                     showChannelDrawer = true
                                 },
-                                testTag = "player_quick_zap_button"
+                                testTag = "player_quick_zap_button",
+                                focusRequester = channelDrawerButtonFocusRequester
                             )
                         }
 
@@ -1634,6 +1715,7 @@ fun LuminaPlayerScreen(
                             modifier = Modifier
                                 .testTag("player_play_pause_button")
                                 .size(68.dp)
+                                .focusRequester(playPauseFocusRequester)
                                 .luminaInteractive(
                                     shape = CircleShape,
                                     tvScale = 1.12f,
@@ -1783,12 +1865,15 @@ fun LuminaPlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("player_epg_schedule_card")
+                                .focusRequester(scheduleCardFocusRequester)
                                 .luminaInteractive(
                                     shape = RoundedCornerShape(16.dp),
                                     tvScale = 1.02f,
                                     unfocusedBorderColor = ObsidianGlassBorder,
                                     onClick = {
                                         interactionCounter++
+                                        hudFocusTarget = HudFocusTarget.SCHEDULE
+                                        hudInteractive = true
                                         showScheduleDialog = true
                                     }
                                 )
@@ -1865,7 +1950,7 @@ fun LuminaPlayerScreen(
                                     )
                                 } else if (isTv) {
                                     Text(
-                                        text = "טיפ לשלט: CH+/CH- לזפזופ מהיר • לחץ כאן ללוח שידורים מלא",
+                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • אישור כאן ללוח שידורים מלא",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateMutedText
                                     )
@@ -1944,7 +2029,32 @@ fun LuminaPlayerScreen(
                                     activeTrackColor = MaterialTheme.colorScheme.primary,
                                     inactiveTrackColor = ObsidianSurfaceElevated
                                 ),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    // The slider's own keys move 1% per press and also take
+                                    // up/down, so focus got stuck on it. Left/right seek like
+                                    // the rest of the player; up/down just move the focus.
+                                    .onPreviewKeyEvent { ev ->
+                                        if (ev.type != KeyEventType.KeyDown) {
+                                            return@onPreviewKeyEvent ev.key in SLIDER_REMOTE_KEYS
+                                        }
+                                        when (ev.key) {
+                                            Key.DirectionLeft, Key.DirectionRight -> {
+                                                interactionCounter++
+                                                seekByRemote(ev.key == Key.DirectionRight, ev.nativeKeyEvent.repeatCount)
+                                                true
+                                            }
+                                            Key.DirectionUp -> {
+                                                focusManager.moveFocus(FocusDirection.Up)
+                                                true
+                                            }
+                                            Key.DirectionDown -> {
+                                                focusManager.moveFocus(FocusDirection.Down)
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    }
                             )
                         }
                     }
@@ -1986,7 +2096,12 @@ fun LuminaPlayerScreen(
                 favoriteKeys = favoriteKeys,
                 favoriteChannelOrder = favoriteChannelOrder,
                 findNowNext = findNowNext,
-                onSelectChannel = onSelectChannel,
+                onSelectChannel = { channel, list ->
+                    // A new channel was picked: come back to the video, not to the controls.
+                    hudInteractive = false
+                    hudFocusTarget = HudFocusTarget.PLAY_PAUSE
+                    onSelectChannel(channel, list)
+                },
                 onClose = { showChannelDrawer = false }
             )
         }
@@ -2010,6 +2125,7 @@ fun LuminaPlayerScreen(
                 onSelectFixture = onSelectMatchForStats,
                 onRefresh = onRefreshMatchStats,
                 onSwitchToParallelFixture = { fx ->
+                    hudInteractive = false
                     showMatchStatsDrawer = false
                     onOpenParallelFixture(fx)
                 },
@@ -2020,6 +2136,7 @@ fun LuminaPlayerScreen(
                 onClose = { showMatchStatsDrawer = false },
                 watchTarget = shownFixtureWatchTarget,
                 onWatchShownFixture = {
+                    hudInteractive = false
                     showMatchStatsDrawer = false
                     onWatchShownFixture()
                 }
@@ -2137,6 +2254,9 @@ fun LuminaPlayerScreen(
         }
     }
 }
+
+/** Arrow keys the timeline handles itself on the remote (their key-up is swallowed too). */
+private val SLIDER_REMOTE_KEYS = setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
 
 /** Playback errors that retrying the same URL won't fix. */
 private val PERMANENT_STREAM_ERRORS = setOf(
