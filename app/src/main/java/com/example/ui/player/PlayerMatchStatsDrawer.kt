@@ -53,6 +53,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.example.ui.components.StreamQualityChip
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,14 +74,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.football.FootballFixture
 import com.example.data.football.FootballMatchDetails
 import com.example.data.football.LineupPlayer
 import com.example.data.football.MatchStatRow
-import com.example.data.football.MatchStreamMatcher
 import com.example.data.football.MatchTimelineEvent
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.CachedChannelEntity
@@ -135,17 +137,8 @@ fun PlayerMoreOptionsDialog(
     onOpenExternalPlayer: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(ObsidianCanvas.copy(alpha = 0.72f))
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
+    PlayerInlineDialog(onDismiss = onDismiss, maxWidth = 520.dp) {
+        Box(contentAlignment = Alignment.Center) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -153,6 +146,8 @@ fun PlayerMoreOptionsDialog(
                     .clip(RoundedCornerShape(22.dp))
                     .background(ObsidianSurface)
                     .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                    // On a TV the tiles may not all fit: scroll instead of cutting the last row.
+                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -321,7 +316,7 @@ private fun MoreOptionTile(
 ) {
     Row(
         modifier = modifier
-            .luminaInteractive(shape = RoundedCornerShape(14.dp), onClick = onClick)
+            .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = onClick)
             .background(ObsidianSurfaceElevated)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -351,19 +346,13 @@ fun PlayerBackupStreamDialog(
     currentChannelTitle: String,
     backupChannels: List<CachedChannelEntity>,
     onSelectBackup: (CachedChannelEntity) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** What the player measured for the stream playing now, e.g. "1080p · 50fps · HEVC". */
+    currentQualityLabel: String? = null
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(ObsidianCanvas.copy(alpha = 0.78f))
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
+    val firstRowFocus = remember { FocusRequester() }
+    PlayerInlineDialog(onDismiss = onDismiss, maxWidth = 520.dp, initialFocus = firstRowFocus) {
+        Box(contentAlignment = Alignment.Center) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -390,7 +379,8 @@ fun PlayerBackupStreamDialog(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "פעיל כעת: $currentChannelTitle",
+                            text = "פעיל כעת: $currentChannelTitle" +
+                                (currentQualityLabel?.let { "  •  \u2066$it\u2069" } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = SlateMutedText,
                             maxLines = 1,
@@ -416,12 +406,17 @@ fun PlayerBackupStreamDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(backupChannels, key = { "bak_${it.uid}" }) { ch ->
-                        val qTag = MatchStreamMatcher.detectQualityTagAndScore(ch.name).first
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(
+                                    if (ch === backupChannels.first()) Modifier.focusRequester(firstRowFocus)
+                                    else Modifier
+                                )
                                 .luminaInteractive(
                                     shape = RoundedCornerShape(14.dp),
+                                    // No zoom: a zoomed full-width row stuck out of the panel on TV.
+                                    tvScale = 1f,
                                     onClick = {
                                         onDismiss()
                                         onSelectBackup(ch)
@@ -448,20 +443,9 @@ fun PlayerBackupStreamDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (qTag.isNotBlank()) {
-                                Surface(
-                                    color = ElectricSapphire.copy(alpha = 0.22f),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = qTag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ElectricSapphire,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
+                            // Only quality measured when this stream was actually watched;
+                            // nothing for streams never played (names are often wrong).
+                            StreamQualityChip(ch)
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
                                 contentDescription = "עבור למקור זה",

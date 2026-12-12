@@ -227,9 +227,8 @@ private fun DrawScope.drawAttackingHalf() {
 private fun FilterChip(label: String, selected: Boolean, dot: Color? = null, onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) ObsidianSurfaceHighest else Color.Transparent)
             .luminaInteractive(shape = RoundedCornerShape(50), tvScale = 1.03f, onClick = onClick)
+            .background(if (selected) ObsidianSurfaceHighest else Color.Transparent)
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)

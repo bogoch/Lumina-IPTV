@@ -65,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -98,16 +97,21 @@ internal data class StreamQualityInfo(
     val width: Int = 0,
     val height: Int = 0,
     val frameRate: Float = 0f,
-    val audioChannels: Int = 0
+    val audioChannels: Int = 0,
+    val codec: String = ""
 ) {
+    /** The real picture size, e.g. "1080p" or "4K" (measured by the player, not the name). */
     val resolutionBadge: String?
         get() = when {
+            height <= 0 || width <= 0 -> null
             height >= 2000 || width >= 3800 -> "4K"
-            height >= 1000 -> "FHD"
-            height >= 700 -> "HD"
-            height > 0 -> "SD"
-            else -> null
+            else -> "${minOf(width, height)}p"
         }
+
+    val codecBadge: String? get() = codec.takeIf { it.isNotBlank() }
+
+    fun toMeasured(): com.example.data.local.MeasuredQuality =
+        com.example.data.local.MeasuredQuality(width, height, frameRate.roundToInt(), codec)
 
     val fpsBadge: String?
         get() = if (frameRate >= 48f) "${frameRate.roundToInt()}fps" else null
@@ -147,12 +151,14 @@ internal fun PlayerHudIconButton(
     tint: Color = PlatinumText,
     size: Dp = 48.dp,
     testTag: String? = null,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .size(size)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .luminaInteractive(
                 shape = CircleShape,
                 tvScale = 1.12f,
@@ -183,6 +189,7 @@ internal fun StreamQualityBadgeRow(
             add(it to if (it == "4K") CinemaGold else ElectricSapphire)
         }
         quality.fpsBadge?.let { add(it to PlatinumText) }
+        quality.codecBadge?.let { add(it to SlateMutedText) }
         quality.audioBadge?.let { add(it to SlateMutedText) }
         if (sleepTimerRemainingSec != null && sleepTimerRemainingSec > 0) {
             val mins = ((sleepTimerRemainingSec + 59) / 60).coerceAtLeast(1)
@@ -385,8 +392,16 @@ internal fun SmartQuickZapDrawer(
         initialFirstVisibleItemIndex = (currentChannelIndex - 3).coerceAtLeast(0)
     )
     val activeChannelFocusRequester = remember { FocusRequester() }
+    val firstChannelFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(activeFilter, currentChannelIndex, displayedChannels.size) {
+        if (currentChannelIndex < 0 && displayedChannels.isNotEmpty() && isTv) {
+            // The playing channel is not in this list (e.g. favourites without it): start at
+            // the top instead of leaving the remote with nothing focused.
+            drawerListState.scrollToItem(0)
+            withFrameNanos { }
+            runCatching { firstChannelFocusRequester.requestFocus() }
+        }
         if (currentChannelIndex >= 0 && displayedChannels.isNotEmpty()) {
             val layoutInfo = snapshotFlow { drawerListState.layoutInfo }
                 .first {
@@ -535,7 +550,9 @@ internal fun SmartQuickZapDrawer(
                             .fillMaxWidth()
                             .then(
                                 if (isCurrent) Modifier.focusRequester(activeChannelFocusRequester)
-                                else Modifier
+                                else if (currentChannelIndex < 0 && ch === displayedChannels.first()) {
+                                    Modifier.focusRequester(firstChannelFocusRequester)
+                                } else Modifier
                             )
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
@@ -598,6 +615,7 @@ internal fun SmartQuickZapDrawer(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        com.example.ui.components.StreamQualityChip(ch)
                         if (isCurrent) {
                             LiveBadge()
                         }
@@ -615,7 +633,7 @@ internal fun SleepTimerDialog(
     onDismiss: () -> Unit
 ) {
     val options = listOf(null to "כבוי", 15 to "15 דקות", 30 to "30 דקות", 45 to "45 דקות", 60 to "60 דקות", 90 to "90 דקות")
-    Dialog(onDismissRequest = onDismiss) {
+    PlayerInlineDialog(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .widthIn(max = 380.dp)
@@ -776,7 +794,7 @@ internal fun TracksSelectionDialog(
     val audioTracks = remember(tracks) { extractTracks(tracks, C.TRACK_TYPE_AUDIO) }
     val subtitleTracks = remember(tracks) { extractTracks(tracks, C.TRACK_TYPE_TEXT) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    PlayerInlineDialog(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .widthIn(max = 420.dp)

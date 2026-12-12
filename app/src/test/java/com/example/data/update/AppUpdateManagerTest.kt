@@ -2,6 +2,8 @@ package com.example.data.update
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,5 +70,18 @@ class AppUpdateManagerTest {
         val info = AppUpdateManager.parseRelease(json)!!
         assertEquals(160, info.versionCode)
         assertEquals("4.1.60", info.versionName)
+    }
+
+    @Test
+    fun checksOnEveryAppStartEvenRightAfterAPreviousCheck() {
+        val now = 1_000_000_000L
+        assertTrue(AppUpdateManager.isCheckDue(checkedThisProcess = false, lastCheckMs = now - 1_000, nowMs = now))
+    }
+
+    @Test
+    fun throttlesRepeatChecksWithinTheSameRun() {
+        val now = 1_000_000_000L
+        assertFalse(AppUpdateManager.isCheckDue(true, now - 60_000, now))
+        assertTrue(AppUpdateManager.isCheckDue(true, now - AppUpdateManager.AUTO_CHECK_INTERVAL_MS, now))
     }
 }

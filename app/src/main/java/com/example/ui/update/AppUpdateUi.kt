@@ -63,7 +63,7 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * Checks for updates on launch and every few hours while the app stays open (TV boxes can run
+ * Checks for updates on every app open, when the app returns to the screen, and hourly while it stays open (TV boxes can run
  * for days), and shows the update dialog. The automatic prompt waits while a player is open so
  * it never covers live playback; a check started from Settings shows it right away.
  */
@@ -85,6 +85,8 @@ fun AppUpdateHost(suppressAutoPrompt: Boolean) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) AppUpdateManager.onAppResumed(context)
+            // Coming back to the app (e.g. TV woke up, back from another app) also checks.
+            if (event == Lifecycle.Event.ON_START) AppUpdateManager.checkIfDue(context)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }

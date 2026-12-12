@@ -11,6 +11,11 @@ import java.util.Locale
  */
 object IsraeliChannelDictionary {
 
+    private const val NO_BUCKET = "\u0000"
+    internal const val MAX_CACHE_ENTRIES = 40_000
+    private val bucketCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+
     data class ChannelRule(
         val bucket: String,
         val hebrewDisplayName: String,
@@ -441,6 +446,18 @@ object IsraeliChannelDictionary {
      * XmltvEpgParser (for IL1.xml.gz & provider XMLTV), Hebrew display translation, and MatchStreamMatcher.
      */
     fun resolveCanonicalBucket(rawNameOrId: String, categoryName: String = "", assumeIsraeliFeed: Boolean = false): String? {
+        // Memoized: callers ask about every channel (14k+ on big providers) on each guide refresh,
+        // channel switch and fixture lookup, and one answer costs ~100 rule checks. Doing that
+        // over and over froze weak TV sticks (ANR).
+        val key = (if (assumeIsraeliFeed) "1" else "0") + rawNameOrId + '\u0001' + categoryName
+        bucketCache[key]?.let { return if (it == NO_BUCKET) null else it }
+        val result = computeCanonicalBucket(rawNameOrId, categoryName, assumeIsraeliFeed)
+        if (bucketCache.size >= MAX_CACHE_ENTRIES) bucketCache.clear()
+        bucketCache[key] = result ?: NO_BUCKET
+        return result
+    }
+
+    private fun computeCanonicalBucket(rawNameOrId: String, categoryName: String, assumeIsraeliFeed: Boolean): String? {
         val s = rawNameOrId.lowercase(Locale.ROOT)
             .replace('_', ' ')
             .replace('-', ' ')

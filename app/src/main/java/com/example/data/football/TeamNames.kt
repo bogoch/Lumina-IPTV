@@ -9,6 +9,8 @@ import java.util.Locale
  */
 object TeamNames {
 
+    private val whitespaceRegex = Regex("\\s+")
+
     /** One club: English keys (normalised, matched as whole words) and Hebrew names, canonical first. */
     data class Entry(val englishKeys: List<String>, val hebrew: List<String>)
 
@@ -67,6 +69,10 @@ object TeamNames {
         club(listOf("burnley"), "ברנלי"),
         club(listOf("coventry", "coventry city"), "קובנטרי"),
         club(listOf("leicester", "leicester city"), "לסטר"),
+        club(listOf("ipswich", "ipswich town"), "איפסוויץ'"),
+        club(listOf("southampton"), "סאות'המפטון"),
+        club(listOf("norwich", "norwich city"), "נוריץ'"),
+        club(listOf("sheffield united", "sheffield utd"), "שפילד יונייטד"),
         // Spain
         club(listOf("real madrid"), "ריאל מדריד"),
         club(listOf("barcelona", "barca"), "ברצלונה", "בארסה"),
@@ -88,6 +94,19 @@ object TeamNames {
         club(listOf("elche"), "אלצ'ה"),
         club(listOf("levante"), "לבאנטה"),
         club(listOf("real oviedo", "oviedo"), "אוביידו"),
+        club(listOf("racing santander", "racing"), "ראסינג סנטנדר", "ראסינג"),
+        club(listOf("deportivo la coruna", "dep la coruna", "la coruna"), "דפורטיבו לה קורוניה", "לה קורוניה"),
+        club(listOf("malaga"), "מלאגה"),
+        club(listOf("almeria"), "אלמריה"),
+        club(listOf("las palmas"), "לאס פלמאס"),
+        club(listOf("leganes"), "לגאנס"),
+        club(listOf("real valladolid", "valladolid"), "ויאדוליד"),
+        club(listOf("cadiz"), "קאדיס"),
+        club(listOf("granada"), "גרנדה"),
+        club(listOf("sporting gijon"), "ספורטינג חיחון", "חיחון"),
+        club(listOf("eibar"), "אייבר"),
+        club(listOf("huesca"), "אוסקה"),
+        club(listOf("zaragoza", "real zaragoza"), "סרגוסה"),
         // Italy
         club(listOf("internazionale", "inter milan", "inter"), "אינטר"),
         club(listOf("ac milan", "milan"), "מילאן"),
@@ -107,6 +126,14 @@ object TeamNames {
         club(listOf("parma"), "פארמה"),
         club(listOf("frosinone"), "פרוזינונה"),
         club(listOf("sassuolo"), "סאסואולו"),
+        club(listOf("venezia"), "ונציה"),
+        club(listOf("pisa"), "פיזה"),
+        club(listOf("cremonese"), "קרמונזה"),
+        club(listOf("hellas verona", "verona"), "ורונה", "הלאס ורונה"),
+        club(listOf("empoli"), "אמפולי"),
+        club(listOf("monza"), "מונצה"),
+        club(listOf("palermo"), "פאלרמו"),
+        club(listOf("sampdoria"), "סמפדוריה"),
         // Germany
         club(listOf("bayern munich", "bayern"), "באיירן מינכן", "באיירן", "ב. מינכן"),
         club(listOf("borussia dortmund", "dortmund"), "בורוסיה דורטמונד", "דורטמונד"),
@@ -125,6 +152,14 @@ object TeamNames {
         club(listOf("hamburg", "hamburg sv"), "המבורג"),
         club(listOf("koln", "cologne"), "קלן"),
         club(listOf("schalke", "schalke 04"), "שאלקה"),
+        club(listOf("heidenheim"), "היידנהיים"),
+        club(listOf("st. pauli", "st pauli"), "סנט פאולי"),
+        club(listOf("bochum", "vfl bochum"), "בוכום"),
+        club(listOf("holstein kiel"), "הולשטיין קיל"),
+        club(listOf("darmstadt"), "דרמשטאט"),
+        club(listOf("paderborn"), "פדרבורן"),
+        club(listOf("hertha berlin", "hertha"), "הרטה ברלין"),
+        club(listOf("fortuna dusseldorf"), "פורטונה דיסלדורף"),
         // France
         club(listOf("paris saint-germain", "paris saint germain", "paris sg", "psg"), "פריז סן ז'רמן", "פ.ס.ז'", "פריס סן ז'רמן"),
         club(listOf("monaco", "as monaco"), "מונאקו"),
@@ -138,6 +173,15 @@ object TeamNames {
         club(listOf("strasbourg"), "שטרסבורג"),
         club(listOf("auxerre"), "אוסר"),
         club(listOf("toulouse"), "טולוז"),
+        club(listOf("brest", "stade brestois"), "ברסט"),
+        club(listOf("le havre"), "לה האבר"),
+        club(listOf("angers"), "אנז'ה"),
+        club(listOf("lorient"), "לוריין"),
+        club(listOf("metz"), "מץ"),
+        club(listOf("paris fc"), "פריז FC"),
+        club(listOf("montpellier"), "מונפלייה"),
+        club(listOf("reims", "stade de reims"), "ריימס"),
+        club(listOf("saint-etienne", "st etienne", "saint etienne"), "סנט אטיין"),
         // Rest of Europe
         club(listOf("ajax"), "אייאקס", "איאקס"),
         club(listOf("psv", "psv eindhoven"), "פ.ס.וו איינדהובן", "איינדהובן", "פ.ס.וו"),
@@ -199,7 +243,7 @@ object TeamNames {
                 else -> sb.append(' ')
             }
         }
-        return sb.toString().replace(Regex("\\s+"), " ").trim()
+        return sb.toString().replace(whitespaceRegex, " ").trim()
     }
 
     /** True when [term] appears in [normalizedText] as whole words, allowing a Hebrew prefix letter. */

@@ -152,4 +152,65 @@ class MatchStreamMatcherTest {
         assertTrue(MatchStreamMatcher.isConfirmedStream(confirmed, one))
         assertEquals(listOf("20"), MatchStreamMatcher.backupsForChosenStream(confirmed, one, all).map { it.streamId })
     }
+
+    // --- 12 Dec 2026 evening: Como - Bologna on ספורט 4, Real Betis - Racing Santander on ONE ---
+
+    private val comoBologna = fx("6", "Como", "Bologna", "2026-12-12T19:45:00Z", league = "ita.1")
+    private val betisRacing = fx("7", "Real Betis", "Racing Santander", "2026-12-12T20:00:00Z")
+    private val evening = t("2026-12-12T20:30:00Z")
+    private val sport4 = channel("30", "IL: Sport 4 HD")
+    private val dazn = channel("31", "DAZN 1 IT", "Italy Sport")
+    private val movistar = channel("32", "Movistar LaLiga HD", "Spain Sport")
+    private val eveningEpg = mapOf(
+        "30" to listOf(prog("ישיר! ל. איטלקית 2026/27", "ליגה איטלקית 2026/27, מחזור 15: קומו מארחת את בולוניה.", "2026-12-12T19:40:00Z", "2026-12-12T21:45:00Z")),
+        "31" to listOf(prog("Serie A: Como v Bologna", "Live", "2026-12-12T19:30:00Z", "2026-12-12T21:45:00Z")),
+        "32" to listOf(prog("LaLiga: Real Betis - Racing Santander", "Directo", "2026-12-12T19:55:00Z", "2026-12-12T22:00:00Z")),
+        "10" to listOf(
+            prog("ישיר! אולפן ל. ספרדית", "משדר מיוחד המסכם את המשחק בין מלאגה לברצלונה.", "2026-12-12T19:20:00Z", "2026-12-12T19:54:00Z"),
+            prog("ישיר! ל. ספרדית 2026/27", "ליגה ספרדית 2026/27, מחזור 16: ריאל בטיס מארחת את ראסינג סנטנדר.", "2026-12-12T19:54:00Z", "2026-12-12T22:00:00Z")
+        )
+    )
+    private val eveningChannels = listOf(dazn, movistar, sport4, one)
+
+    @Test
+    fun watchButton_opensTheIsraeliChannelTheLabelShows_foreignStaysAsAlternate() {
+        assertEquals("ספורט 4", MatchStreamMatcher.detectExactBroadcasterLabel(comoBologna, eveningChannels, eveningEpg, evening))
+        val res = MatchStreamMatcher.resolveStreamsForFixture(comoBologna, eveningChannels, eveningEpg, emptySet(), nowMs = evening)
+        assertEquals("30", res.directMatch?.channel?.streamId)
+        assertEquals("ספורט 4", res.exactBroadcasterLabelHe)
+        assertTrue(res.candidates.any { it.channel.streamId == "31" })
+        assertEquals(listOf("31"), MatchStreamMatcher.backupsForChosenStream(res, sport4, eveningChannels).map { it.streamId })
+    }
+
+    @Test
+    fun betisOnOne_foundWithBothClubsInTheGuide_andOpensOne() {
+        val terms = FixtureTeamTerms.of(betisRacing)
+        assertEquals(MatchStreamMatcher.Evidence.BOTH, terms.evidenceIn("ליגה ספרדית 2026/27, מחזור 16: ריאל בטיס מארחת את ראסינג סנטנדר."))
+        assertEquals("ONE (וואן)", MatchStreamMatcher.detectExactBroadcasterLabel(betisRacing, eveningChannels, eveningEpg, evening))
+        val res = MatchStreamMatcher.resolveStreamsForFixture(betisRacing, eveningChannels, eveningEpg, emptySet(), nowMs = evening)
+        assertEquals("10", res.directMatch?.channel?.streamId)
+    }
+
+    @Test
+    fun oneClubNamedOnIsraeliChannel_stillBeatsForeignChannelNamingBoth() {
+        // A club missing from the name table: the Israeli guide names only the home side.
+        val betisUnknown = fx("8", "Real Betis", "Some New Club", "2026-12-12T20:00:00Z")
+        assertEquals("ONE (וואן)", MatchStreamMatcher.detectExactBroadcasterLabel(betisUnknown, eveningChannels, eveningEpg, evening))
+        val res = MatchStreamMatcher.resolveStreamsForFixture(betisUnknown, eveningChannels, eveningEpg, emptySet(), nowMs = evening)
+        assertEquals("10", res.directMatch?.channel?.streamId)
+    }
+
+    @Test
+    fun noGuideConfirmation_serieAPickerStillListsSport4() {
+        val res = MatchStreamMatcher.resolveStreamsForFixture(comoBologna, eveningChannels, emptyMap(), emptySet(), nowMs = evening)
+        assertNull(res.directMatch)
+        assertEquals("30", res.candidates.first().channel.streamId)
+    }
+
+    @Test
+    fun guideText_prefixedWordsStillMatch() {
+        val terms = FixtureTeamTerms.of(comoBologna)
+        assertEquals(MatchStreamMatcher.Evidence.BOTH, terms.evidenceIn("ישיר! הקומו נגד ובולוניה"))
+        assertEquals(MatchStreamMatcher.Evidence.NONE, terms.evidenceIn("קומוניקט על בולונז"))
+    }
 }

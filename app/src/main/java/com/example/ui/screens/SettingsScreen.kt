@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -167,6 +168,10 @@ fun SettingsScreen(
     lastEpgSources: String = "",
     onToggleHebrewChannelNames: (Boolean) -> Unit = {},
     onToggleAutoIsraeliEpg: (Boolean) -> Unit = {},
+    liveOnlyMode: Boolean = false,
+    /** True on a low-memory device, where "live TV only" is worth suggesting. */
+    liveOnlyRecommended: Boolean = false,
+    onToggleLiveOnlyMode: (Boolean) -> Unit = {},
     preferredAudioLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     onChangePreferredAudioLang: (PreferredLanguagePref) -> Unit = {},
@@ -233,6 +238,9 @@ fun SettingsScreen(
                         AppUpdateSettingsContent()
                     }
                 }
+                item(key = "settings_error_log") {
+                    ErrorLogSettingsCard()
+                }
             }
 
             // Sync progress matters on both the providers and the sync pages.
@@ -285,7 +293,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleAntiSpoilerMode(!antiSpoilerMode) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -310,7 +318,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = antiSpoilerMode,
-                                onCheckedChange = onToggleAntiSpoilerMode,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_anti_spoiler")
                             )
                         }
@@ -318,7 +326,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onTogglePreferIsraeliStreams(!preferIsraeliStreams) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -343,7 +351,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = preferIsraeliStreams,
-                                onCheckedChange = onTogglePreferIsraeliStreams,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_prefer_israeli")
                             )
                         }
@@ -377,11 +385,49 @@ fun SettingsScreen(
                         title = "חוויית צפייה וניהול קטגוריות",
                         subtitle = "נקה שמות ערוצים רועשים והצמד או הסתר קטגוריות מיותרות בענן"
                     ) {
+                        // "Live TV only" for weak devices (per device, not synced)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleLiveOnlyMode(!liveOnlyMode) })
+                                .background(ObsidianSurfaceElevated)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LiveTv,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "שידור חי בלבד",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = PlatinumText
+                                )
+                                Text(
+                                    text = when {
+                                        liveOnlyMode -> "סרטים וסדרות לא נטענים במכשיר הזה. כיבוי יטען אותם מחדש"
+                                        liveOnlyRecommended -> "מומלץ למכשיר הזה: בלי סרטים וסדרות, פחות זיכרון ופחות קריסות"
+                                        else -> "בלי סרטים וסדרות, למכשירים חלשים. חל רק על המכשיר הזה"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (!liveOnlyMode && liveOnlyRecommended) CinemaGold else SlateMutedText
+                                )
+                            }
+                            Switch(
+                                checked = liveOnlyMode,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                modifier = Modifier.testTag("toggle_live_only_mode")
+                            )
+                        }
+
                         // Clean channel names toggle with live preview
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleCleanChannelNames(!cleanChannelNames) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -413,7 +459,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = cleanChannelNames,
-                                onCheckedChange = onToggleCleanChannelNames,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_clean_channel_names")
                             )
                         }
@@ -422,7 +468,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleHebrewChannelNames(!hebrewChannelNames) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -447,7 +493,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = hebrewChannelNames,
-                                onCheckedChange = onToggleHebrewChannelNames,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_hebrew_channel_names")
                             )
                         }
@@ -484,7 +530,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleBackgroundSync(!backgroundSyncOn) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -513,7 +559,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = backgroundSyncOn,
-                                onCheckedChange = onToggleBackgroundSync,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_background_sync")
                             )
                         }
@@ -538,7 +584,7 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleAutoSyncWifiOnly(!autoSyncWifiOnly) })
                                     .background(ObsidianSurfaceElevated)
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -563,7 +609,7 @@ fun SettingsScreen(
                                 }
                                 Switch(
                                     checked = autoSyncWifiOnly,
-                                    onCheckedChange = onToggleAutoSyncWifiOnly,
+                                    onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                     modifier = Modifier.testTag("toggle_auto_sync_wifi_only")
                                 )
                             }
@@ -615,7 +661,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleAutoReconnect(!autoReconnect) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -640,7 +686,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = autoReconnect,
-                                onCheckedChange = onToggleAutoReconnect,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_auto_reconnect")
                             )
                         }
@@ -649,7 +695,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleAutoPlayLastChannel(!autoPlayLastChannel) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -674,7 +720,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = autoPlayLastChannel,
-                                onCheckedChange = onToggleAutoPlayLastChannel,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_auto_play_last")
                             )
                         }
@@ -764,7 +810,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleSubtitleDarkBg(!subtitleStyle.darkBackground) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -789,7 +835,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = subtitleStyle.darkBackground,
-                                onCheckedChange = onToggleSubtitleDarkBg,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_subtitle_bg")
                             )
                         }
@@ -841,7 +887,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleAutoIsraeliEpg(!autoIsraeliEpg) })
                                 .background(ObsidianSurfaceElevated)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -866,7 +912,7 @@ fun SettingsScreen(
                             }
                             Switch(
                                 checked = autoIsraeliEpg,
-                                onCheckedChange = onToggleAutoIsraeliEpg,
+                                onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                 modifier = Modifier.testTag("toggle_auto_israeli_epg")
                             )
                         }
@@ -1262,14 +1308,16 @@ private fun SettingsCategoryNav(
         )
         SettingsCategory.entries.forEach { category ->
             val isSelected = category == selected
+            var focused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
                     .testTag("settings_category_${category.name.lowercase()}")
+                    .onFocusChanged { focused = it.hasFocus }
                     .luminaInteractive(
                         shape = RoundedCornerShape(14.dp),
-                        tvScale = 1.03f,
+                        tvScale = 1f,
                         onClick = { onSelect(category) }
                     )
                     .background(if (isSelected) ElectricSapphireContainer else Color.Transparent)
@@ -1280,13 +1328,17 @@ private fun SettingsCategoryNav(
                 Icon(
                     imageVector = category.icon,
                     contentDescription = null,
-                    tint = if (isSelected) ElectricSapphireBright else SlateMutedText,
+                    tint = when {
+                        isSelected -> ElectricSapphireBright
+                        focused -> PlatinumText
+                        else -> SlateMutedText
+                    },
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
                     text = category.labelHe,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (isSelected) PlatinumText else SlateMutedText,
+                    color = if (isSelected || focused) PlatinumText else SlateMutedText,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1
                 )
@@ -1357,7 +1409,7 @@ private fun HighlightlyKeySection(
             color = PlatinumText
         )
         Text(
-            text = "סטטיסטיקה, אירועים והרכבים מ־Highlightly. מפתח חינמי (100 בקשות ביום) נשמר רק במכשיר הזה.",
+            text = "סטטיסטיקה, אירועים והרכבים מ־Highlightly. מפתח חינמי (100 בקשות ביום) נשמר בחשבון שלך ועובר אוטומטית לכל מכשיר שמחובר אליו.",
             style = MaterialTheme.typography.labelSmall,
             color = SlateMutedText
         )
@@ -1403,3 +1455,33 @@ internal fun lastSyncLabel(lastSyncMs: Long): String =
     } else {
         "עדיין לא בוצע סנכרון במכשיר הזה"
     }
+
+
+/** Settings card that opens the saved list of recent errors, for sending to whoever fixes them. */
+@Composable
+private fun ErrorLogSettingsCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var report by remember { mutableStateOf<String?>(null) }
+    SettingsSectionCard(
+        title = "דוח תקלות",
+        subtitle = "שגיאות אחרונות שהאפליקציה נתקלה בהן ושרדה. שימושי לשליחה כשמשהו לא עובד."
+    ) {
+        LuminaFilterPill(
+            label = "הצג דוח תקלות",
+            selected = false,
+            onClick = { report = com.example.data.diagnostics.CrashLog.recentErrors(context) ?: "לא נרשמו תקלות." },
+            testTag = "settings_error_log_open"
+        )
+    }
+    report?.let { text ->
+        com.example.ui.components.CrashReportDialog(
+            title = "דוח תקלות",
+            report = text,
+            onDismiss = { report = null },
+            onClear = {
+                com.example.data.diagnostics.CrashLog.clearRecentErrors(context)
+                report = null
+            }
+        )
+    }
+}

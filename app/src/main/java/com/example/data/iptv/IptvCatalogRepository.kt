@@ -89,6 +89,11 @@ class IptvCatalogRepository(
     suspend fun hasCachedCatalog(playlistId: String): Boolean =
         dao.countChannels(playlistId) > 0
 
+    /** Frees the space and memory movies and series take, for "live TV only" mode. */
+    suspend fun clearVodAndSeries(playlistId: String) {
+        dao.clearVodAndSeries(playlistId)
+    }
+
     suspend fun deleteLocalCache(playlistId: String) {
         dao.deleteAllForPlaylist(playlistId)
     }
@@ -98,6 +103,8 @@ class IptvCatalogRepository(
         localFileUri: Uri? = null,
         extraEpgUrl: String = "",
         includeIsraeliEpg: Boolean = true,
+        /** "Live TV only": skip movies and series, and clear any that are cached. */
+        liveOnly: Boolean = false,
         onProgress: (SyncProgress) -> Unit
     ): Result<XtreamAccountInfo?> {
         return try {
@@ -118,8 +125,9 @@ class IptvCatalogRepository(
                         profile.password
                     )
 
-                    onProgress(SyncProgress(true, "טוען ספריית סרטים (VOD)...", 0.52f))
-                    val vodMovies = runCatching {
+                    // Live-only: an empty list (not null) also clears movies/series cached before.
+                    val vodMovies: List<CachedVodEntity>? = if (liveOnly) emptyList() else runCatching {
+                        onProgress(SyncProgress(true, "טוען ספריית סרטים (VOD)...", 0.52f))
                         xtreamClient.fetchVodMovies(
                             profile.id,
                             profile.serverUrl,
@@ -128,8 +136,8 @@ class IptvCatalogRepository(
                         )
                     }.onFailure { rethrowIfCancelled(it) }.getOrNull()
 
-                    onProgress(SyncProgress(true, "טוען ספריית סדרות...", 0.72f))
-                    val seriesList = runCatching {
+                    val seriesList: List<CachedSeriesEntity>? = if (liveOnly) emptyList() else runCatching {
+                        onProgress(SyncProgress(true, "טוען ספריית סדרות...", 0.72f))
                         xtreamClient.fetchSeriesList(
                             profile.id,
                             profile.serverUrl,
@@ -161,7 +169,7 @@ class IptvCatalogRepository(
 
                 PlaylistType.M3U_URL -> {
                     onProgress(SyncProgress(true, "מוריד ומנתח רשימת M3U...", 0.35f))
-                    val parsed = m3uParser.parseFromUrl(profile.id, profile.serverUrl)
+                    val parsed = m3uParser.parseFromUrl(profile.id, profile.serverUrl, liveOnly)
                     onProgress(SyncProgress(true, "שומר ${parsed.channels.size} ערוצים במטמון...", 0.75f))
                     dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
 
@@ -175,7 +183,7 @@ class IptvCatalogRepository(
                     val uri = localFileUri ?: profile.serverUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
                         ?: return Result.failure(IllegalArgumentException("יש לבחור קובץ M3U מהמכשיר."))
                     onProgress(SyncProgress(true, "מנתח קובץ M3U מקומי...", 0.40f))
-                    val parsed = m3uParser.parseFromContentUri(context, profile.id, uri)
+                    val parsed = m3uParser.parseFromContentUri(context, profile.id, uri, liveOnly)
                     onProgress(SyncProgress(true, "שומר ${parsed.channels.size} ערוצים...", 0.78f))
                     dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
 

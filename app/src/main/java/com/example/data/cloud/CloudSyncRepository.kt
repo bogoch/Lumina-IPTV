@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -134,6 +135,110 @@ class CloudSyncRepository(
                     throw error
                 }
         )
+    }
+
+    /**
+     * The account Highlightly key, read from the owner's playlist documents. Emits null only when
+     * the server confirms playlists exist and none carries a key entry. Answers that come only from
+     * the local cache without an entry are skipped, so a device with a stale cache never overwrites
+     * a key another device saved. Errors end the flow quietly: the device key keeps working.
+     */
+    fun observeHighlightlyKey(userId: String): Flow<CloudAppSettings?> = flow {
+        if (userId.isBlank()) return@flow
+        emitAll(
+            userDoc(userId).collection("playlists").snapshots()
+                .map { snap ->
+                    val playlists = snap.toObjects(
+                        PlaylistProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    Triple(playlists, accountHighlightlyKey(playlists), snap.metadata.isFromCache)
+                }
+                .filter { (playlists, remote, fromCache) -> remote != null || (playlists.isNotEmpty() && !fromCache) }
+                .map { (_, remote, _) -> remote }
+                .catch { error ->
+                    if (error is CancellationException &&
+                        generateSequence(error.cause) { it.cause }.none { it is FirebaseFirestoreException }
+                    ) throw error
+                    if (auth.currentUser?.uid == userId) {
+                        handleFirestoreError(error, OperationType.LIST, "users/$userId/playlists")
+                    }
+                }
+        )
+    }
+
+    /**
+     * Saves the Highlightly key into every playlist of the owner. An empty key is saved too, so a
+     * deletion syncs. Only pinnedCategories and updatedAt change, which the rules already allow.
+     */
+    suspend fun saveHighlightlyKey(userId: String, key: String): Result<Unit> {
+        val path = "users/$userId/playlists"
+        return try {
+            val uid = requireUserId(userId)
+            val col = userDoc(uid).collection("playlists")
+            col.get().await().documents.forEach { doc ->
+                val pinned = (doc.get("pinnedCategories") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                val updated = PlaylistProfile.withHighlightlyKey(pinned, key)
+                if (updated != pinned) {
+                    col.document(doc.id).update(
+                        mapOf(
+                            "pinnedCategories" to updated,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Saves measured stream qualities into one playlist document, as tagged entries of
+     * hiddenCategories. Reads the document first so the user's real hidden categories are kept,
+     * and writes only hiddenCategories and updatedAt, which the deployed rules allow.
+     */
+    suspend fun saveStreamQualities(
+        userId: String,
+        playlistId: String,
+        byStreamId: Map<String, com.example.data.local.MeasuredQuality>
+    ): Result<Unit> {
+        val path = "users/$userId/playlists/$playlistId"
+        return try {
+            val uid = requireUserId(userId)
+            val docRef = userDoc(uid).collection("playlists").document(playlistId)
+            // A transaction, so a category hidden at the same moment is not lost.
+            db.runTransaction { tx ->
+                val doc = tx.get(docRef)
+                if (doc.exists()) {
+                    val hidden = (doc.get("hiddenCategories") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    val updated = PlaylistProfile.withStreamQualities(
+                        hidden,
+                        PlaylistProfile.newestStreamQualities(PlaylistProfile.decodeStreamQualities(hidden), byStreamId)
+                    )
+                    if (updated != hidden) {
+                        tx.update(
+                            docRef,
+                            mapOf(
+                                "hiddenCategories" to updated,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun savePlaylist(

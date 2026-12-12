@@ -59,13 +59,16 @@ object AppUpdateManager {
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val KEY_SNOOZED_VERSION = "snoozed_version"
     private const val KEY_SNOOZED_UNTIL_MS = "snoozed_until_ms"
-    private const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+    // Short throttle: every app open checks, but coming back to the app twice in a few
+    // minutes doesn't hit GitHub twice.
+    internal const val AUTO_CHECK_INTERVAL_MS = 15 * 60 * 1000L
     private const val SNOOZE_MS = 24 * 60 * 60 * 1000L
     private const val APK_MIME = "application/vnd.android.package-archive"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeJob: Job? = null
     private var cleanedUp = false
+    private var checkedThisProcess = false
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -91,7 +94,11 @@ object AppUpdateManager {
 
     private fun updatesDir(context: Context) = File(context.applicationContext.cacheDir, "updates")
 
-    /** Runs on launch and periodically: checks at most every few hours and pops the dialog. */
+    /**
+     * Runs when the app opens, when it comes back to the screen, and hourly while open.
+     * The first call after the app starts always checks; later calls at most every 15 minutes.
+     * (Before, a 6-hour gap meant opening the app usually did not check at all.)
+     */
     fun checkIfDue(context: Context) {
         if (!isConfigured) return
         if (!cleanedUp) {
@@ -99,9 +106,13 @@ object AppUpdateManager {
             runCatching { updatesDir(context).deleteRecursively() }
         }
         val last = prefs(context).getLong(KEY_LAST_CHECK_MS, 0L)
-        if (System.currentTimeMillis() - last < AUTO_CHECK_INTERVAL_MS) return
+        if (!isCheckDue(checkedThisProcess, last, System.currentTimeMillis())) return
+        checkedThisProcess = true
         check(context, userInitiated = false)
     }
+
+    internal fun isCheckDue(checkedThisProcess: Boolean, lastCheckMs: Long, nowMs: Long): Boolean =
+        !checkedThisProcess || nowMs - lastCheckMs >= AUTO_CHECK_INTERVAL_MS
 
     fun check(context: Context, userInitiated: Boolean) {
         if (!isConfigured) return

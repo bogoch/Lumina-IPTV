@@ -14,6 +14,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
 import coil.Coil
@@ -41,6 +43,7 @@ import com.example.ui.LuminaSideNavigationRail
 import com.example.ui.LuminaTab
 import com.example.ui.PhoneTopBrandBar
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.forChannel
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
@@ -111,16 +114,23 @@ class AppScreensScreenshotTest {
         Coil.setImageLoader(loader)
     }
 
-    private fun capture(name: String, content: @Composable () -> Unit) {
+    private fun capture(name: String, focusTag: String? = null, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
+        val tv = name.contains("_tv")
         composeRule.setContent {
             LuminaTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    content()
+                    // Same TV look as the app (focus highlight for Material controls, larger small text).
+                    ProvideTvFocusIndication(tv) { content() }
                 }
             }
         }
         composeRule.mainClock.advanceTimeBy(1200)
+        if (focusTag != null) {
+            // Shows the TV focus style on a real item, as when the remote is on it.
+            composeRule.onNodeWithTag(focusTag, useUnmergedTree = true).requestFocus()
+            composeRule.mainClock.advanceTimeBy(600)
+        }
         captureScreenRoboImage("build/screenshots/$name.png")
     }
 
@@ -317,6 +327,17 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun football_tv() = capture("football_tv") { Football(true) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun football_tv_focused() = capture("football_tv_focused", focusTag = "fixture_watch_2") { Football(true) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun settings_catalog_tv_focused() = capture("settings_catalog_tv_focused", focusTag = "settings_category_catalog") {
+        Shell(true, LuminaTab.SETTINGS) { Settings(true, SettingsCategory.CATALOG) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun home_tv_rail_focused() = capture("home_tv_rail_focused", focusTag = LuminaTab.LIVE.tag) { Shell(true, LuminaTab.HOME) { Home() } }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun player_tv() = capture("player_tv") { Player(true) }

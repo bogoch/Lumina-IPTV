@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.diagnostics.CrashLog
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.FavoriteItem
 import com.example.data.cloud.MediaContentType
@@ -16,6 +17,8 @@ import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.FootballMatchDetails
 import com.example.data.football.HighlightlyUsage
+import com.example.data.cloud.HighlightlyKeySync
+import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
@@ -24,6 +27,7 @@ import com.example.data.football.FixtureWatchTargets
 import com.example.data.football.MatchStreamResolution
 import com.example.data.iptv.ChannelNameCleaner
 import com.example.data.iptv.IptvCatalogRepository
+import com.example.data.iptv.MemoryBudget
 import com.example.data.iptv.IsraeliChannelDictionary
 import com.example.data.iptv.MatchReminderManager
 import com.example.data.iptv.SeriesDetails
@@ -54,6 +58,8 @@ import com.example.data.sync.CatalogSync
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -61,12 +67,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -77,6 +85,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 fun favoriteCompositeKey(contentType: MediaContentType, itemKey: String): String =
     "${contentType.name}::$itemKey"
@@ -158,9 +167,22 @@ class LuminaViewModel(
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
 
+    /**
+     * viewModelScope plus a last-resort handler: an unexpected error in one background job (a
+     * network timeout, a bad server reply, a full disk) is logged and the app keeps running,
+     * instead of the whole app closing. Every launch in this class goes through it.
+     */
+    private val safeScope = CoroutineScope(
+        viewModelScope.coroutineContext + CoroutineExceptionHandler { _, error ->
+            CrashLog.recordNonFatal(error, "LuminaViewModel")
+        }
+    )
+
     companion object {
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
+        private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
+        private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
         private const val CURRENT_EPG_PARSER_VERSION = 2
         private const val BACKGROUND_SYNC_RUNNING_MESSAGE = "סנכרון כבר רץ ברקע. הנתונים יתעדכנו כשיסתיים."
@@ -230,6 +252,13 @@ class LuminaViewModel(
     val autoIsraeliEpgPref: StateFlow<Boolean> = prefsRepo.autoIsraeliEpg
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
 
+    /** A weak device (small app heap), where "live TV only" is suggested in settings. */
+    val isLowMemoryDevice: Boolean get() = catalogRepo.memoryBudget == MemoryBudget.LOW
+
+    /** "Live TV only" on this device: movies and series are not loaded, kept or shown. */
+    val liveOnlyModePref: StateFlow<Boolean> = prefsRepo.liveOnlyMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
     val liveChannelGridModePref: StateFlow<Boolean> = prefsRepo.liveChannelGridMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
 
@@ -293,10 +322,66 @@ class LuminaViewModel(
     val highlightlyUsage: StateFlow<HighlightlyUsage> = footballApiClient.highlightly.usage
 
     fun setHighlightlyKey(key: String) {
-        viewModelScope.launch {
+        safeScope.launch {
             prefsRepo.setHighlightlyApiKey(key)
             footballApiClient.highlightly.resetUsage()
             _statusBanner.value = if (key.isBlank()) "מפתח הנתונים לליגת העל נמחק" else "מפתח הנתונים לליגת העל נשמר"
+            // Account copy, so the viewer's other devices get it after sign-in. Failure keeps the device key.
+            if (currentUserId.isNotBlank()) cloudRepo.saveHighlightlyKey(currentUserId, key)
+        }
+    }
+
+    /**
+     * Keeps the measured stream qualities (what each stream really played at) in step with the
+     * account, so the TV and the phone share them. Account values fill streams this device has
+     * not measured; this device's measurements are uploaded a little after they change.
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun startStreamQualitySync() {
+        if (currentUserId.isBlank()) return
+        safeScope.launch {
+            playlists.collect { list ->
+                list.forEach { pl ->
+                    com.example.data.local.StreamQualityMemory.mergeFromAccount(pl.id, pl.cloudStreamQualities)
+                }
+            }
+        }
+        safeScope.launch {
+            combine(com.example.data.local.StreamQualityMemory.all, playlists) { entries, list -> entries to list }
+                .debounce(20_000L)
+                .collect { (entries, list) ->
+                    list.forEach { pl ->
+                        val local = com.example.data.local.StreamQualityMemory.forPlaylist(entries, pl.id)
+                        if (local.isEmpty()) return@forEach
+                        val cloud = pl.cloudStreamQualities
+                        // Newest measurement per stream wins, on every device the same way,
+                        // so two devices never keep overwriting each other.
+                        val merged = PlaylistProfile.newestStreamQualities(cloud, local)
+                        // Compare what would be stored (capped), so a full list can't loop writes.
+                        if (PlaylistProfile.encodeStreamQualities(merged) != PlaylistProfile.encodeStreamQualities(cloud)) {
+                            cloudRepo.saveStreamQualities(currentUserId, pl.id, merged)
+                        }
+                    }
+                }
+        }
+    }
+
+    /** Keeps the device Highlightly key in step with the account copy (kept in the playlist documents). */
+    private fun startHighlightlyKeySync() {
+        if (currentUserId.isBlank()) return
+        safeScope.launch {
+            cloudRepo.observeHighlightlyKey(currentUserId).collect { remote ->
+                val local = prefsRepo.highlightlyApiKey.first()
+                when (val action = HighlightlyKeySync.decide(local, remote)) {
+                    HighlightlyKeySyncAction.None -> Unit
+                    is HighlightlyKeySyncAction.ApplyToDevice -> {
+                        prefsRepo.setHighlightlyApiKey(action.key)
+                        footballApiClient.highlightly.resetUsage()
+                    }
+                    is HighlightlyKeySyncAction.UploadToAccount ->
+                        cloudRepo.saveHighlightlyKey(currentUserId, action.key)
+                }
+            }
         }
     }
 
@@ -460,39 +545,57 @@ class LuminaViewModel(
 
     // --- LOCAL ROOM CACHE STREAMS SCOPED TO ACTIVE PLAYLIST ---
 
-    private val rawLiveChannels: StateFlow<List<CachedChannelEntity>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeChannels(pl.id)
+    /**
+     * Only the active playlist's id. The cloud profile changes often (sync time, favourite order,
+     * pinned categories), and keying the Room queries on the whole profile re-read every channel,
+     * movie and series into memory on each of those changes.
+     */
+    private val activePlaylistId: Flow<String?> = activePlaylist
+        .map { it?.id }
+        .distinctUntilChanged()
+
+    /**
+     * The playlist whose movies and series should be read, or null in live-only mode. Built on the
+     * DataStore flow (not [liveOnlyModePref], which starts as false) so a weak device never loads the
+     * full movie/series lists for even a moment while the setting is being read.
+     */
+    private val vodPlaylistId: Flow<String?> =
+        combine(activePlaylistId, prefsRepo.liveOnlyMode) { id, liveOnly -> if (liveOnly) null else id }
+            .distinctUntilChanged()
+
+    private val rawLiveChannels: StateFlow<List<CachedChannelEntity>> = activePlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeChannels(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawLiveCategories: StateFlow<List<String>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeChannelCategories(pl.id)
+    private val rawLiveCategories: StateFlow<List<String>> = activePlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeChannelCategories(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawVodMovies: StateFlow<List<CachedVodEntity>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeVod(pl.id)
+    private val rawVodMovies: StateFlow<List<CachedVodEntity>> = vodPlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeVod(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawVodCategories: StateFlow<List<String>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeVodCategories(pl.id)
+    private val rawVodCategories: StateFlow<List<String>> = vodPlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeVodCategories(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawSeriesList: StateFlow<List<CachedSeriesEntity>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeSeries(pl.id)
+    private val rawSeriesList: StateFlow<List<CachedSeriesEntity>> = vodPlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeSeries(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawSeriesCategories: StateFlow<List<String>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeSeriesCategories(pl.id)
+    private val rawSeriesCategories: StateFlow<List<String>> = vodPlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeSeriesCategories(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -503,7 +606,7 @@ class LuminaViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val hiddenCategories: StateFlow<Set<String>> = activePlaylist
-        .map { it?.hiddenCategories.orEmpty().toSet() }
+        .map { it?.realHiddenCategories.orEmpty().toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
 
     val allCatalogCategories: StateFlow<List<String>> =
@@ -518,9 +621,11 @@ class LuminaViewModel(
         pinned: List<String>,
         hidden: Set<String>
     ): List<String> {
-        val visible = raw.filter { it !in hidden }
+        // distinct(): the lists are shown with the category name as the item key, and a repeated
+        // key (a category pinned twice from two devices) closes the app.
+        val visible = raw.filter { it !in hidden }.distinct()
         val pinnedSet = pinned.toSet()
-        val pinnedOrdered = pinned.filter { it in visible }
+        val pinnedOrdered = pinned.distinct().filter { it in visible }
         val rest = visible.filter { it !in pinnedSet }
         return pinnedOrdered + rest
     }
@@ -588,41 +693,44 @@ class LuminaViewModel(
         }
     }
 
+    // Keyed on the playlist id, not the whole cloud profile: the profile changes on every favourite
+    // reorder and every stream-quality sync (seconds after a channel starts), and each change used
+    // to re-read the whole guide and regroup it while the player was starting.
     val epgPrograms: StateFlow<List<CachedEpgEntity>> =
-        combine(activePlaylist, epgTimeOffsetMinutesPref, epgWindowTicker) { pl, offsetMin, _ -> pl to offsetMin }
-            .flatMapLatest { (pl, offsetMin) ->
-                if (pl == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(pl.id, offsetMin)
+        combine(activePlaylistId, epgTimeOffsetMinutesPref, epgWindowTicker) { id, offsetMin, _ -> id to offsetMin }
+            .flatMapLatest { (id, offsetMin) ->
+                if (id == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(id, offsetMin)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val epgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
-        combine(epgPrograms, _shortEpgByKey, epgTimeOffsetMinutesPref) { programs, shortEpg, offsetMin ->
-            val offsetMs = offsetMin * 60_000L
-            fun shift(list: List<CachedEpgEntity>): List<CachedEpgEntity> =
-                if (offsetMs == 0L) list
-                else list.map {
-                    it.copy(
-                        startTimeMs = it.startTimeMs + offsetMs,
-                        endTimeMs = it.endTimeMs + offsetMs
-                    )
-                }
-
-            val grouped = shift(programs)
-                .groupBy { it.channelEpgId }
-                .mapValues { (_, list) -> list.sortedBy { it.startTimeMs } }
-                .toMutableMap()
-            shortEpg.forEach { (key, list) ->
-                if (grouped[key].isNullOrEmpty() && list.isNotEmpty()) {
-                    grouped[key] = shift(list).sortedBy { it.startTimeMs }
-                }
-            }
-            grouped.toMap()
+    /**
+     * The downloaded guide (XMLTV / provider EPG) grouped per channel. Rebuilt only when the guide
+     * itself or the time offset changes, not when one channel's short guide arrives.
+     */
+    private val baseEpgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
+        combine(epgPrograms, epgTimeOffsetMinutesPref) { programs, offsetMin ->
+            EpgMaps.group(programs, offsetMin * 60_000L)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
+    /**
+     * The guide plus the short guides fetched for channels that had none (fetched when such a
+     * channel is opened). Before, every such channel change regrouped the whole guide (tens of
+     * thousands of programmes) and re-ran the sports hub over every channel while the player was
+     * starting. Now a short guide only adds its own channel, and nothing changes when it adds nothing.
+     */
+    val epgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
+        combine(baseEpgByChannelId, _shortEpgByKey, epgTimeOffsetMinutesPref) { base, shortEpg, offsetMin ->
+            EpgMaps.withShortGuides(base, shortEpg, offsetMin * 60_000L)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
+
+    // The heavy all-channel views below read the downloaded guide only, so opening a channel (which
+    // may fetch that channel's short guide) does not make them rescan every channel.
     val epgMatchedChannelCount: StateFlow<Int> =
-        combine(liveChannels, epgByChannelId) { channels, epgMap ->
+        combine(liveChannels, baseEpgByChannelId) { channels, epgMap ->
             if (channels.isEmpty() || epgMap.isEmpty()) 0
             else channels.count { ch ->
                 !epgMap[ch.streamId].isNullOrEmpty() ||
@@ -633,7 +741,7 @@ class LuminaViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
 
     val sportsHubData: StateFlow<SportsHubData> =
-        combine(liveChannels, epgByChannelId) { channels, epgMap ->
+        combine(liveChannels, baseEpgByChannelId) { channels, epgMap ->
             SportsMatchDetector.buildHub(channels, epgMap)
         }
             .flowOn(Dispatchers.Default)
@@ -644,7 +752,7 @@ class LuminaViewModel(
      * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(_footballFixtures, sportsHubData, epgByChannelId) { fixtures, hub, epgMap ->
+        combine(_footballFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
             if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
                 emptyMap()
             } else {
@@ -760,21 +868,21 @@ class LuminaViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val searchVodResults: StateFlow<List<CachedVodEntity>> =
-        combine(activePlaylist, _searchQuery, hiddenCategories) { pl, q, hidden ->
-            Triple(pl, q.trim(), hidden)
-        }.flatMapLatest { (pl, q, hidden) ->
-            if (pl == null || q.length < 2) flowOf(emptyList())
-            else catalogRepo.searchVod(pl.id, q).map { list -> list.filter { it.categoryName !in hidden } }
+        combine(vodPlaylistId, _searchQuery, hiddenCategories) { id, q, hidden ->
+            Triple(id, q.trim(), hidden)
+        }.flatMapLatest { (id, q, hidden) ->
+            if (id == null || q.length < 2) flowOf(emptyList())
+            else catalogRepo.searchVod(id, q).map { list -> list.filter { it.categoryName !in hidden } }
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val searchSeriesResults: StateFlow<List<CachedSeriesEntity>> =
-        combine(activePlaylist, _searchQuery, hiddenCategories) { pl, q, hidden ->
-            Triple(pl, q.trim(), hidden)
-        }.flatMapLatest { (pl, q, hidden) ->
-            if (pl == null || q.length < 2) flowOf(emptyList())
-            else catalogRepo.searchSeries(pl.id, q).map { list -> list.filter { it.categoryName !in hidden } }
+        combine(vodPlaylistId, _searchQuery, hiddenCategories) { id, q, hidden ->
+            Triple(id, q.trim(), hidden)
+        }.flatMapLatest { (id, q, hidden) ->
+            if (id == null || q.length < 2) flowOf(emptyList())
+            else catalogRepo.searchSeries(id, q).map { list -> list.filter { it.categoryName !in hidden } }
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -803,14 +911,17 @@ class LuminaViewModel(
     private var hasTriggeredAutoPlay: Boolean = false
 
     init {
+        startHighlightlyKeySync()
+        startStreamQualitySync()
+
         // Stagger football fixtures load so cold launch stays instantaneous and responsive
-        viewModelScope.launch {
+        safeScope.launch {
             delay(1200L)
             refreshFootballFixtures(0)
         }
 
         // Staggered background EPG enrichment (public Israeli XMLTV + capped Short-EPG)
-        viewModelScope.launch {
+        safeScope.launch {
             combine(activePlaylist, rawLiveChannels) { pl, chs -> pl to chs }.collect { (pl, chs) ->
                 if (pl != null &&
                     chs.isNotEmpty() &&
@@ -821,24 +932,30 @@ class LuminaViewModel(
                     launch {
                         delay(2500L)
                         if (!_syncProgress.value.isSyncing && prefsRepo.autoIsraeliEpg.first()) {
-                            val nowMs = System.currentTimeMillis()
-                            val currentMap = epgByChannelId.value
-                            val activeStreamIds = chs.asSequence()
-                                .filter { ch -> currentMap[ch.streamId]?.any { it.endTimeMs > nowMs } == true }
-                                .map { it.streamId }
-                                .toSet()
-                            val hasLegacyNonStreamIdCache = currentMap.isNotEmpty() && activeStreamIds.isEmpty()
                             val needsParserUpgrade = prefsRepo.epgParserVersion.first() < CURRENT_EPG_PARSER_VERSION
-                            val hasMissingCharlton = chs.any { ch ->
-                                IsraeliChannelDictionary.isCharltonSportChannel(ch.name, ch.categoryName) &&
-                                    ch.streamId !in activeStreamIds
+                            val currentMap = epgByChannelId.value
+                            // Scanning every channel (14k+ on big providers) on the main thread froze
+                            // weak TV sticks (ANR in isCharltonSportChannel), so this runs on Default.
+                            val (activeStreamIds, hasMissingCharlton) = withContext(Dispatchers.Default) {
+                                val nowMs = System.currentTimeMillis()
+                                val active = chs.asSequence()
+                                    .filter { ch -> currentMap[ch.streamId]?.any { it.endTimeMs > nowMs } == true }
+                                    .map { it.streamId }
+                                    .toSet()
+                                active to chs.any { ch ->
+                                    ch.streamId !in active &&
+                                        IsraeliChannelDictionary.isCharltonSportChannel(ch.name, ch.categoryName)
+                                }
                             }
+                            val hasLegacyNonStreamIdCache = currentMap.isNotEmpty() && activeStreamIds.isEmpty()
                             if (hasLegacyNonStreamIdCache || needsParserUpgrade) {
                                 // Upgrade legacy/Eurosport-polluted cache to clean v2.6 EPG once automatically
                                 refreshEpg()
                             } else if (activeStreamIds.size < 12 || hasMissingCharlton) {
                                 runCatching {
-                                    catalogRepo.enrichIsraeliEpgQuick(pl.id, chs, activeStreamIds)
+                                    withContext(Dispatchers.Default) {
+                                        catalogRepo.enrichIsraeliEpgQuick(pl.id, chs, activeStreamIds)
+                                    }
                                 }
                             }
                         }
@@ -851,7 +968,7 @@ class LuminaViewModel(
             }
         }
         // Keep the WorkManager job in step with the background-sync setting (also re-applied on launch).
-        viewModelScope.launch {
+        safeScope.launch {
             combine(prefsRepo.autoSyncInterval, prefsRepo.autoSyncWifiOnly) { interval, wifiOnly -> interval to wifiOnly }
                 .distinctUntilChanged()
                 .collect { (interval, wifiOnly) ->
@@ -864,7 +981,7 @@ class LuminaViewModel(
         // 1. If local cache is completely empty (e.g., new device), populate once automatically.
         // 2. Otherwise, ONLY auto-refresh when user configured an AutoSyncInterval != MANUAL,
         //    the chosen interval has elapsed, and (if enabled) device is on Wi-Fi / Ethernet.
-        viewModelScope.launch {
+        safeScope.launch {
             activePlaylist.collect { pl ->
                 if (pl != null &&
                     pl.id != lastAutoSyncedPlaylistId &&
@@ -893,7 +1010,7 @@ class LuminaViewModel(
         }
 
         // Auto-play last watched live channel on launch ("מצב ממיר") if enabled in Settings
-        viewModelScope.launch {
+        safeScope.launch {
             liveChannels.collect { channels ->
                 if (!hasTriggeredAutoPlay && channels.isNotEmpty()) {
                     hasTriggeredAutoPlay = true
@@ -914,7 +1031,7 @@ class LuminaViewModel(
         }
 
         // Reconcile optimistic favorite overrides once Firestore snapshots reflect them
-        viewModelScope.launch {
+        safeScope.launch {
             favorites.collect { cloudFavs ->
                 val currentOverrides = _optimisticFavorites.value
                 if (currentOverrides.isEmpty()) return@collect
@@ -931,7 +1048,7 @@ class LuminaViewModel(
         }
 
         // Reconcile optimistic watchlist overrides once Firestore snapshots reflect them
-        viewModelScope.launch {
+        safeScope.launch {
             watchlistItems.collect { cloudWl ->
                 val currentOverrides = _optimisticWatchlist.value
                 if (currentOverrides.isEmpty()) return@collect
@@ -948,7 +1065,7 @@ class LuminaViewModel(
         }
 
         // Smart Live Goal Polling while watching Live TV (35s interval, only when global anti-spoiler is OFF)
-        viewModelScope.launch {
+        safeScope.launch {
             _activePlayback.collect { req ->
                 if (req != null && req.contentType == MediaContentType.LIVE && !req.isCatchup) {
                     while (_activePlayback.value?.streamUrl == req.streamUrl) {
@@ -975,23 +1092,23 @@ class LuminaViewModel(
     }
 
     fun setDisplayMode(mode: DisplayModePreference) {
-        viewModelScope.launch { prefsRepo.setDisplayMode(mode) }
+        safeScope.launch { prefsRepo.setDisplayMode(mode) }
     }
 
     fun setAspectRatio(mode: AspectRatioMode) {
-        viewModelScope.launch { prefsRepo.setAspectRatio(mode) }
+        safeScope.launch { prefsRepo.setAspectRatio(mode) }
     }
 
     fun setCleanChannelNames(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setCleanChannelNames(enabled) }
+        safeScope.launch { prefsRepo.setCleanChannelNames(enabled) }
     }
 
     fun setHebrewChannelNames(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setHebrewChannelNames(enabled) }
+        safeScope.launch { prefsRepo.setHebrewChannelNames(enabled) }
     }
 
     fun setAutoIsraeliEpg(enabled: Boolean) {
-        viewModelScope.launch {
+        safeScope.launch {
             prefsRepo.setAutoIsraeliEpg(enabled)
             if (enabled && activePlaylist.value != null && !_syncProgress.value.isSyncing) {
                 refreshEpg()
@@ -999,17 +1116,41 @@ class LuminaViewModel(
         }
     }
 
+    /**
+     * Turning "live TV only" on deletes the cached movies and series right away (frees memory and
+     * storage); turning it off runs a full sync so they come back.
+     */
+    fun setLiveOnlyMode(enabled: Boolean) {
+        safeScope.launch {
+            prefsRepo.setLiveOnlyMode(enabled)
+            val pl = activePlaylist.value ?: return@launch
+            if (enabled) {
+                // A sync already running read the old setting and may write movies back when it ends,
+                // so clear only after it, under the same lock.
+                try {
+                    CatalogSync.runAfterSync { catalogRepo.clearVodAndSeries(pl.id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not clear movies/series", e)
+                }
+            } else if (!_syncProgress.value.isSyncing) {
+                syncProvider(pl)
+            }
+        }
+    }
+
     fun setLiveChannelGridMode(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setLiveChannelGridMode(enabled) }
+        safeScope.launch { prefsRepo.setLiveChannelGridMode(enabled) }
     }
 
     fun setAutoSyncInterval(interval: AutoSyncInterval) {
-        viewModelScope.launch { prefsRepo.setAutoSyncInterval(interval) }
+        safeScope.launch { prefsRepo.setAutoSyncInterval(interval) }
     }
 
     /** The background-sync switch: on picks a daily refresh (unless an interval is already set), off stops it. */
     fun setBackgroundSyncEnabled(enabled: Boolean) {
-        viewModelScope.launch {
+        safeScope.launch {
             val current = prefsRepo.autoSyncInterval.first()
             val next = when {
                 !enabled -> AutoSyncInterval.MANUAL
@@ -1021,39 +1162,39 @@ class LuminaViewModel(
     }
 
     fun setAutoSyncWifiOnly(wifiOnly: Boolean) {
-        viewModelScope.launch { prefsRepo.setAutoSyncWifiOnly(wifiOnly) }
+        safeScope.launch { prefsRepo.setAutoSyncWifiOnly(wifiOnly) }
     }
 
     fun setBufferProfile(profile: BufferProfile) {
-        viewModelScope.launch { prefsRepo.setBufferProfile(profile) }
+        safeScope.launch { prefsRepo.setBufferProfile(profile) }
     }
 
     fun setAutoReconnect(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setAutoReconnect(enabled) }
+        safeScope.launch { prefsRepo.setAutoReconnect(enabled) }
     }
 
     fun setAutoPlayLastChannel(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setAutoPlayLastChannel(enabled) }
+        safeScope.launch { prefsRepo.setAutoPlayLastChannel(enabled) }
     }
 
     fun setSubtitleSize(size: SubtitleSizePref) {
-        viewModelScope.launch { prefsRepo.setSubtitleSize(size) }
+        safeScope.launch { prefsRepo.setSubtitleSize(size) }
     }
 
     fun setSubtitleColor(color: SubtitleColorPref) {
-        viewModelScope.launch { prefsRepo.setSubtitleColor(color) }
+        safeScope.launch { prefsRepo.setSubtitleColor(color) }
     }
 
     fun setSubtitleDarkBackground(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setSubtitleDarkBackground(enabled) }
+        safeScope.launch { prefsRepo.setSubtitleDarkBackground(enabled) }
     }
 
     fun setEpgTimeOffsetMinutes(offsetMin: Int) {
-        viewModelScope.launch { prefsRepo.setEpgTimeOffsetMinutes(offsetMin) }
+        safeScope.launch { prefsRepo.setEpgTimeOffsetMinutes(offsetMin) }
     }
 
     fun setExtraEpgUrlAndRefresh(url: String) {
-        viewModelScope.launch {
+        safeScope.launch {
             prefsRepo.setExtraEpgUrl(url)
             if (activePlaylist.value != null && !_syncProgress.value.isSyncing) {
                 refreshEpg()
@@ -1064,11 +1205,11 @@ class LuminaViewModel(
     }
 
     fun setPreferredAudioLanguage(lang: PreferredLanguagePref) {
-        viewModelScope.launch { prefsRepo.setPreferredAudioLanguage(lang) }
+        safeScope.launch { prefsRepo.setPreferredAudioLanguage(lang) }
     }
 
     fun setPreferredSubtitleLanguage(lang: PreferredLanguagePref) {
-        viewModelScope.launch { prefsRepo.setPreferredSubtitleLanguage(lang) }
+        safeScope.launch { prefsRepo.setPreferredSubtitleLanguage(lang) }
     }
 
     fun toggleMatchReminder(
@@ -1078,7 +1219,7 @@ class LuminaViewModel(
     ) {
         val key = MatchReminderManager.reminderKey(channel.streamId, program.startTimeMs)
         val currentlyScheduled = key in scheduledReminderKeys.value
-        viewModelScope.launch {
+        safeScope.launch {
             if (currentlyScheduled) {
                 MatchReminderManager.cancelReminder(context, key)
                 prefsRepo.removeScheduledReminderKey(key)
@@ -1110,7 +1251,7 @@ class LuminaViewModel(
     }
 
     fun cancelReminderByKey(context: Context, record: ScheduledReminderRecord) {
-        viewModelScope.launch {
+        safeScope.launch {
             MatchReminderManager.cancelReminder(context, record.key)
             prefsRepo.removeScheduledReminderKey(record.key)
             _statusBanner.value = "התזכורת עבור \"${record.programTitle}\" בוטלה."
@@ -1138,7 +1279,7 @@ class LuminaViewModel(
     fun toggleMovieWatched(vod: CachedVodEntity) {
         val pl = activePlaylist.value ?: return
         val isWatched = vod.streamId in watchedMovieKeys.value
-        viewModelScope.launch {
+        safeScope.launch {
             val existing = watchHistory.value.firstOrNull {
                 it.playlistId == pl.id &&
                     it.contentType == MediaContentType.MOVIE.name &&
@@ -1171,7 +1312,7 @@ class LuminaViewModel(
     fun toggleEpisodeWatched(series: CachedSeriesEntity, episode: SeriesEpisode) {
         val pl = activePlaylist.value ?: return
         val isWatched = episode.id in watchedEpisodeKeys.value
-        viewModelScope.launch {
+        safeScope.launch {
             val existing = watchHistory.value.firstOrNull {
                 it.playlistId == pl.id &&
                     it.contentType == MediaContentType.EPISODE.name &&
@@ -1213,7 +1354,7 @@ class LuminaViewModel(
             currentPinned.add(0, category)
             currentHidden.remove(category) // Pinning unhides automatically
         }
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(currentPinned, pl.cloudFavoriteOrder)
+        val mergedPinned = pl.encodePinnedKeepingSettings(currentPinned, pl.cloudFavoriteOrder)
         saveCategoryPrefs(pl.id, mergedPinned, currentHidden)
     }
 
@@ -1227,14 +1368,16 @@ class LuminaViewModel(
             currentHidden.add(category)
             currentPinned.remove(category)
         }
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(currentPinned, pl.cloudFavoriteOrder)
+        val mergedPinned = pl.encodePinnedKeepingSettings(currentPinned, pl.cloudFavoriteOrder)
         saveCategoryPrefs(pl.id, mergedPinned, currentHidden)
     }
 
     fun resetCategoryPreferences() {
         val pl = activePlaylist.value ?: return
-        val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(emptyList(), pl.cloudFavoriteOrder)
-        saveCategoryPrefs(pl.id, mergedPinned, emptyList())
+        val mergedPinned = pl.encodePinnedKeepingSettings(emptyList(), pl.cloudFavoriteOrder)
+        // Keep the measured stream qualities that ride along in hiddenCategories.
+        val keepTagged = pl.hiddenCategories.filter { it.startsWith(PlaylistProfile.STREAM_QUALITY_PREFIX) }
+        saveCategoryPrefs(pl.id, mergedPinned, keepTagged)
         _statusBanner.value = "כל הקטגוריות אופסו להצגה מלאה."
     }
 
@@ -1243,8 +1386,11 @@ class LuminaViewModel(
         pinned: List<String>,
         hidden: List<String>
     ) {
-        viewModelScope.launch {
-            val res = cloudRepo.updateCategoryPreferences(currentUserId, playlistId, pinned, hidden)
+        safeScope.launch {
+            // Real hidden categories first, so the rules' 300-entry cap never cuts one of them
+            // in favour of the stream-quality entries that ride along in the same list.
+            val ordered = hidden.sortedBy { it.startsWith(PlaylistProfile.STREAM_QUALITY_PREFIX) }
+            val res = cloudRepo.updateCategoryPreferences(currentUserId, playlistId, pinned, ordered)
             if (res.isFailure) {
                 _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "שמירת העדפות הקטגוריות נכשלה."
             }
@@ -1262,7 +1408,7 @@ class LuminaViewModel(
         editingId: String = "",
         onComplete: (Boolean) -> Unit = {}
     ) {
-        viewModelScope.launch {
+        safeScope.launch {
             val profile = PlaylistProfile(
                 id = editingId,
                 userId = currentUserId,
@@ -1294,7 +1440,7 @@ class LuminaViewModel(
     }
 
     fun selectActiveProvider(playlist: PlaylistProfile) {
-        viewModelScope.launch {
+        safeScope.launch {
             val res = cloudRepo.setActivePlaylist(currentUserId, playlist.id, playlists.value)
             if (res.isFailure) {
                 _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "החלפת ספק נכשלה."
@@ -1305,7 +1451,7 @@ class LuminaViewModel(
     }
 
     fun deleteProvider(playlist: PlaylistProfile) {
-        viewModelScope.launch {
+        safeScope.launch {
             catalogRepo.deleteLocalCache(playlist.id)
             val res = cloudRepo.deletePlaylist(currentUserId, playlist.id)
             if (res.isFailure) {
@@ -1326,7 +1472,7 @@ class LuminaViewModel(
         if (CatalogSync.isRunning) {
             _syncProgress.value = SyncProgress(true, "ממתין לסיום הסנכרון שרץ ברקע...", 0f)
         }
-        viewModelScope.launch {
+        safeScope.launch {
             val outcome = CatalogSync.run(
                 profile = target,
                 userId = currentUserId,
@@ -1362,18 +1508,20 @@ class LuminaViewModel(
             _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
             return
         }
-        viewModelScope.launch {
+        safeScope.launch {
             val backupEpgUrl = prefsRepo.extraEpgUrl.first()
             val includeIsraeli = prefsRepo.autoIsraeliEpg.first()
             val channelsForEpg = rawLiveChannels.value.ifEmpty { liveChannels.value }
             val res = CatalogSync.tryExclusive {
-                catalogRepo.refreshEpgOnly(
-                    profile = target,
-                    channels = channelsForEpg,
-                    extraEpgUrl = backupEpgUrl,
-                    includeIsraeliEpg = includeIsraeli
-                ) { progress ->
-                    _syncProgress.value = progress
+                withContext(Dispatchers.Default) {
+                    catalogRepo.refreshEpgOnly(
+                        profile = target,
+                        channels = channelsForEpg,
+                        extraEpgUrl = backupEpgUrl,
+                        includeIsraeliEpg = includeIsraeli
+                    ) { progress ->
+                        _syncProgress.value = progress
+                    }
                 }
             }
             if (res == null) {
@@ -1449,7 +1597,7 @@ class LuminaViewModel(
             null
         }
 
-        viewModelScope.launch {
+        safeScope.launch {
             val item = FavoriteItem(
                 userId = currentUserId,
                 playlistId = pl.id,
@@ -1503,7 +1651,7 @@ class LuminaViewModel(
             null
         }
 
-        viewModelScope.launch {
+        safeScope.launch {
             val item = FavoriteItem(
                 userId = currentUserId,
                 playlistId = pl.id,
@@ -1533,7 +1681,7 @@ class LuminaViewModel(
     fun openMovieDetails(vod: CachedVodEntity) {
         val pl = activePlaylist.value ?: return
         _detailOverlay.value = DetailOverlayState.Loading(vod.name)
-        viewModelScope.launch {
+        safeScope.launch {
             val details = catalogRepo.loadVodDetails(pl, vod)
             _detailOverlay.value = DetailOverlayState.Movie(vod, details)
         }
@@ -1542,7 +1690,7 @@ class LuminaViewModel(
     fun openSeriesDetails(series: CachedSeriesEntity) {
         val pl = activePlaylist.value ?: return
         _detailOverlay.value = DetailOverlayState.Loading(series.name)
-        viewModelScope.launch {
+        safeScope.launch {
             try {
                 val details = catalogRepo.loadSeriesDetails(pl, series)
                 _detailOverlay.value = DetailOverlayState.Series(series, details)
@@ -1568,7 +1716,7 @@ class LuminaViewModel(
             all
         } else {
             val allById = all.associateBy { it.streamId }
-            ctx.mapNotNull { allById[it.streamId] }.ifEmpty { all }
+            ctx.mapNotNull { allById[it.streamId] }.distinctBy { it.uid }.ifEmpty { all }
         }
     }
         .flowOn(Dispatchers.Default)
@@ -1619,7 +1767,7 @@ class LuminaViewModel(
             isCatchup = false
         )
         _activePlayback.value = req
-        viewModelScope.launch { prefsRepo.setLastWatchedChannelId(channel.streamId) }
+        safeScope.launch { prefsRepo.setLastWatchedChannelId(channel.streamId) }
         savePlaybackProgress(
             request = req,
             positionMs = 0L,
@@ -1634,7 +1782,7 @@ class LuminaViewModel(
     }
 
     fun moveFavoriteChannel(streamId: String, moveUp: Boolean) {
-        viewModelScope.launch {
+        safeScope.launch {
             val favSet = favoriteKeys.value
             val currentFavs = liveChannels.value
                 .filter { favoriteCompositeKey(MediaContentType.LIVE, it.streamId) in favSet }
@@ -1655,18 +1803,18 @@ class LuminaViewModel(
             // Sync favorite order to Firestore across Phone & Android TV
             val pl = activePlaylist.value
             if (pl != null) {
-                val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(pl.realPinnedCategories, orderedIds)
+                val mergedPinned = pl.encodePinnedKeepingSettings(pl.realPinnedCategories, orderedIds)
                 cloudRepo.updateCategoryPreferences(currentUserId, pl.id, mergedPinned, pl.hiddenCategories)
             }
         }
     }
 
     fun resetFavoriteChannelOrder() {
-        viewModelScope.launch {
+        safeScope.launch {
             prefsRepo.setFavoriteChannelOrder(emptyList())
             val pl = activePlaylist.value
             if (pl != null) {
-                val mergedPinned = PlaylistProfile.encodePinnedAndFavOrder(pl.realPinnedCategories, emptyList())
+                val mergedPinned = pl.encodePinnedKeepingSettings(pl.realPinnedCategories, emptyList())
                 cloudRepo.updateCategoryPreferences(currentUserId, pl.id, mergedPinned, pl.hiddenCategories)
             }
             _statusBanner.value = "סדר המועדפים אופס לברירת המחדל."
@@ -1700,7 +1848,7 @@ class LuminaViewModel(
             return
         }
         _catchupDialogState.value = CatchupDialogState.Loading(channel)
-        viewModelScope.launch {
+        safeScope.launch {
             val nowMs = System.currentTimeMillis()
             val remotePrograms = catalogRepo.xtreamClient.fetchChannelArchiveEpg(
                 playlistId = pl.id,
@@ -1785,7 +1933,7 @@ class LuminaViewModel(
         if (pl.playlistType != PlaylistType.XTREAM) return
         val existing = findNowNextForChannel(channel.streamId, epgByChannelId.value, fallbackKey = channel.epgChannelId)
         if (existing.current != null) return
-        viewModelScope.launch {
+        safeScope.launch {
             val fetched = catalogRepo.xtreamClient.fetchShortEpgForChannel(
                 playlistId = pl.id,
                 channel = channel,
@@ -2001,7 +2149,7 @@ class LuminaViewModel(
         durationMs: Long
     ) {
         if (request.isCatchup) return
-        viewModelScope.launch {
+        safeScope.launch {
             val existing = watchHistory.value.firstOrNull {
                 it.playlistId == request.playlistId &&
                     it.contentType == request.contentType.name &&
@@ -2027,7 +2175,7 @@ class LuminaViewModel(
     }
 
     fun removeFromWatchHistory(item: WatchProgress) {
-        viewModelScope.launch {
+        safeScope.launch {
             cloudRepo.deleteWatchHistoryItem(currentUserId, item.id)
         }
     }
@@ -2040,7 +2188,7 @@ class LuminaViewModel(
     // --- FOOTBALL MATCHDAY HUB, LIVE STATS & STREAM MATCHING ACTIONS ---
 
     private fun prefetchMissingShortEpg(pl: PlaylistProfile, channels: List<CachedChannelEntity>) {
-        viewModelScope.launch {
+        safeScope.launch {
             val prioritized = withContext(Dispatchers.Default) {
                 val currentMap = epgByChannelId.value
                 val favs = favoriteKeys.value
@@ -2063,7 +2211,7 @@ class LuminaViewModel(
                     .toList()
             }
             if (prioritized.isEmpty()) return@launch
-            val fetched = runCatching { catalogRepo.fetchShortEpgBatch(pl, prioritized) }
+            val fetched = runCatching { withContext(Dispatchers.Default) { catalogRepo.fetchShortEpgBatch(pl, prioritized) } }
                 .getOrDefault(emptyMap())
             if (fetched.isNotEmpty()) {
                 _shortEpgByKey.value = _shortEpgByKey.value + fetched
@@ -2134,7 +2282,7 @@ class LuminaViewModel(
         userInitiated: Boolean = false
     ) {
         _footballDayOffset.value = dayOffset
-        viewModelScope.launch {
+        safeScope.launch {
             if (!silent) _footballLoading.value = true
             val leagues = prefsRepo.followedLeagues.first()
             val list = runCatching {
@@ -2184,42 +2332,45 @@ class LuminaViewModel(
     }
 
     fun toggleFollowedLeague(slug: String) {
-        viewModelScope.launch {
+        safeScope.launch {
             prefsRepo.toggleFollowedLeague(slug)
             refreshFootballFixtures(_footballDayOffset.value)
         }
     }
 
     fun toggleFollowedTeam(teamKey: String) {
-        viewModelScope.launch { prefsRepo.toggleFollowedTeam(teamKey) }
+        safeScope.launch { prefsRepo.toggleFollowedTeam(teamKey) }
     }
 
     fun setAntiSpoilerMode(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setAntiSpoilerMode(enabled) }
+        safeScope.launch { prefsRepo.setAntiSpoilerMode(enabled) }
     }
 
     fun setPreferIsraeliStreams(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setPreferIsraeliStreams(enabled) }
+        safeScope.launch { prefsRepo.setPreferIsraeliStreams(enabled) }
     }
 
     fun onFixtureWatchClicked(fixture: FootballFixture) {
-        viewModelScope.launch {
+        safeScope.launch {
             val allChannels = liveChannels.value
             if (allChannels.isEmpty()) {
                 _statusBanner.value = "הקטלוג עדיין נטען — נסה שוב בעוד רגע."
                 return@launch
             }
-            val resolution = withContext(Dispatchers.Default) {
-                runCatching {
-                    MatchStreamMatcher.resolveStreamsForFixture(
-                        fixture = fixture,
-                        channels = allChannels,
-                        epgByChannelId = epgByChannelId.value,
-                        favoriteKeys = favoriteKeys.value,
-                        preferIsraeliStreams = preferIsraeliStreamsPref.value
-                    )
-                }.getOrNull()
+            // On a big catalog and a weak TV stick the lookup can take a moment: say so, instead of
+            // a screen that seems to ignore the press. Quick lookups show nothing.
+            val searchingNotice = launch {
+                delay(400L)
+                if (_statusBanner.value == null) _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
             }
+            // Usually already looked up while the football hub was open (see prefetchHubWatchTargets),
+            // so the player opens at once. Stop looking up other matches: this one comes first.
+            watchPrefetchJob?.cancel()
+            val stamp = currentWatchLookupStamp()
+            val resolution = watchResolutionForPress(fixture, stamp)
+            searchingNotice.cancel()
+            // Found (or not): take the notice down, the player or the picker opens now.
+            if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
             if (resolution == null) {
                 _statusBanner.value = "לא ניתן היה לאתר ערוץ שידור כרגע."
                 return@launch
@@ -2248,17 +2399,23 @@ class LuminaViewModel(
         resolution: MatchStreamResolution
     ) {
         _pendingStreamPicker.value = null
-        // "Switch source" offers only channels the guide confirms plus other feeds of this channel,
-        // not every sports channel from the picker.
-        val backupCandidates = MatchStreamMatcher.backupsForChosenStream(resolution, channel, liveChannels.value)
-        _matchBackupChannels.value = backupCandidates
-        _activeMatchFixture.value = fixture
-        // Picked from the list without guide confirmation: let the stats screen switch to the
-        // match the channel's guide actually shows.
-        activeMatchAutoDetected = !MatchStreamMatcher.isConfirmedStream(resolution, channel)
-        activeMatchChannelIds = (backupCandidates.map { it.streamId } + channel.streamId).toSet()
-        playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
-        loadMatchDetails(fixture, fromStatsScreen = false)
+        val allChannels = liveChannels.value
+        safeScope.launch {
+            // "Switch source" offers only channels the guide confirms plus other feeds of this channel,
+            // not every sports channel from the picker. Off the main thread: it compares against
+            // every channel in the catalog.
+            val backupCandidates = withContext(Dispatchers.Default) {
+                MatchStreamMatcher.backupsForChosenStream(resolution, channel, allChannels)
+            }
+            _matchBackupChannels.value = backupCandidates
+            _activeMatchFixture.value = fixture
+            // Picked from the list without guide confirmation: let the stats screen switch to the
+            // match the channel's guide actually shows.
+            activeMatchAutoDetected = !MatchStreamMatcher.isConfirmedStream(resolution, channel)
+            activeMatchChannelIds = (backupCandidates.map { it.streamId } + channel.streamId).toSet()
+            playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
+            loadMatchDetails(fixture, fromStatsScreen = false)
+        }
     }
 
     fun switchToBackupChannel(channel: CachedChannelEntity) {
@@ -2277,31 +2434,158 @@ class LuminaViewModel(
         updateShownFixtureWatchTarget(fixture)
     }
 
+    /**
+     * Channel lookups for matches, kept while the catalog, guide and settings they came from stay
+     * the same. Scanning ~14k channels takes seconds on a TV stick, so the drawer's button used to
+     * appear late; now each match is looked up once (and the drawer's other matches ahead of time).
+     */
+    private data class WatchLookupStamp(val channels: Int, val epg: Int, val favorites: Int, val preferIsraeli: Boolean)
+    private class CachedWatchLookup(
+        val stamp: WatchLookupStamp,
+        val atMs: Long,
+        val resolution: MatchStreamResolution?,
+        /** The match's live state at lookup time: a result from before kickoff is redone after it. */
+        val wasLive: Boolean
+    )
+    /** Lookups running right now, so a press waits for a background lookup of the same match instead of repeating it. */
+    private val inFlightWatchLookups =
+        java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<MatchStreamResolution?>>()
+    private var watchPrefetchIsHub = false
+    private val watchLookupCache = java.util.concurrent.ConcurrentHashMap<String, CachedWatchLookup>()
+    private var watchPrefetchJob: Job? = null
+    private var watchTargetEventId: String? = null
+
+    private fun currentWatchLookupStamp() = WatchLookupStamp(
+        channels = System.identityHashCode(liveChannels.value),
+        epg = System.identityHashCode(epgByChannelId.value),
+        favorites = System.identityHashCode(favoriteKeys.value),
+        preferIsraeli = preferIsraeliStreamsPref.value
+    )
+
+    private fun cachedWatchLookup(fixture: FootballFixture, stamp: WatchLookupStamp, nowMs: Long): CachedWatchLookup? =
+        watchLookupCache[fixture.eventId]?.takeIf {
+            it.stamp == stamp && nowMs - it.atMs < WATCH_LOOKUP_TTL_MS && it.wasLive == fixture.isLive
+        }
+
+    /** Runs on a background thread. */
+    private fun lookUpWatchResolution(
+        fixture: FootballFixture,
+        stamp: WatchLookupStamp,
+        reuseEmpty: Boolean = true
+    ): MatchStreamResolution? {
+        val now = System.currentTimeMillis()
+        cachedWatchLookup(fixture, stamp, now)?.let { hit ->
+            val empty = hit.resolution == null || hit.resolution.candidates.isEmpty()
+            if (reuseEmpty || !empty) return hit.resolution
+        }
+        val channels = liveChannels.value
+        if (channels.isEmpty()) return null
+        val pending = kotlinx.coroutines.CompletableDeferred<MatchStreamResolution?>()
+        inFlightWatchLookups[fixture.eventId] = pending
+        val resolution = try {
+            runCatching {
+                MatchStreamMatcher.resolveStreamsForFixture(
+                    fixture = fixture,
+                    channels = channels,
+                    epgByChannelId = epgByChannelId.value,
+                    favoriteKeys = favoriteKeys.value,
+                    preferIsraeliStreams = preferIsraeliStreamsPref.value
+                )
+            }.getOrNull()
+        } finally {
+            inFlightWatchLookups.remove(fixture.eventId, pending)
+        }
+        pending.complete(resolution)
+        if (watchLookupCache.size > 64) watchLookupCache.clear()
+        watchLookupCache[fixture.eventId] = CachedWatchLookup(stamp, now, resolution, fixture.isLive)
+        return resolution
+    }
+
+    /**
+     * Lookup for a press: waits for a background lookup of the same match that is already running
+     * (instead of scanning every channel a second time beside it), else uses the cache, else scans.
+     * A cached "nothing found" is not trusted for a press; it is looked up again.
+     */
+    private suspend fun watchResolutionForPress(fixture: FootballFixture, stamp: WatchLookupStamp): MatchStreamResolution? {
+        inFlightWatchLookups[fixture.eventId]?.let { running ->
+            val shared = running.await()
+            if (shared != null && shared.candidates.isNotEmpty()) return shared
+        }
+        return withContext(Dispatchers.Default) { lookUpWatchResolution(fixture, stamp, reuseEmpty = false) }
+    }
+
     /** Finds the channel for the match shown in the stats drawer. Only looks, never switches. */
     private fun updateShownFixtureWatchTarget(fixture: FootballFixture?) {
+        // The same match is being looked up right now: let that lookup finish.
+        if (fixture != null && watchTargetJob?.isActive == true && watchTargetEventId == fixture.eventId) return
         watchTargetJob?.cancel()
+        watchTargetEventId = fixture?.eventId
         if (fixture == null) {
             _shownFixtureWatchTarget.value = null
             return
         }
         if (_shownFixtureWatchTarget.value?.eventId != fixture.eventId) _shownFixtureWatchTarget.value = null
         val currentId = _activePlayback.value?.itemKey
-        val channels = liveChannels.value
-        if (channels.isEmpty()) return
-        watchTargetJob = viewModelScope.launch {
-            val resolution = withContext(Dispatchers.Default) {
-                runCatching {
-                    MatchStreamMatcher.resolveStreamsForFixture(
-                        fixture = fixture,
-                        channels = channels,
-                        epgByChannelId = epgByChannelId.value,
-                        favoriteKeys = favoriteKeys.value,
-                        preferIsraeliStreams = preferIsraeliStreamsPref.value
-                    )
-                }.getOrNull()
-            }
+        if (liveChannels.value.isEmpty()) return
+        val stamp = currentWatchLookupStamp()
+        // Looked up already (when the drawer opened): show the button right away.
+        cachedWatchLookup(fixture, stamp, System.currentTimeMillis())?.let { hit ->
+            _shownFixtureWatchTarget.value = FixtureWatchTargets.from(hit.resolution, currentId)
+            prefetchDrawerWatchTargets(stamp)
+            return
+        }
+        watchTargetJob = safeScope.launch {
+            val resolution = withContext(Dispatchers.Default) { lookUpWatchResolution(fixture, stamp) }
             if (!isActive || _activeMatchFixture.value?.eventId != fixture.eventId) return@launch
             _shownFixtureWatchTarget.value = FixtureWatchTargets.from(resolution, currentId)
+            prefetchDrawerWatchTargets(stamp)
+        }
+    }
+
+    /**
+     * After the shown match, looks up the drawer's other live or soon-starting matches one by one
+     * in the background, so switching to one of them shows its button at once.
+     */
+    private fun prefetchDrawerWatchTargets(stamp: WatchLookupStamp) {
+        if (watchPrefetchJob?.isActive == true) return
+        prefetchWatchTargets(_matchCenterFixtures.value, stamp, limit = 24, forHub = false)
+    }
+
+    /**
+     * While the football hub is open, looks up today's live and soon-starting matches in the
+     * background (live first), so pressing one opens its channel without the multi-second scan
+     * over every channel. Results share the drawer's cache.
+     */
+    fun prefetchHubWatchTargets() {
+        if (liveChannels.value.isEmpty()) return
+        // The hub is what's on screen now: its matches replace a drawer prefetch still running.
+        if (watchPrefetchJob?.isActive == true && watchPrefetchIsHub) return
+        watchPrefetchJob?.cancel()
+        val fixtures = _footballFixtures.value.sortedByDescending { it.isLive }
+        prefetchWatchTargets(fixtures, currentWatchLookupStamp(), limit = 12, forHub = true)
+    }
+
+    /** The hub closed: stop its background lookups so they don't slow down what comes next (the player). */
+    fun cancelHubWatchPrefetch() {
+        if (watchPrefetchIsHub) watchPrefetchJob?.cancel()
+    }
+
+    private fun prefetchWatchTargets(fixtures: List<FootballFixture>, stamp: WatchLookupStamp, limit: Int, forHub: Boolean) {
+        val now = System.currentTimeMillis()
+        val todo = fixtures
+            .filter { fx ->
+                !fx.isFinished && (fx.isLive || (fx.kickoffMs > 0 && kotlin.math.abs(fx.kickoffMs - now) < 3 * 60 * 60_000L))
+            }
+            .filter { cachedWatchLookup(it, stamp, now) == null }
+            .take(limit)
+        if (todo.isEmpty()) return
+        watchPrefetchIsHub = forHub
+        watchPrefetchJob = safeScope.launch(Dispatchers.Default) {
+            for (fx in todo) {
+                if (!isActive || currentWatchLookupStamp() != stamp) return@launch
+                lookUpWatchResolution(fx, stamp)
+                yield()
+            }
         }
     }
 
@@ -2318,8 +2602,11 @@ class LuminaViewModel(
      * the channel (unless the viewer picked one), then refreshes its score, events and lineups.
      */
     fun refreshActiveMatchDetails() {
-        viewModelScope.launch {
+        safeScope.launch {
             val chosen = _activeMatchFixture.value
+            // Start the channel lookup for the match already shown, without waiting for the
+            // fixtures download below (the result is cached, so the second call is free).
+            if (chosen != null) updateShownFixtureWatchTarget(chosen)
             if (chosen == null || activeMatchAutoDetected) {
                 val fixtures = loadMatchCenterFixtures()
                 val ranked = rankFixturesForCurrentPlayback(fixtures)
@@ -2355,7 +2642,7 @@ class LuminaViewModel(
 
     /** [fromStatsScreen]: the stats screen is open, so Highlightly requests may be spent. */
     private fun loadMatchDetails(fixture: FootballFixture, fromStatsScreen: Boolean = true) {
-        viewModelScope.launch {
+        safeScope.launch {
             _activeMatchDetailsLoading.value = true
             val details = runCatching {
                 footballApiClient.fetchMatchDetails(
@@ -2369,7 +2656,7 @@ class LuminaViewModel(
     }
 
     fun addParallelMatchToMultiView(fixture: FootballFixture) {
-        viewModelScope.launch {
+        safeScope.launch {
             val all = liveChannels.value
             if (all.size < 2) {
                 _statusBanner.value = "הקטלוג עדיין נטען — נסה שוב בעוד רגע."
@@ -2405,7 +2692,7 @@ class LuminaViewModel(
     fun toggleFixtureReminder(context: Context, fixture: FootballFixture) {
         val key = MatchReminderManager.reminderKey("fix_${fixture.eventId}", fixture.kickoffMs)
         val currentlyScheduled = key in scheduledReminderKeys.value
-        viewModelScope.launch {
+        safeScope.launch {
             if (currentlyScheduled) {
                 MatchReminderManager.cancelReminder(context, key)
                 prefsRepo.removeScheduledReminderKey(key)

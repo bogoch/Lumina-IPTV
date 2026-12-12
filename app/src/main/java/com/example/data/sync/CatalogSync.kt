@@ -7,8 +7,11 @@ import com.example.data.iptv.IptvCatalogRepository
 import com.example.data.iptv.SyncProgress
 import com.example.data.iptv.XtreamAccountInfo
 import com.example.data.local.PreferencesRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * One full catalog + EPG sync of a provider, shared by the "sync now" button and the
@@ -51,13 +54,18 @@ object CatalogSync {
         }
         runningProfileId = profile.id
         try {
-            val result = catalogRepo.syncPlaylist(
-                profile = profile,
-                localFileUri = localFileUri,
-                extraEpgUrl = prefsRepo.extraEpgUrl.first(),
-                includeIsraeliEpg = prefsRepo.autoIsraeliEpg.first(),
-                onProgress = onProgress
-            )
+            // Parsing, matching and trimming tens of thousands of channels and programmes is heavy
+            // CPU work: keep it off the main thread when the sync is started from the screen.
+            val result = withContext(Dispatchers.Default) {
+                catalogRepo.syncPlaylist(
+                    profile = profile,
+                    localFileUri = localFileUri,
+                    extraEpgUrl = prefsRepo.extraEpgUrl.first(),
+                    includeIsraeliEpg = prefsRepo.autoIsraeliEpg.first(),
+                    liveOnly = prefsRepo.liveOnlyMode.first(),
+                    onProgress = onProgress
+                )
+            }
             return if (result.isSuccess) {
                 prefsRepo.setLastLocalSyncMs(System.currentTimeMillis())
                 cloudRepo.markPlaylistSynced(userId, profile.id)
@@ -83,6 +91,12 @@ object CatalogSync {
             lock.unlock()
         }
     }
+
+    /**
+     * Runs [block] under the same lock, waiting for a running sync to finish first. Used to clear
+     * movies and series for "live TV only" so a sync that read the old setting cannot write them back.
+     */
+    suspend fun <T> runAfterSync(block: suspend () -> T): T = lock.withLock { block() }
 
     /** Same rule the app uses on screen: the playlist marked active, else the newest one. */
     fun pickActive(playlists: List<PlaylistProfile>): PlaylistProfile? =

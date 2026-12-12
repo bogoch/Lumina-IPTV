@@ -481,7 +481,7 @@ fun FootballCenterDialog(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().luminaInteractive(shape = RoundedCornerShape(12.dp), tvScale = 1f, onClick = { onSetAntiSpoilerMode(!antiSpoilerMode) }),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -500,7 +500,7 @@ fun FootballCenterDialog(
                                         }
                                         Switch(
                                             checked = antiSpoilerMode,
-                                            onCheckedChange = onSetAntiSpoilerMode,
+                                            onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = PlatinumText,
                                                 checkedTrackColor = PitchEmerald
@@ -509,7 +509,7 @@ fun FootballCenterDialog(
                                     }
 
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().luminaInteractive(shape = RoundedCornerShape(12.dp), tvScale = 1f, onClick = { onSetPreferIsraeliStreams(!preferIsraeliStreams) }),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -528,7 +528,7 @@ fun FootballCenterDialog(
                                         }
                                         Switch(
                                             checked = preferIsraeliStreams,
-                                            onCheckedChange = onSetPreferIsraeliStreams,
+                                            onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = PlatinumText,
                                                 checkedTrackColor = ElectricSapphire
@@ -663,10 +663,9 @@ private fun FixtureMatchCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
+            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onWatch)
             .background(ObsidianSurfaceElevated)
             .let { if (fixture.isLive) it.border(1.dp, LiveCrimson.copy(alpha = 0.35f), shape) else it }
-            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onWatch)
             .testTag("fixture_watch_${fixture.eventId}")
             .padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -880,9 +879,8 @@ private fun RowAction(icon: ImageVector, description: String, tint: Color, onCli
     Box(
         modifier = Modifier
             .size(36.dp)
-            .clip(CircleShape)
-            .background(ObsidianSurfaceHighest)
-            .luminaInteractive(shape = CircleShape, onClick = onClick),
+            .luminaInteractive(shape = CircleShape, onClick = onClick)
+            .background(ObsidianSurfaceHighest),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(18.dp))

@@ -50,6 +50,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,13 +83,19 @@ import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.EpgNowNext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
+/**
+ * "HH:mm" in the device time zone. Built by hand: this runs for every visible channel row and
+ * guide cell, and creating a SimpleDateFormat each time was a real cost while scrolling on a TV
+ * stick. Same output as SimpleDateFormat("HH:mm") (FormatTimeHmTest checks it).
+ */
 fun formatTimeHm(epochMs: Long): String {
     if (epochMs <= 0L) return ""
-    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMs))
+    val local = epochMs + java.util.TimeZone.getDefault().getOffset(epochMs)
+    val minuteOfDay = Math.floorMod(Math.floorDiv(local, 60_000L), 1_440L).toInt()
+    val h = minuteOfDay / 60
+    val m = minuteOfDay % 60
+    return charArrayOf('0' + h / 10, '0' + h % 10, ':', '0' + m / 10, '0' + m % 10).concatToString()
 }
 
 fun formatTimeRangeHm(startMs: Long, endMs: Long): String {
@@ -223,7 +234,7 @@ fun CategoryChipRow(
                 )
             }
         }
-        items(categories, key = { "cat_$it" }) { category ->
+        items(categories.distinct(), key = { "cat_name_$it" }) { category ->
             LuminaFilterPill(
                 label = category,
                 selected = selectedCategory == category && !favoritesSelected,
@@ -535,10 +546,14 @@ fun ChannelCard(
     val progress = nowNext?.progressFraction() ?: 0f
     val shape = RoundedCornerShape(14.dp)
     val menuAction: (() -> Unit)? = onLongClick ?: onOpenSchedule
+    // On TV the focused row also shows what the current programme is about (from the guide).
+    var rowFocused by remember { mutableStateOf(false) }
+    val nowDescription = currentProg?.description?.trim().orEmpty()
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .onFocusChanged { rowFocused = it.hasFocus }
             .luminaInteractive(
                 shape = shape,
                 tvScale = 1.02f,
@@ -619,6 +634,7 @@ fun ChannelCard(
                         modifier = Modifier.size(14.dp)
                     )
                 }
+                StreamQualityChip(channel)
                 // Up next, on the far side of the first line to keep rows two lines tall.
                 Text(
                     text = if (nextProg != null && currentProg != null) {
@@ -669,6 +685,16 @@ fun ChannelCard(
                     gapSize = 0.dp,
                     drawStopIndicator = {}
                 )
+                if (isTv && rowFocused && nowDescription.isNotEmpty()) {
+                    Text(
+                        text = nowDescription,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateMutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("channel_now_description_${channel.streamId}")
+                    )
+                }
             } else {
                 Text(
                     text = channel.categoryName.ifBlank { "אין מידע על התוכנית" },
@@ -716,7 +742,6 @@ fun ChannelCard(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
                     .luminaInteractive(shape = CircleShape, onClick = menuAction)
                     .testTag("channel_menu_button_${channel.streamId}"),
                 contentAlignment = Alignment.Center
