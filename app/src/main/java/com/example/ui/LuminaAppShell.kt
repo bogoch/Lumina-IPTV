@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -113,6 +114,7 @@ import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.NavFocusFill
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.CatchupDialogState
@@ -1106,19 +1108,21 @@ internal fun LuminaSideNavigationRail(
 
         LuminaTab.entries.forEach { tab ->
             val selected = currentTab == tab
+            var focused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .testTag(tab.tag)
                     .fillMaxWidth()
                     .height(50.dp)
+                    .onFocusChanged { focused = it.hasFocus }
+                    // One look for "selected" (filled pill) and one for "focused"
+                    // (white ring + light fill). No zoom or shadow: on TV they drew a
+                    // dark, mis-sized box inside the ring.
                     .luminaInteractive(
                         shape = RoundedCornerShape(14.dp),
-                        tvScale = 1.05f,
-                        unfocusedBorderColor = if (selected) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                        } else {
-                            Color.Transparent
-                        },
+                        tvScale = 1f,
+                        focusShadow = false,
+                        focusedBackground = if (selected) Color.Transparent else NavFocusFill,
                         onClick = { onSelectTab(tab) }
                     )
                     .background(
@@ -1132,14 +1136,18 @@ internal fun LuminaSideNavigationRail(
                 Icon(
                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                     contentDescription = tab.labelHe,
-                    tint = if (selected) MaterialTheme.colorScheme.primary else SlateMutedText,
+                    tint = when {
+                        selected -> MaterialTheme.colorScheme.primary
+                        focused -> PlatinumText
+                        else -> SlateMutedText
+                    },
                     modifier = Modifier.size(24.dp)
                 )
                 if (isTvMode) {
                     Text(
                         text = tab.labelHe,
                         style = MaterialTheme.typography.titleSmall,
-                        color = if (selected) PlatinumText else SlateMutedText,
+                        color = if (selected || focused) PlatinumText else SlateMutedText,
                         maxLines = 1
                     )
                 }

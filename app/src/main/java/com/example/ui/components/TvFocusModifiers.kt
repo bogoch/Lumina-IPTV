@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
@@ -49,6 +50,8 @@ fun Modifier.luminaInteractive(
     tvScale: Float = 1.05f,
     unfocusedBorderColor: Color = Color.Transparent,
     unfocusedBorderWidth: Dp = 1.dp,
+    focusShadow: Boolean = true,
+    focusedBackground: Color = Color.Transparent,
     onFocused: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
@@ -56,6 +59,7 @@ fun Modifier.luminaInteractive(
     val isTv = LocalIsTvMode.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    val keyPress = remember { DpadPressState() }
 
     val targetScale = if (isFocused) (if (isTv) tvScale else 1.02f) else 1f
     val scale by animateFloatAsState(
@@ -78,7 +82,7 @@ fun Modifier.luminaInteractive(
         .zIndex(if (isFocused) 4f else 0f)
         .scale(scale)
         .then(
-            if (isFocused) {
+            if (isFocused && focusShadow) {
                 Modifier.shadow(
                     elevation = if (isTv) 18.dp else 8.dp,
                     shape = shape,
@@ -90,6 +94,7 @@ fun Modifier.luminaInteractive(
             }
         )
         .clip(shape)
+        .then(if (isFocused && focusedBackground != Color.Transparent) Modifier.background(focusedBackground) else Modifier)
         .border(borderWidth, borderColor, shape)
         .onFocusChanged { state ->
             if (state.isFocused) {
@@ -97,31 +102,63 @@ fun Modifier.luminaInteractive(
             }
         }
         .onPreviewKeyEvent { event ->
-            if (event.type == KeyEventType.KeyUp) {
-                when (event.key) {
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        onClick()
-                        true
-                    }
-                    Key.Menu, Key.Info -> {
-                        if (onLongClick != null) {
-                            onLongClick()
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    else -> false
+            // OK/Enter is handled here on both KeyDown and KeyUp, so clickable never
+            // sees the KeyDown. Before, only KeyUp was consumed: clickable started a
+            // press on KeyDown and never got the KeyUp to end it, so the pressed
+            // highlight stayed on every item that was ever clicked with the remote.
+            when (event.key) {
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                    keyPress.handle(event, onClick, onLongClick)
+                    true
                 }
-            } else {
-                false
+                Key.Menu, Key.Info -> {
+                    if (onLongClick != null && event.type == KeyEventType.KeyUp) {
+                        onLongClick()
+                    }
+                    onLongClick != null
+                }
+                else -> false
             }
         }
         .combinedClickable(
             interactionSource = interactionSource,
-            indication = androidx.compose.material3.ripple(),
+            // On TV the ring above is the only focus sign; the ripple's own focus
+            // layer drew a second, differently sized box inside it.
+            indication = if (isTv) null else androidx.compose.material3.ripple(),
             onClick = onClick,
             onLongClick = onLongClick
         )
         .focusable(interactionSource = interactionSource)
+}
+
+/**
+ * Tracks one OK/Enter press from the remote: a short press clicks on release,
+ * holding the key (auto-repeat) long-clicks once and the release is then ignored.
+ */
+internal class DpadPressState {
+    private var down = false
+    private var longFired = false
+
+    fun handle(event: androidx.compose.ui.input.key.KeyEvent, onClick: () -> Unit, onLongClick: (() -> Unit)?) {
+        when (event.type) {
+            KeyEventType.KeyDown -> {
+                val repeat = event.nativeKeyEvent.repeatCount
+                if (repeat == 0) {
+                    down = true
+                    longFired = false
+                } else if (down && !longFired && onLongClick != null) {
+                    longFired = true
+                    onLongClick()
+                }
+            }
+            KeyEventType.KeyUp -> {
+                val wasDown = down
+                val wasLong = longFired
+                down = false
+                longFired = false
+                if (wasDown && !wasLong) onClick()
+            }
+            else -> Unit
+        }
+    }
 }
