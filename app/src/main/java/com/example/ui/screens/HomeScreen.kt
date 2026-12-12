@@ -260,10 +260,171 @@ fun HomeScreen(
     var focusedHero by remember(activePlaylist.id) { mutableStateOf<HeroSpotlightModel?>(null) }
     val hero = focusedHero ?: defaultHero
 
+    val showFootballBanner = sportsHub.hasAnySportsContent || footballFixtures.isNotEmpty()
+    val showRemindersPill = scheduledRemindersCount > 0
+    // On TV the football card and the reminders pill sit inside the hero, beside the title, so the
+    // hero stays short and "continue watching" and favourites show on the first screen.
+    val bannersInHero = isTv && hero != null && (showFootballBanner || showRemindersPill)
+
+    // Football & Sports Match Center Quick Banner
+    val footballBanner: @Composable (Modifier) -> Unit = { modifier ->
+        val emerald = Color(0xFF10B981)
+        val liveFixtures = remember(footballFixtures) { footballFixtures.filter { it.isLive } }
+        val featuredFixture = remember(footballFixtures, followedTeams) {
+            footballFixtures.firstOrNull { it.isLive && FootballDirectory.matchesFollowedTeam(it, followedTeams) }
+                ?: footballFixtures.firstOrNull { it.isLive }
+                ?: footballFixtures.firstOrNull { it.isUpcoming && FootballDirectory.matchesFollowedTeam(it, followedTeams) }
+                ?: footballFixtures.firstOrNull { it.isUpcoming }
+        }
+        val firstLiveEpg = sportsHub.liveMatches.firstOrNull()
+        val subtitleText = when {
+            featuredFixture != null && featuredFixture.isLive -> {
+                val scorePart = if (antiSpoilerMode) "בשידור חי" else "${featuredFixture.homeScore}-${featuredFixture.awayScore} (${featuredFixture.statusDetail})"
+                "חי עכשיו (${liveFixtures.size}): ${featuredFixture.homeTeam} - ${featuredFixture.awayTeam} • $scorePart"
+            }
+            featuredFixture != null -> {
+                "המשחק הבא: ${featuredFixture.homeTeam} נגד ${featuredFixture.awayTeam} (${featuredFixture.leagueNameHe})"
+            }
+            firstLiveEpg != null ->
+                "עכשיו בשידור: ${firstLiveEpg.program.title} (${firstLiveEpg.channel.name})"
+            else ->
+                "${sportsHub.sportsChannels.size} ערוצי ספורט • לוח משחקים, הרכבים וסטטיסטיקה בזמן אמת"
+        }
+
+        Column(
+            modifier = modifier
+                .testTag("home_football_banner")
+                .luminaInteractive(
+                    shape = RoundedCornerShape(18.dp),
+                    tvScale = 1.03f,
+                    unfocusedBorderColor = emerald.copy(alpha = 0.45f),
+                    onClick = onOpenFootballCenter
+                )
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            emerald.copy(alpha = 0.22f),
+                            ElectricSapphire.copy(alpha = 0.14f),
+                            ObsidianSurface
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(emerald.copy(alpha = 0.2f))
+                        .border(1.dp, emerald.copy(alpha = 0.5f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SportsSoccer,
+                        contentDescription = "מרכז כדורגל",
+                        tint = emerald,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "מרכז כדורגל חי",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PlatinumText,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateMutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (sportsHub.sportsChannels.size >= 2) {
+                    Surface(
+                        color = ObsidianSurfaceElevated.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .testTag("home_sports_multiview_button")
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(12.dp),
+                                unfocusedBorderColor = emerald.copy(alpha = 0.5f),
+                                onClick = onOpenSportsMultiView
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Splitscreen,
+                                contentDescription = "2 משחקים במקביל",
+                                tint = emerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "2 במקביל",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PlatinumText
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Quick "התזכורות שלי" strip when user has active reminders
+    val remindersPill: @Composable (Modifier) -> Unit = { modifier ->
+        Row(
+            modifier = modifier
+                .testTag("home_my_reminders_banner")
+                .luminaInteractive(
+                    shape = RoundedCornerShape(16.dp),
+                    tvScale = 1.03f,
+                    unfocusedBorderColor = CinemaGold.copy(alpha = 0.5f),
+                    onClick = onOpenMyReminders
+                )
+                .background(CinemaGold.copy(alpha = 0.14f))
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.NotificationsActive,
+                contentDescription = "התזכורות שלי",
+                tint = CinemaGold,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "התזכורות שלי ($scheduledRemindersCount שידורים מתוזמנים)",
+                style = MaterialTheme.typography.titleSmall,
+                color = PlatinumText,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "צפה ונהל",
+                style = MaterialTheme.typography.labelMedium,
+                color = CinemaGold,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = if (isTv) 48.dp else 96.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 22.dp)
     ) {
         if (hero != null) {
             item(key = "home_hero") {
@@ -276,235 +437,44 @@ fun HomeScreen(
                     backdropUrl = hero.backdropUrl,
                     isFavorite = heroIsFavorite,
                     onPlayClick = hero.onPlay,
-                    onFavoriteClick = hero.onToggleFavorite
+                    onFavoriteClick = hero.onToggleFavorite,
+                    sideContent = if (bannersInHero) {
+                        {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (showFootballBanner) footballBanner(Modifier.fillMaxWidth())
+                                if (showRemindersPill) remindersPill(Modifier.fillMaxWidth())
+                            }
+                        }
+                    } else null
                 )
             }
         }
 
-        item(key = "home_sync_banner") {
-            SyncProgressBanner(syncProgress = syncProgress)
+        // Only while syncing: an always-present empty item still adds a row gap under the hero.
+        if (syncProgress.isSyncing) {
+            item(key = "home_sync_banner") {
+                SyncProgressBanner(syncProgress = syncProgress)
+            }
         }
 
-        // Football & Sports Match Center Quick Banner
-        if (sportsHub.hasAnySportsContent || footballFixtures.isNotEmpty()) {
+        if (showFootballBanner && !bannersInHero) {
             item(key = "home_football_center_banner") {
-                val emerald = Color(0xFF10B981)
-                val liveFixtures = remember(footballFixtures) { footballFixtures.filter { it.isLive } }
-                val featuredFixture = remember(footballFixtures, followedTeams) {
-                    footballFixtures.firstOrNull { it.isLive && FootballDirectory.matchesFollowedTeam(it, followedTeams) }
-                        ?: footballFixtures.firstOrNull { it.isLive }
-                        ?: footballFixtures.firstOrNull { it.isUpcoming && FootballDirectory.matchesFollowedTeam(it, followedTeams) }
-                        ?: footballFixtures.firstOrNull { it.isUpcoming }
-                }
-                val firstLiveEpg = sportsHub.liveMatches.firstOrNull()
-                val subtitleText = when {
-                    featuredFixture != null && featuredFixture.isLive -> {
-                        val scorePart = if (antiSpoilerMode) "בשידור חי" else "${featuredFixture.homeScore}-${featuredFixture.awayScore} (${featuredFixture.statusDetail})"
-                        "חי עכשיו (${liveFixtures.size}): ${featuredFixture.homeTeam} - ${featuredFixture.awayTeam} • $scorePart"
-                    }
-                    featuredFixture != null -> {
-                        "המשחק הבא: ${featuredFixture.homeTeam} נגד ${featuredFixture.awayTeam} (${featuredFixture.leagueNameHe})"
-                    }
-                    firstLiveEpg != null ->
-                        "עכשיו בשידור: ${firstLiveEpg.program.title} (${firstLiveEpg.channel.name})"
-                    else ->
-                        "${sportsHub.sportsChannels.size} ערוצי ספורט • לוח משחקים, הרכבים וסטטיסטיקה בזמן אמת"
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad)
-                        .testTag("home_football_banner")
-                        .luminaInteractive(
-                            shape = RoundedCornerShape(18.dp),
-                            tvScale = 1.03f,
-                            unfocusedBorderColor = emerald.copy(alpha = 0.45f),
-                            onClick = onOpenFootballCenter
-                        )
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    emerald.copy(alpha = 0.22f),
-                                    ElectricSapphire.copy(alpha = 0.14f),
-                                    ObsidianSurface
-                                )
-                            )
-                        )
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(emerald.copy(alpha = 0.2f))
-                                .border(1.dp, emerald.copy(alpha = 0.5f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SportsSoccer,
-                                contentDescription = "מרכז כדורגל",
-                                tint = emerald,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "מרכז כדורגל חי",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PlatinumText,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = subtitleText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateMutedText,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (sportsHub.sportsChannels.size >= 2) {
-                            Surface(
-                                color = ObsidianSurfaceElevated.copy(alpha = 0.9f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .testTag("home_sports_multiview_button")
-                                    .luminaInteractive(
-                                        shape = RoundedCornerShape(12.dp),
-                                        unfocusedBorderColor = emerald.copy(alpha = 0.5f),
-                                        onClick = onOpenSportsMultiView
-                                    )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Splitscreen,
-                                        contentDescription = "2 משחקים במקביל",
-                                        tint = emerald,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "2 במקביל",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = PlatinumText
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                footballBanner(Modifier.fillMaxWidth().padding(horizontal = hPad))
             }
         }
 
-        // Quick "התזכורות שלי" strip when user has active reminders
-        if (scheduledRemindersCount > 0) {
+        if (showRemindersPill && !bannersInHero) {
             item(key = "home_my_reminders_pill") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad)
-                        .testTag("home_my_reminders_banner")
-                        .luminaInteractive(
-                            shape = RoundedCornerShape(16.dp),
-                            tvScale = 1.03f,
-                            unfocusedBorderColor = CinemaGold.copy(alpha = 0.5f),
-                            onClick = onOpenMyReminders
-                        )
-                        .background(CinemaGold.copy(alpha = 0.14f))
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.NotificationsActive,
-                        contentDescription = "התזכורות שלי",
-                        tint = CinemaGold,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "התזכורות שלי ($scheduledRemindersCount שידורים מתוזמנים)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = PlatinumText,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "צפה ונהל",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CinemaGold,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                remindersPill(Modifier.fillMaxWidth().padding(horizontal = hPad))
             }
         }
 
-        // 1. Recent Live Channels (Instant 1-Tap Return to Recently Watched Channels!)
-        if (recentLiveChannels.isNotEmpty()) {
-            item(key = "home_recent_channels") {
-                SectionHeader(
-                    title = "ערוצים אחרונים",
-                    subtitle = "חזרה מיידית לערוצים שצפית בהם לאחרונה",
-                    actionLabel = "כל הערוצים",
-                    onActionClick = onNavigateToLive
-                )
-                Spacer(Modifier.height(10.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(recentLiveChannels, key = { "recent_ch_${it.uid}" }) { ch ->
-                        val nowTitle = findNowNext.forChannel(ch).current?.title
-                        CompactChannelTile(
-                            channel = ch,
-                            nowTitle = nowTitle,
-                            onClick = { onPlayChannel(ch) },
-                            onLongClick = { onOpenChannelQuickActions(ch) },
-                            onFocused = {
-                                if (isTv) {
-                                    focusedHero = HeroSpotlightModel(
-                                        contentType = MediaContentType.LIVE,
-                                        itemKey = ch.streamId,
-                                        title = ch.name,
-                                        subtitle = nowTitle ?: ch.categoryName,
-                                        badge = "ערוץ אחרון • ${ch.categoryName}",
-                                        isLive = true,
-                                        backdropUrl = ch.logoUrl,
-                                        onPlay = { onPlayChannel(ch) },
-                                        onToggleFavorite = {
-                                            onToggleFavorite(
-                                                MediaContentType.LIVE,
-                                                ch.streamId,
-                                                ch.name,
-                                                ch.categoryName,
-                                                ch.logoUrl,
-                                                ch.streamUrl
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Continue Watching (VOD & Series synced across phone & Android TV!)
+        // 1. Continue Watching (VOD & Series synced across phone & Android TV!)
         if (activeHistory.isNotEmpty()) {
             item(key = "home_continue_watching") {
                 SectionHeader(
                     title = "המשך צפייה",
-                    subtitle = "מסונכרן אוטומטית בין כל המכשירים שלך"
+                    subtitle = if (isTv) null else "מסונכרן אוטומטית בין כל המכשירים שלך"
                 )
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
@@ -585,6 +555,57 @@ fun HomeScreen(
                                         title = ch.name,
                                         subtitle = nowTitle ?: ch.categoryName,
                                         badge = ch.categoryName,
+                                        isLive = true,
+                                        backdropUrl = ch.logoUrl,
+                                        onPlay = { onPlayChannel(ch) },
+                                        onToggleFavorite = {
+                                            onToggleFavorite(
+                                                MediaContentType.LIVE,
+                                                ch.streamId,
+                                                ch.name,
+                                                ch.categoryName,
+                                                ch.logoUrl,
+                                                ch.streamUrl
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Recent Live Channels (Instant 1-Tap Return to Recently Watched Channels!)
+        if (recentLiveChannels.isNotEmpty()) {
+            item(key = "home_recent_channels") {
+                SectionHeader(
+                    title = "ערוצים אחרונים",
+                    subtitle = "חזרה מיידית לערוצים שצפית בהם לאחרונה",
+                    actionLabel = "כל הערוצים",
+                    onActionClick = onNavigateToLive
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(recentLiveChannels, key = { "recent_ch_${it.uid}" }) { ch ->
+                        val nowTitle = findNowNext.forChannel(ch).current?.title
+                        CompactChannelTile(
+                            channel = ch,
+                            nowTitle = nowTitle,
+                            onClick = { onPlayChannel(ch) },
+                            onLongClick = { onOpenChannelQuickActions(ch) },
+                            onFocused = {
+                                if (isTv) {
+                                    focusedHero = HeroSpotlightModel(
+                                        contentType = MediaContentType.LIVE,
+                                        itemKey = ch.streamId,
+                                        title = ch.name,
+                                        subtitle = nowTitle ?: ch.categoryName,
+                                        badge = "ערוץ אחרון • ${ch.categoryName}",
                                         isLive = true,
                                         backdropUrl = ch.logoUrl,
                                         onPlay = { onPlayChannel(ch) },

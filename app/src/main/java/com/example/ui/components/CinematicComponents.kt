@@ -299,10 +299,13 @@ fun HeroSpotlightBanner(
     isFavorite: Boolean,
     onPlayClick: () -> Unit,
     onFavoriteClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Optional cards shown beside the title (TV home: football centre, reminders).
+    sideContent: (@Composable () -> Unit)? = null
 ) {
     val isTv = LocalIsTvMode.current
-    val bannerHeight: Dp = if (isTv) 340.dp else 300.dp
+    // TV: short enough that the first content rows fit on a 540dp-high screen.
+    val bannerHeight: Dp = if (isTv) 220.dp else 300.dp
 
     Box(
         modifier = modifier
@@ -350,115 +353,126 @@ fun HeroSpotlightBanner(
                 )
         )
 
-        Column(
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = if (isTv) 36.dp else 20.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = if (isTv) 32.dp else 20.dp, vertical = if (isTv) 18.dp else 22.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (isTv) 8.dp else 10.dp)
             ) {
-                if (isLive) {
-                    LiveBadge()
-                }
-                if (badgeText.isNotBlank()) {
-                    Surface(
-                        color = ObsidianSurfaceElevated.copy(alpha = 0.82f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder)
-                    ) {
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = PlatinumText,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isLive) {
+                        LiveBadge()
+                    }
+                    if (badgeText.isNotBlank()) {
+                        Surface(
+                            color = ObsidianSurfaceElevated.copy(alpha = 0.82f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PlatinumText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            Text(
-                text = title,
-                style = if (isTv) MaterialTheme.typography.displayLarge else MaterialTheme.typography.displaySmall,
-                color = PlatinumText,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            if (subtitle.isNotBlank()) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SlateMutedText,
-                    maxLines = 2,
+                    text = title,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = PlatinumText,
+                    maxLines = if (isTv) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .testTag("hero_play_button")
-                        .luminaInteractive(
-                            shape = RoundedCornerShape(14.dp),
-                            tvScale = 1.06f,
-                            onClick = onPlayClick
-                        )
-                        .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 22.dp, vertical = 12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = "צפה עכשיו",
-                            tint = PlatinumText
-                        )
-                        Text(
-                            text = "צפה עכשיו",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PlatinumText
-                        )
-                    }
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateMutedText,
+                        maxLines = if (isTv) 1 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .testTag("hero_favorite_button")
-                        .luminaInteractive(
-                            shape = RoundedCornerShape(14.dp),
-                            tvScale = 1.06f,
-                            unfocusedBorderColor = ObsidianGlassBorder,
-                            onClick = onFavoriteClick
-                        )
-                        .background(ObsidianSurfaceElevated.copy(alpha = 0.85f))
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .testTag("hero_play_button")
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(14.dp),
+                                tvScale = 1.06f,
+                                onClick = onPlayClick
+                            )
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 22.dp, vertical = 12.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = "מועדפים",
-                            tint = if (isFavorite) CinemaGold else PlatinumText,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = if (isFavorite) "במועדפים" else "שמור",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PlatinumText
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = "צפה עכשיו",
+                                tint = PlatinumText
+                            )
+                            Text(
+                                text = "צפה עכשיו",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PlatinumText
+                            )
+                        }
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .testTag("hero_favorite_button")
+                            .luminaInteractive(
+                                shape = RoundedCornerShape(14.dp),
+                                tvScale = 1.06f,
+                                unfocusedBorderColor = ObsidianGlassBorder,
+                                onClick = onFavoriteClick
+                            )
+                            .background(ObsidianSurfaceElevated.copy(alpha = 0.85f))
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = "מועדפים",
+                                tint = if (isFavorite) CinemaGold else PlatinumText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = if (isFavorite) "במועדפים" else "שמור",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PlatinumText
+                            )
+                        }
+                    }
+                }
+            }
+            if (sideContent != null) {
+                Box(modifier = Modifier.width(if (isTv) 340.dp else 280.dp)) {
+                    sideContent()
                 }
             }
         }
