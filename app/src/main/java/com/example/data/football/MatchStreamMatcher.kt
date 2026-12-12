@@ -31,6 +31,12 @@ data class MatchStreamResolution(
  */
 object MatchStreamMatcher {
 
+    // Compiled once: this runs for every channel on each channel switch.
+    private val qualityWordsRegex =
+        Regex("""\b(4k|uhd|fhd|hd|sd|raw|vip|hevc|h265|backup|bak|alt|1080p|720p|50fps|60fps|low|high|il|he|heb|israel|yes|hot)\b""")
+    private val nonAlnumRegex = Regex("""[^a-z0-9\u0590-\u05FF]""")
+
+
     private val leagueChannelHints: Map<String, List<String>> = mapOf(
         "isr.1" to listOf("ספורט 5", "sport 5", "5plus", "5 plus", "5live", "5 live", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "kan 11", "כאן 11"),
         "uefa.champions" to listOf("ספורט 5", "sport 5", "5plus", "5 plus", "5live", "5 live", "5stars", "5 stars", "5gold", "tnt sport", "bt sport", "bein", "cbs", "paramount", "dazn", "canal+"),
@@ -279,8 +285,8 @@ object MatchStreamMatcher {
     private fun normalizeBaseChannelSignature(raw: String): String {
         val cleaned = ChannelNameCleaner.format(raw, true).lowercase(Locale.ROOT)
         return cleaned
-            .replace(Regex("""\b(4k|uhd|fhd|hd|sd|raw|vip|hevc|h265|backup|bak|alt|1080p|720p|50fps|60fps|low|high|il|he|heb|israel|yes|hot)\b"""), "")
-            .replace(Regex("""[^a-z0-9\u0590-\u05FF]"""), "")
+            .replace(qualityWordsRegex, "")
+            .replace(nonAlnumRegex, "")
     }
 
     private fun isIsraeliChannel(lowerHaystack: String): Boolean {

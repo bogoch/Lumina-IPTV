@@ -112,6 +112,9 @@ jobs:
           VERSION_CODE=$(jq -r '.elements[0].versionCode' "$META")
           APK_NAME="LuminaTV-v${VERSION_NAME}-b${VERSION_CODE}.apk"
           cp app/build/outputs/apk/optimized/app-optimized.apk "$APK_NAME"
+          # R8 renumbers lines; this file turns line numbers in on-device crash reports back into
+          # real source lines (retrace). Kept with each build.
+          cp app/build/outputs/mapping/optimized/mapping.txt "mapping-b${VERSION_CODE}.txt" || true
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION_NAME}-b${VERSION_CODE}" >> "$GITHUB_OUTPUT"
@@ -137,7 +140,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: LuminaTV-v${{ steps.meta.outputs.version_name }}-b${{ steps.meta.outputs.version_code }}
-          path: ${{ steps.meta.outputs.apk_name }}
+          path: |
+            ${{ steps.meta.outputs.apk_name }}
+            mapping-b${{ steps.meta.outputs.version_code }}.txt
 
       - name: Publish APK to GitHub Releases
         # Only publish APKs signed with the permanent key, so installs can always update in place.
@@ -164,10 +169,12 @@ jobs:
           cp "$APK" LuminaTV.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" LuminaTV.apk --clobber
+            [ -f "mapping-b${{ steps.meta.outputs.version_code }}.txt" ] && gh release upload "$TAG" "mapping-b${{ steps.meta.outputs.version_code }}.txt" --clobber || true
           else
             gh release create "$TAG" "$APK" LuminaTV.apk \
               --title "$TITLE" \
               --notes-file release-notes.md \
               --target "$GITHUB_SHA" \
               --latest
+            [ -f "mapping-b${{ steps.meta.outputs.version_code }}.txt" ] && gh release upload "$TAG" "mapping-b${{ steps.meta.outputs.version_code }}.txt" --clobber || true
           fi
