@@ -1,0 +1,24 @@
+name: probe-epg (temporary)
+on:
+  push:
+    branches: [claude/project-thread-merc68]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dump
+        run: |
+          curl -sL https://epgshare01.online/epgshare01/epg_ripper_IL1.xml.gz -o il1.xml.gz
+          zcat il1.xml.gz > il1.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse('il1.xml').getroot()
+          ids = [c.get('id') for c in root.findall('channel')]
+          print('CHANNELS', [i for i in ids if 'one' in i.lower() or 'sport' in i.lower() or 'ספורט' in i or 'צ' in i])
+          for p in root.findall('programme'):
+              st = p.get('start'); ch = p.get('channel')
+              t = (p.findtext('title') or ''); d = (p.findtext('desc') or '')
+              if not st.startswith('2026121'): continue
+              if 'בטיס' in t+d or 'קומו' in t+d or ch.lower().startswith('one'):
+                  print(ch, st, p.get('stop'), '|', t, '|', d[:160])
+          PY
