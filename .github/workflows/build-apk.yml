@@ -168,10 +168,14 @@ jobs:
             CHANGES=$(git log --no-merges --pretty='• %s' -n 5)
           fi
           printf '%s\n' "$CHANGES" > release-notes.md
+          # Fixed-name copy so this link always gets the newest build (for the TV "Downloader" app):
+          # https://github.com/bogoch/Lumina-IPTV/releases/latest/download/LuminaTV.apk
+          # The versioned APK stays first, and the in-app updater reads the build number from the tag.
+          cp "$APK" LuminaTV.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --clobber
+            gh release upload "$TAG" "$APK" LuminaTV.apk --clobber
           else
-            gh release create "$TAG" "$APK" \
+            gh release create "$TAG" "$APK" LuminaTV.apk \
               --title "$TITLE" \
               --notes-file release-notes.md \
               --target "$GITHUB_SHA" \
