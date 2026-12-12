@@ -481,7 +481,7 @@ fun FootballCenterDialog(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().luminaInteractive(shape = RoundedCornerShape(12.dp), tvScale = 1f, onClick = { onSetAntiSpoilerMode(!antiSpoilerMode) }),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -500,7 +500,7 @@ fun FootballCenterDialog(
                                         }
                                         Switch(
                                             checked = antiSpoilerMode,
-                                            onCheckedChange = onSetAntiSpoilerMode,
+                                            onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = PlatinumText,
                                                 checkedTrackColor = PitchEmerald
@@ -509,7 +509,7 @@ fun FootballCenterDialog(
                                     }
 
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().luminaInteractive(shape = RoundedCornerShape(12.dp), tvScale = 1f, onClick = { onSetPreferIsraeliStreams(!preferIsraeliStreams) }),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -528,7 +528,7 @@ fun FootballCenterDialog(
                                         }
                                         Switch(
                                             checked = preferIsraeliStreams,
-                                            onCheckedChange = onSetPreferIsraeliStreams,
+                                            onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = PlatinumText,
                                                 checkedTrackColor = ElectricSapphire

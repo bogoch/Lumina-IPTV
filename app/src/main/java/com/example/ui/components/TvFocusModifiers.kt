@@ -29,6 +29,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.ui.theme.FocusGlowRing
 import com.example.ui.theme.TvFocusOverlay
@@ -166,6 +167,7 @@ internal class DpadPressState {
  * "focused" layer, which by default is ~10% and almost invisible from the couch.
  * On TV this makes that layer a clear white highlight, so every Material control
  * matches the luminaInteractive focus look without touching each call site.
+ * Also bumps the smallest text styles on TV for reading from across the room.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @androidx.compose.runtime.Composable
@@ -186,8 +188,24 @@ fun ProvideTvFocusIndication(isTv: Boolean, content: @androidx.compose.runtime.C
             )
         )
     }
-    androidx.compose.runtime.CompositionLocalProvider(
-        androidx.compose.material3.LocalRippleConfiguration provides config,
-        content = content
-    )
+    // The smallest text styles were sized for a phone held at arm's length; from the couch
+    // they are unreadable, so on TV they get a little bigger.
+    val base = androidx.compose.material3.MaterialTheme.typography
+    val tvTypography = remember(base) {
+        base.copy(
+            labelSmall = base.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+            labelMedium = base.labelMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+            bodySmall = base.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp)
+        )
+    }
+    androidx.compose.material3.MaterialTheme(
+        colorScheme = androidx.compose.material3.MaterialTheme.colorScheme,
+        shapes = androidx.compose.material3.MaterialTheme.shapes,
+        typography = tvTypography
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalRippleConfiguration provides config,
+            content = content
+        )
+    }
 }
