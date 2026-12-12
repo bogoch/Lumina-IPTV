@@ -9,6 +9,8 @@ import java.util.Locale
  */
 object TeamNames {
 
+    private val whitespaceRegex = Regex("\\s+")
+
     /** One club: English keys (normalised, matched as whole words) and Hebrew names, canonical first. */
     data class Entry(val englishKeys: List<String>, val hebrew: List<String>)
 
@@ -199,7 +201,7 @@ object TeamNames {
                 else -> sb.append(' ')
             }
         }
-        return sb.toString().replace(Regex("\\s+"), " ").trim()
+        return sb.toString().replace(whitespaceRegex, " ").trim()
     }
 
     /** True when [term] appears in [normalizedText] as whole words, allowing a Hebrew prefix letter. */

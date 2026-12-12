@@ -27,6 +27,8 @@ data class SportsHubData(
  */
 object SportsMatchDetector {
 
+    private val sportsCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
     private val sportsChannelKeywords = listOf(
         "ספורט", "sport", "כדורגל", "football", "soccer", "futbol", "fussball", "calcio",
         "sport 1", "sport 2", "sport 3", "sport 4", "sport 5", "5plus", "5 plus", "5live",
@@ -57,7 +59,17 @@ object SportsMatchDetector {
         RegexOption.IGNORE_CASE
     )
 
+    /** Memoized per name + category: asked for every channel on each hub rebuild and fixture lookup. */
     fun isSportsChannel(channel: CachedChannelEntity): Boolean {
+        val key = channel.name + '\u0001' + channel.categoryName
+        sportsCache[key]?.let { return it }
+        val result = computeIsSportsChannel(channel)
+        if (sportsCache.size >= IsraeliChannelDictionary.MAX_CACHE_ENTRIES) sportsCache.clear()
+        sportsCache[key] = result
+        return result
+    }
+
+    private fun computeIsSportsChannel(channel: CachedChannelEntity): Boolean {
         val haystack = "${channel.name} ${channel.categoryName}".lowercase()
         if (sportsChannelKeywords.any { kw -> haystack.contains(kw) }) return true
         // Israeli sports channels the keywords miss, e.g. "IL: ONE" or "וואן" (La Liga, Serie A).

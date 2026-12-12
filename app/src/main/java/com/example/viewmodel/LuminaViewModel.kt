@@ -889,24 +889,30 @@ class LuminaViewModel(
                     launch {
                         delay(2500L)
                         if (!_syncProgress.value.isSyncing && prefsRepo.autoIsraeliEpg.first()) {
-                            val nowMs = System.currentTimeMillis()
-                            val currentMap = epgByChannelId.value
-                            val activeStreamIds = chs.asSequence()
-                                .filter { ch -> currentMap[ch.streamId]?.any { it.endTimeMs > nowMs } == true }
-                                .map { it.streamId }
-                                .toSet()
-                            val hasLegacyNonStreamIdCache = currentMap.isNotEmpty() && activeStreamIds.isEmpty()
                             val needsParserUpgrade = prefsRepo.epgParserVersion.first() < CURRENT_EPG_PARSER_VERSION
-                            val hasMissingCharlton = chs.any { ch ->
-                                IsraeliChannelDictionary.isCharltonSportChannel(ch.name, ch.categoryName) &&
-                                    ch.streamId !in activeStreamIds
+                            val currentMap = epgByChannelId.value
+                            // Scanning every channel (14k+ on big providers) on the main thread froze
+                            // weak TV sticks (ANR in isCharltonSportChannel), so this runs on Default.
+                            val (activeStreamIds, hasMissingCharlton) = withContext(Dispatchers.Default) {
+                                val nowMs = System.currentTimeMillis()
+                                val active = chs.asSequence()
+                                    .filter { ch -> currentMap[ch.streamId]?.any { it.endTimeMs > nowMs } == true }
+                                    .map { it.streamId }
+                                    .toSet()
+                                active to chs.any { ch ->
+                                    ch.streamId !in active &&
+                                        IsraeliChannelDictionary.isCharltonSportChannel(ch.name, ch.categoryName)
+                                }
                             }
+                            val hasLegacyNonStreamIdCache = currentMap.isNotEmpty() && activeStreamIds.isEmpty()
                             if (hasLegacyNonStreamIdCache || needsParserUpgrade) {
                                 // Upgrade legacy/Eurosport-polluted cache to clean v2.6 EPG once automatically
                                 refreshEpg()
                             } else if (activeStreamIds.size < 12 || hasMissingCharlton) {
                                 runCatching {
-                                    catalogRepo.enrichIsraeliEpgQuick(pl.id, chs, activeStreamIds)
+                                    withContext(Dispatchers.Default) {
+                                        catalogRepo.enrichIsraeliEpgQuick(pl.id, chs, activeStreamIds)
+                                    }
                                 }
                             }
                         }
@@ -1459,13 +1465,15 @@ class LuminaViewModel(
             val includeIsraeli = prefsRepo.autoIsraeliEpg.first()
             val channelsForEpg = rawLiveChannels.value.ifEmpty { liveChannels.value }
             val res = CatalogSync.tryExclusive {
-                catalogRepo.refreshEpgOnly(
-                    profile = target,
-                    channels = channelsForEpg,
-                    extraEpgUrl = backupEpgUrl,
-                    includeIsraeliEpg = includeIsraeli
-                ) { progress ->
-                    _syncProgress.value = progress
+                withContext(Dispatchers.Default) {
+                    catalogRepo.refreshEpgOnly(
+                        profile = target,
+                        channels = channelsForEpg,
+                        extraEpgUrl = backupEpgUrl,
+                        includeIsraeliEpg = includeIsraeli
+                    ) { progress ->
+                        _syncProgress.value = progress
+                    }
                 }
             }
             if (res == null) {
@@ -1660,7 +1668,7 @@ class LuminaViewModel(
             all
         } else {
             val allById = all.associateBy { it.streamId }
-            ctx.mapNotNull { allById[it.streamId] }.ifEmpty { all }
+            ctx.mapNotNull { allById[it.streamId] }.distinctBy { it.uid }.ifEmpty { all }
         }
     }
         .flowOn(Dispatchers.Default)
@@ -2155,7 +2163,7 @@ class LuminaViewModel(
                     .toList()
             }
             if (prioritized.isEmpty()) return@launch
-            val fetched = runCatching { catalogRepo.fetchShortEpgBatch(pl, prioritized) }
+            val fetched = runCatching { withContext(Dispatchers.Default) { catalogRepo.fetchShortEpgBatch(pl, prioritized) } }
                 .getOrDefault(emptyMap())
             if (fetched.isNotEmpty()) {
                 _shortEpgByKey.value = _shortEpgByKey.value + fetched
@@ -2340,17 +2348,23 @@ class LuminaViewModel(
         resolution: MatchStreamResolution
     ) {
         _pendingStreamPicker.value = null
-        // "Switch source" offers only channels the guide confirms plus other feeds of this channel,
-        // not every sports channel from the picker.
-        val backupCandidates = MatchStreamMatcher.backupsForChosenStream(resolution, channel, liveChannels.value)
-        _matchBackupChannels.value = backupCandidates
-        _activeMatchFixture.value = fixture
-        // Picked from the list without guide confirmation: let the stats screen switch to the
-        // match the channel's guide actually shows.
-        activeMatchAutoDetected = !MatchStreamMatcher.isConfirmedStream(resolution, channel)
-        activeMatchChannelIds = (backupCandidates.map { it.streamId } + channel.streamId).toSet()
-        playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
-        loadMatchDetails(fixture, fromStatsScreen = false)
+        val allChannels = liveChannels.value
+        safeScope.launch {
+            // "Switch source" offers only channels the guide confirms plus other feeds of this channel,
+            // not every sports channel from the picker. Off the main thread: it compares against
+            // every channel in the catalog.
+            val backupCandidates = withContext(Dispatchers.Default) {
+                MatchStreamMatcher.backupsForChosenStream(resolution, channel, allChannels)
+            }
+            _matchBackupChannels.value = backupCandidates
+            _activeMatchFixture.value = fixture
+            // Picked from the list without guide confirmation: let the stats screen switch to the
+            // match the channel's guide actually shows.
+            activeMatchAutoDetected = !MatchStreamMatcher.isConfirmedStream(resolution, channel)
+            activeMatchChannelIds = (backupCandidates.map { it.streamId } + channel.streamId).toSet()
+            playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
+            loadMatchDetails(fixture, fromStatsScreen = false)
+        }
     }
 
     fun switchToBackupChannel(channel: CachedChannelEntity) {

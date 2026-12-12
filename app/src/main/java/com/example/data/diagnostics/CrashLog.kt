@@ -136,8 +136,9 @@ object CrashLog {
 
     /** The "main" thread block of an ANR trace file: the part that says what blocked the screen. */
     internal fun mainThreadOfAnr(trace: String): String {
-        val start = trace.indexOf("\"main\"")
-        if (start < 0) return trace.take(4_000)
+        // The thread header starts a line ("main" prio=5 tid=1 ...). Every thread also has a
+        // | group="main" line, which must not be mistaken for it.
+        val start = mainThreadHeader.find(trace)?.range?.first ?: return trace.take(4_000)
         val end = trace.indexOf("\n\n", start).let { if (it < 0) trace.length else it }
         return trace.substring(start, end).lines().take(60).joinToString("\n")
     }
@@ -160,6 +161,8 @@ object CrashLog {
         }
         return redact(sb.toString()).take(MAX_REPORT_CHARS)
     }
+
+    private val mainThreadHeader = Regex("(?m)^\"main\" ")
 
     private val streamCredentials = Regex("(/(?:live|movie|series|timeshift)/)[^/\\s]+/[^/\\s]+/")
     private val credentialParams = Regex("((?:username|password)=)[^&\\s]+", RegexOption.IGNORE_CASE)
