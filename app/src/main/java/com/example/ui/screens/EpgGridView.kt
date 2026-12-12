@@ -186,6 +186,22 @@ fun EpgGridView(
         }
     }
 
+    // TV remote: the timeline moves by translation, not by a scroll container, so focusing
+    // a programme outside the visible window would not bring it into view by itself.
+    fun revealOnTimeline(startDp: Dp, widthDp: Dp) {
+        if (viewportWidthPx <= 0) return
+        val margin = with(density) { 24.dp.toPx() }
+        val start = with(density) { startDp.toPx() }
+        val end = start + with(density) { widthDp.toPx() }
+        val current = scrollOffset.value
+        val target = when {
+            start < current + margin -> start - margin
+            end > current + viewportWidthPx - margin -> minOf(start - margin, end - viewportWidthPx + margin)
+            else -> return
+        }.coerceIn(0f, maxScrollPx)
+        scope.launch { scrollOffset.animateTo(target, animationSpec = tween(durationMillis = 200)) }
+    }
+
     val timelineDragState = rememberDraggableState { delta ->
         val next = (scrollOffset.value - delta).coerceIn(0f, maxScrollPx)
         scope.launch { scrollOffset.snapTo(next) }
@@ -595,9 +611,13 @@ fun EpgGridView(
                                             .width(260.dp)
                                             .fillMaxHeight()
                                             .padding(4.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .luminaInteractive(
+                                                shape = RoundedCornerShape(8.dp),
+                                                tvScale = 1f,
+                                                onFocused = { revealOnTimeline((nowOffsetDp - 12.dp).coerceAtLeast(0.dp), 260.dp) },
+                                                onClick = { onPlayChannel(channel) }
+                                            )
                                             .background(ObsidianSurfaceElevated.copy(alpha = 0.5f))
-                                            .clickable { onPlayChannel(channel) }
                                             .padding(horizontal = 10.dp),
                                         contentAlignment = Alignment.CenterEnd
                                     ) {
@@ -635,7 +655,18 @@ fun EpgGridView(
                                                 .width(blockW)
                                                 .fillMaxHeight()
                                                 .padding(horizontal = 2.dp, vertical = 4.dp)
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .luminaInteractive(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    tvScale = 1f,
+                                                    onFocused = { revealOnTimeline(offsetX, blockW) },
+                                                    onClick = {
+                                                        when {
+                                                            isCatchupAvailable -> onPlayCatchup(channel, prog)
+                                                            isFuture -> onToggleReminder(channel, prog)
+                                                            else -> onPlayChannel(channel)
+                                                        }
+                                                    }
+                                                )
                                                 .background(
                                                     when {
                                                         isNow -> ElectricSapphire.copy(alpha = 0.24f)
@@ -655,13 +686,6 @@ fun EpgGridView(
                                                     },
                                                     shape = RoundedCornerShape(8.dp)
                                                 )
-                                                .clickable {
-                                                    when {
-                                                        isCatchupAvailable -> onPlayCatchup(channel, prog)
-                                                        isFuture -> onToggleReminder(channel, prog)
-                                                        else -> onPlayChannel(channel)
-                                                    }
-                                                }
                                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                                         ) {
                                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

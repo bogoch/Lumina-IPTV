@@ -716,7 +716,6 @@ fun ChannelCard(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
                     .luminaInteractive(shape = CircleShape, onClick = menuAction)
                     .testTag("channel_menu_button_${channel.streamId}"),
                 contentAlignment = Alignment.Center

@@ -94,6 +94,8 @@ fun SearchScreen(
     val hPad = if (isTv) 32.dp else 16.dp
     val posterWidth = if (isTv) 164.dp else 132.dp
     val nowMs = remember(epgResults.size) { System.currentTimeMillis() }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(horizontal = hPad, vertical = 14.dp)) {
@@ -108,6 +110,14 @@ fun SearchScreen(
                 onValueChange = onQueryChange,
                 placeholder = { Text("חפש ערוץ, קבוצה, תוכנית, סרט או סדרה...") },
                 singleLine = true,
+                // TV: the keyboard's search key closes it and moves the remote's focus to the results.
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                    keyboard?.hide()
+                    focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+                }),
                 leadingIcon = {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 },

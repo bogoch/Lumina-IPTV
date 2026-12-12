@@ -90,6 +90,7 @@ import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.DisplayModePreference
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.luminaInteractive
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
@@ -114,7 +115,6 @@ import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
-import com.example.ui.theme.NavFocusFill
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.CatchupDialogState
@@ -332,6 +332,7 @@ fun LuminaAuthenticatedRoot(
     }
 
     CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode) {
+    ProvideTvFocusIndication(effectiveTvMode) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -938,6 +939,7 @@ fun LuminaAuthenticatedRoot(
                 )
             }
         }
+        }
     }
 }
 
@@ -1142,8 +1144,6 @@ internal fun LuminaSideNavigationRail(
                     .luminaInteractive(
                         shape = RoundedCornerShape(14.dp),
                         tvScale = 1f,
-                        focusShadow = false,
-                        focusedBackground = if (selected) Color.Transparent else NavFocusFill,
                         onClick = { onSelectTab(tab) }
                     )
                     .background(
