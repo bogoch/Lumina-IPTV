@@ -74,6 +74,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -327,6 +328,41 @@ class LuminaViewModel(
         }
     }
 
+    /**
+     * Keeps the measured stream qualities (what each stream really played at) in step with the
+     * account, so the TV and the phone share them. Account values fill streams this device has
+     * not measured; this device's measurements are uploaded a little after they change.
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun startStreamQualitySync() {
+        if (currentUserId.isBlank()) return
+        safeScope.launch {
+            playlists.collect { list ->
+                list.forEach { pl ->
+                    com.example.data.local.StreamQualityMemory.mergeFromAccount(pl.id, pl.cloudStreamQualities)
+                }
+            }
+        }
+        safeScope.launch {
+            combine(com.example.data.local.StreamQualityMemory.all, playlists) { entries, list -> entries to list }
+                .debounce(20_000L)
+                .collect { (entries, list) ->
+                    list.forEach { pl ->
+                        val local = com.example.data.local.StreamQualityMemory.forPlaylist(entries, pl.id)
+                        if (local.isEmpty()) return@forEach
+                        val cloud = pl.cloudStreamQualities
+                        // Newest measurement per stream wins, on every device the same way,
+                        // so two devices never keep overwriting each other.
+                        val merged = PlaylistProfile.newestStreamQualities(cloud, local)
+                        // Compare what would be stored (capped), so a full list can't loop writes.
+                        if (PlaylistProfile.encodeStreamQualities(merged) != PlaylistProfile.encodeStreamQualities(cloud)) {
+                            cloudRepo.saveStreamQualities(currentUserId, pl.id, merged)
+                        }
+                    }
+                }
+        }
+    }
+
     /** Keeps the device Highlightly key in step with the account copy (kept in the playlist documents). */
     private fun startHighlightlyKeySync() {
         if (currentUserId.isBlank()) return
@@ -567,7 +603,7 @@ class LuminaViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val hiddenCategories: StateFlow<Set<String>> = activePlaylist
-        .map { it?.hiddenCategories.orEmpty().toSet() }
+        .map { it?.realHiddenCategories.orEmpty().toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
 
     val allCatalogCategories: StateFlow<List<String>> =
@@ -870,6 +906,7 @@ class LuminaViewModel(
 
     init {
         startHighlightlyKeySync()
+        startStreamQualitySync()
 
         // Stagger football fixtures load so cold launch stays instantaneous and responsive
         safeScope.launch {
@@ -1332,7 +1369,9 @@ class LuminaViewModel(
     fun resetCategoryPreferences() {
         val pl = activePlaylist.value ?: return
         val mergedPinned = pl.encodePinnedKeepingSettings(emptyList(), pl.cloudFavoriteOrder)
-        saveCategoryPrefs(pl.id, mergedPinned, emptyList())
+        // Keep the measured stream qualities that ride along in hiddenCategories.
+        val keepTagged = pl.hiddenCategories.filter { it.startsWith(PlaylistProfile.STREAM_QUALITY_PREFIX) }
+        saveCategoryPrefs(pl.id, mergedPinned, keepTagged)
         _statusBanner.value = "כל הקטגוריות אופסו להצגה מלאה."
     }
 
@@ -1342,7 +1381,10 @@ class LuminaViewModel(
         hidden: List<String>
     ) {
         safeScope.launch {
-            val res = cloudRepo.updateCategoryPreferences(currentUserId, playlistId, pinned, hidden)
+            // Real hidden categories first, so the rules' 300-entry cap never cuts one of them
+            // in favour of the stream-quality entries that ride along in the same list.
+            val ordered = hidden.sortedBy { it.startsWith(PlaylistProfile.STREAM_QUALITY_PREFIX) }
+            val res = cloudRepo.updateCategoryPreferences(currentUserId, playlistId, pinned, ordered)
             if (res.isFailure) {
                 _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "שמירת העדפות הקטגוריות נכשלה."
             }

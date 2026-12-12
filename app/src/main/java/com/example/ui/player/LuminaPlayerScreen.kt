@@ -144,6 +144,8 @@ import com.example.data.football.FootballFixture
 import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.FootballMatchDetails
 import com.example.data.iptv.XtreamClient
+import com.example.data.local.MeasuredQuality
+import com.example.data.local.StreamQualityMemory
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.BufferProfile
 import com.example.data.local.CachedChannelEntity
@@ -273,15 +275,19 @@ fun LuminaPlayerScreen(
         }
     }
     var isBuffering by remember { mutableStateOf(true) }
-    var playbackEnded by remember(request.streamUrl) { mutableStateOf(false) }
-    var errorText by remember(request.streamUrl) { mutableStateOf<String?>(null) }
-    var reconnectAttempts by remember(request.streamUrl) { mutableIntStateOf(0) }
-    var isReconnecting by remember(request.streamUrl) { mutableStateOf(false) }
+    // These are written by the player listener, which is created once per player. They must
+    // not be keyed on the stream URL: a keyed state is replaced on every channel change while
+    // the listener keeps writing to the old one, so after the first zap errors, reconnects and
+    // the quality badges silently stopped reaching the screen. The load effect resets them.
+    var playbackEnded by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var reconnectAttempts by remember { mutableIntStateOf(0) }
+    var isReconnecting by remember { mutableStateOf(false) }
     var currentPosMs by remember(request.streamUrl) { mutableLongStateOf(request.startPositionMs) }
-    var durationMs by remember(request.streamUrl) { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var interactionCounter by remember { mutableLongStateOf(0L) }
-    var streamQuality by remember(request.streamUrl) { mutableStateOf(StreamQualityInfo()) }
+    var streamQuality by remember { mutableStateOf(StreamQualityInfo()) }
     var gestureHud by remember { mutableStateOf<GestureHudState>(GestureHudState.None) }
     var gestureTick by remember { mutableLongStateOf(0L) }
     var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
@@ -294,6 +300,8 @@ fun LuminaPlayerScreen(
     val matchStatsButtonFocusRequester = remember { FocusRequester() }
     val channelDrawerButtonFocusRequester = remember { FocusRequester() }
     val scheduleCardFocusRequester = remember { FocusRequester() }
+    val backupButtonFocusRequester = remember { FocusRequester() }
+    val moreButtonFocusRequester = remember { FocusRequester() }
     var hudFocusTarget by remember { mutableStateOf(HudFocusTarget.PLAY_PAUSE) }
     // On TV the controls can show "passively" (after a channel change or when a stream starts):
     // the remote then still acts on the video (up/down keep zapping) until OK moves the focus
@@ -531,6 +539,7 @@ fun LuminaPlayerScreen(
                 var channels = streamQuality.audioChannels
                 var width = streamQuality.width
                 var height = streamQuality.height
+                var codec = streamQuality.codec
                 for (group in tracks.groups) {
                     if (!group.isSelected) continue
                     for (i in 0 until group.length) {
@@ -540,12 +549,13 @@ fun LuminaPlayerScreen(
                             if (fmt.frameRate > 0f) fps = fmt.frameRate
                             if (fmt.width > 0) width = fmt.width
                             if (fmt.height > 0) height = fmt.height
+                            MeasuredQuality.codecName(fmt.sampleMimeType).takeIf { it.isNotBlank() }?.let { codec = it }
                         } else if (group.type == C.TRACK_TYPE_AUDIO) {
                             if (fmt.channelCount > 0) channels = fmt.channelCount
                         }
                     }
                 }
-                streamQuality = StreamQualityInfo(width, height, fps, channels)
+                streamQuality = StreamQualityInfo(width, height, fps, channels, codec)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -604,6 +614,8 @@ fun LuminaPlayerScreen(
         reconnectAttempts = 0
         isBuffering = true
         playbackEnded = false
+        durationMs = 0L
+        streamQuality = StreamQualityInfo()
         val mediaItem = MediaItem.fromUri(request.streamUrl)
         exoPlayer.setMediaItem(mediaItem)
         exoPlayer.prepare()
@@ -615,6 +627,26 @@ fun LuminaPlayerScreen(
             showControls = true
             interactionCounter++
         }
+    }
+
+    // Remember the real picture quality of each live stream you watch, for the channel lists
+    // and the source switcher (only measured values, never guesses from the channel name).
+    // Within one viewing only the best variant counts: adaptive streams start low and can dip
+    // on a slow network for a moment; neither should be saved over the real quality.
+    var bestQualityThisViewing by remember(request.streamUrl) { mutableStateOf<MeasuredQuality?>(null) }
+    LaunchedEffect(streamQuality, request.streamUrl) {
+        val measured = streamQuality.toMeasured()
+        if (!isTrueLive || !measured.isKnown) return@LaunchedEffect
+        val best = bestQualityThisViewing
+        if (best != null && measured.rank <= best.rank) return@LaunchedEffect
+        delay(3000L) // a variant must play steadily for a few seconds to count
+        val stamped = measured.copy(measuredAtMin = MeasuredQuality.nowMin())
+        bestQualityThisViewing = stamped
+        StreamQualityMemory.record(
+            context,
+            StreamQualityMemory.key(request.playlistId, request.itemKey),
+            stamped
+        )
     }
 
     // Periodic UI progress update & cloud progress sync for VOD/Episodes
@@ -697,9 +729,11 @@ fun LuminaPlayerScreen(
         showBackupDialog,
         showTracksDialog,
         showSleepTimerDialog,
+        showAudioSyncDialog,
         interactionCounter
     ) {
         if (showControls &&
+            !showAudioSyncDialog &&
             !showChannelDrawer &&
             !showMatchStatsDrawer &&
             !showScheduleDialog &&
@@ -719,9 +753,14 @@ fun LuminaPlayerScreen(
     // controls become active, focus goes straight to a button (play/pause, or the button that
     // opened the drawer that just closed). Otherwise focus goes back to the root at once: if the
     // focused button just disappears, focus is lost and the next press on the remote does nothing.
+    // Menus and dialogs are drawn inside the player (a dialog window over the video made it
+    // flicker on the TV box), so while one is open it owns the remote and the controls step
+    // aside: otherwise the arrows could wander from the menu onto the buttons behind it.
+    val isMenuOpen = showMoreMenu || showBackupDialog || showTracksDialog || showSleepTimerDialog ||
+        showAudioSyncDialog || (showScheduleDialog && isTrueLive)
     val isHudVisible = showControls && !isAudioOnlyMode && !showChannelDrawer && !showMatchStatsDrawer &&
-        !showScheduleDialog && !isLocked && !isInPipMode
-    val isDrawerOpen = (showChannelDrawer || showMatchStatsDrawer) && !isLocked && !isInPipMode
+        !showScheduleDialog && !isMenuOpen && !isLocked && !isInPipMode
+    val isDrawerOpen = (showChannelDrawer || showMatchStatsDrawer || isMenuOpen) && !isLocked && !isInPipMode
     val hudHoldsFocus = isHudVisible && (hudInteractive || !isTv)
 
     LaunchedEffect(showControls) {
@@ -736,6 +775,8 @@ fun LuminaPlayerScreen(
                 HudFocusTarget.MATCH_STATS -> matchStatsButtonFocusRequester
                 HudFocusTarget.CHANNEL_DRAWER -> channelDrawerButtonFocusRequester
                 HudFocusTarget.SCHEDULE -> scheduleCardFocusRequester
+                HudFocusTarget.BACKUP -> backupButtonFocusRequester
+                HudFocusTarget.MORE -> moreButtonFocusRequester
             }
             hudFocusTarget = HudFocusTarget.PLAY_PAUSE
             if (runCatching { wanted.requestFocus() }.isFailure) {
@@ -815,6 +856,9 @@ fun LuminaPlayerScreen(
                     return@onPreviewKeyEvent true
                 }
                 interactionCounter++
+                // A menu is open inside the player: every key is the menu's (no channel digits,
+                // CH+/- or media keys acting on the video behind it).
+                if (isMenuOpen) return@onPreviewKeyEvent false
                 val typedDigit: String? = when (keyEvent.key) {
                     Key.Zero, Key.NumPad0 -> "0"
                     Key.One, Key.NumPad1 -> "1"
@@ -1519,7 +1563,7 @@ fun LuminaPlayerScreen(
 
         // Auto-Hiding Cinema Glass HUD (completely hidden in PiP or Audio-Only Mode)
         AnimatedVisibility(
-            visible = showControls && !isAudioOnlyMode && !showChannelDrawer && !showMatchStatsDrawer && !showScheduleDialog && !isLocked && !isInPipMode,
+            visible = isHudVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -1612,9 +1656,12 @@ fun LuminaPlayerScreen(
                                 tint = CinemaGold,
                                 onClick = {
                                     interactionCounter++
+                                    hudFocusTarget = HudFocusTarget.BACKUP
+                                    hudInteractive = true
                                     showBackupDialog = true
                                 },
-                                testTag = "player_backup_stream_button"
+                                testTag = "player_backup_stream_button",
+                                focusRequester = backupButtonFocusRequester
                             )
                         }
 
@@ -1667,9 +1714,12 @@ fun LuminaPlayerScreen(
                             contentDescription = "עוד אפשרויות נגן",
                             onClick = {
                                 interactionCounter++
+                                hudFocusTarget = HudFocusTarget.MORE
+                                hudInteractive = true
                                 showMoreMenu = true
                             },
-                            testTag = "player_more_options_button"
+                            testTag = "player_more_options_button",
+                            focusRequester = moreButtonFocusRequester
                         )
                     }
 
@@ -2148,7 +2198,10 @@ fun LuminaPlayerScreen(
             val activeChannel = remember(allLiveChannels, request.itemKey) {
                 allLiveChannels.firstOrNull { it.streamId == request.itemKey }
             }
-            if (activeChannel != null) {
+            if (activeChannel == null) {
+                // Nothing to show for this stream: don't leave an invisible menu holding the remote.
+                LaunchedEffect(Unit) { showScheduleDialog = false }
+            } else {
                 ChannelScheduleDialog(
                     channel = activeChannel,
                     programs = channelSchedulePrograms,
@@ -2159,7 +2212,8 @@ fun LuminaPlayerScreen(
                         onPlayCatchupProgram(prog)
                     },
                     onToggleReminder = onToggleProgramReminder,
-                    onDismiss = { showScheduleDialog = false }
+                    onDismiss = { showScheduleDialog = false },
+                    inline = true
                 )
             }
         }
@@ -2220,8 +2274,14 @@ fun LuminaPlayerScreen(
             PlayerBackupStreamDialog(
                 currentChannelTitle = request.title,
                 backupChannels = backupChannels,
-                onSelectBackup = onSwitchBackupChannel,
-                onDismiss = { showBackupDialog = false }
+                onSelectBackup = { ch ->
+                    // A new source was picked: back to the video, not to the controls.
+                    hudInteractive = false
+                    hudFocusTarget = HudFocusTarget.PLAY_PAUSE
+                    onSwitchBackupChannel(ch)
+                },
+                onDismiss = { showBackupDialog = false },
+                currentQualityLabel = streamQuality.toMeasured().takeIf { it.isKnown }?.fullLabel
             )
         }
 

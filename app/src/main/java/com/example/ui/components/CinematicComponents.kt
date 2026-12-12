@@ -619,6 +619,7 @@ fun ChannelCard(
                         modifier = Modifier.size(14.dp)
                     )
                 }
+                StreamQualityChip(channel)
                 // Up next, on the far side of the first line to keep rows two lines tall.
                 Text(
                     text = if (nextProg != null && currentProg != null) {

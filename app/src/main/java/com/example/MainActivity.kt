@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LowMemoryImageLoader.installIfNeeded(this)
+        com.example.data.local.StreamQualityMemory.attach(applicationContext)
         pendingCrashReport = CrashLog.takePendingReport(this)
         // Alarms are cleared by a force-stop or a reboot; restore saved reminders.
         lifecycleScope.launch { runCatching { MatchReminderManager.rescheduleAll(applicationContext) } }

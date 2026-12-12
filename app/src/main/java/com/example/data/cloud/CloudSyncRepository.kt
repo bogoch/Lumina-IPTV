@@ -197,6 +197,50 @@ class CloudSyncRepository(
         }
     }
 
+    /**
+     * Saves measured stream qualities into one playlist document, as tagged entries of
+     * hiddenCategories. Reads the document first so the user's real hidden categories are kept,
+     * and writes only hiddenCategories and updatedAt, which the deployed rules allow.
+     */
+    suspend fun saveStreamQualities(
+        userId: String,
+        playlistId: String,
+        byStreamId: Map<String, com.example.data.local.MeasuredQuality>
+    ): Result<Unit> {
+        val path = "users/$userId/playlists/$playlistId"
+        return try {
+            val uid = requireUserId(userId)
+            val docRef = userDoc(uid).collection("playlists").document(playlistId)
+            // A transaction, so a category hidden at the same moment is not lost.
+            db.runTransaction { tx ->
+                val doc = tx.get(docRef)
+                if (doc.exists()) {
+                    val hidden = (doc.get("hiddenCategories") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    val updated = PlaylistProfile.withStreamQualities(
+                        hidden,
+                        PlaylistProfile.newestStreamQualities(PlaylistProfile.decodeStreamQualities(hidden), byStreamId)
+                    )
+                    if (updated != hidden) {
+                        tx.update(
+                            docRef,
+                            mapOf(
+                                "hiddenCategories" to updated,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun savePlaylist(
         userId: String,
         profile: PlaylistProfile,
