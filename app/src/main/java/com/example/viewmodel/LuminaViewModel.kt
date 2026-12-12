@@ -24,6 +24,7 @@ import com.example.data.football.FixtureWatchTargets
 import com.example.data.football.MatchStreamResolution
 import com.example.data.iptv.ChannelNameCleaner
 import com.example.data.iptv.IptvCatalogRepository
+import com.example.data.iptv.MemoryBudget
 import com.example.data.iptv.IsraeliChannelDictionary
 import com.example.data.iptv.MatchReminderManager
 import com.example.data.iptv.SeriesDetails
@@ -61,6 +62,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -229,6 +231,13 @@ class LuminaViewModel(
 
     val autoIsraeliEpgPref: StateFlow<Boolean> = prefsRepo.autoIsraeliEpg
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    /** A weak device (small app heap), where "live TV only" is suggested in settings. */
+    val isLowMemoryDevice: Boolean get() = catalogRepo.memoryBudget == MemoryBudget.LOW
+
+    /** "Live TV only" on this device: movies and series are not loaded, kept or shown. */
+    val liveOnlyModePref: StateFlow<Boolean> = prefsRepo.liveOnlyMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
 
     val liveChannelGridModePref: StateFlow<Boolean> = prefsRepo.liveChannelGridMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
@@ -460,39 +469,57 @@ class LuminaViewModel(
 
     // --- LOCAL ROOM CACHE STREAMS SCOPED TO ACTIVE PLAYLIST ---
 
-    private val rawLiveChannels: StateFlow<List<CachedChannelEntity>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeChannels(pl.id)
+    /**
+     * Only the active playlist's id. The cloud profile changes often (sync time, favourite order,
+     * pinned categories), and keying the Room queries on the whole profile re-read every channel,
+     * movie and series into memory on each of those changes.
+     */
+    private val activePlaylistId: Flow<String?> = activePlaylist
+        .map { it?.id }
+        .distinctUntilChanged()
+
+    /**
+     * The playlist whose movies and series should be read, or null in live-only mode. Built on the
+     * DataStore flow (not [liveOnlyModePref], which starts as false) so a weak device never loads the
+     * full movie/series lists for even a moment while the setting is being read.
+     */
+    private val vodPlaylistId: Flow<String?> =
+        combine(activePlaylistId, prefsRepo.liveOnlyMode) { id, liveOnly -> if (liveOnly) null else id }
+            .distinctUntilChanged()
+
+    private val rawLiveChannels: StateFlow<List<CachedChannelEntity>> = activePlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeChannels(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawLiveCategories: StateFlow<List<String>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeChannelCategories(pl.id)
+    private val rawLiveCategories: StateFlow<List<String>> = activePlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeChannelCategories(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawVodMovies: StateFlow<List<CachedVodEntity>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeVod(pl.id)
+    private val rawVodMovies: StateFlow<List<CachedVodEntity>> = vodPlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeVod(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawVodCategories: StateFlow<List<String>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeVodCategories(pl.id)
+    private val rawVodCategories: StateFlow<List<String>> = vodPlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeVodCategories(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawSeriesList: StateFlow<List<CachedSeriesEntity>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeSeries(pl.id)
+    private val rawSeriesList: StateFlow<List<CachedSeriesEntity>> = vodPlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeSeries(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawSeriesCategories: StateFlow<List<String>> = activePlaylist
-        .flatMapLatest { pl ->
-            if (pl == null) flowOf(emptyList()) else catalogRepo.observeSeriesCategories(pl.id)
+    private val rawSeriesCategories: StateFlow<List<String>> = vodPlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else catalogRepo.observeSeriesCategories(id)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -760,21 +787,21 @@ class LuminaViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val searchVodResults: StateFlow<List<CachedVodEntity>> =
-        combine(activePlaylist, _searchQuery, hiddenCategories) { pl, q, hidden ->
-            Triple(pl, q.trim(), hidden)
-        }.flatMapLatest { (pl, q, hidden) ->
-            if (pl == null || q.length < 2) flowOf(emptyList())
-            else catalogRepo.searchVod(pl.id, q).map { list -> list.filter { it.categoryName !in hidden } }
+        combine(vodPlaylistId, _searchQuery, hiddenCategories) { id, q, hidden ->
+            Triple(id, q.trim(), hidden)
+        }.flatMapLatest { (id, q, hidden) ->
+            if (id == null || q.length < 2) flowOf(emptyList())
+            else catalogRepo.searchVod(id, q).map { list -> list.filter { it.categoryName !in hidden } }
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val searchSeriesResults: StateFlow<List<CachedSeriesEntity>> =
-        combine(activePlaylist, _searchQuery, hiddenCategories) { pl, q, hidden ->
-            Triple(pl, q.trim(), hidden)
-        }.flatMapLatest { (pl, q, hidden) ->
-            if (pl == null || q.length < 2) flowOf(emptyList())
-            else catalogRepo.searchSeries(pl.id, q).map { list -> list.filter { it.categoryName !in hidden } }
+        combine(vodPlaylistId, _searchQuery, hiddenCategories) { id, q, hidden ->
+            Triple(id, q.trim(), hidden)
+        }.flatMapLatest { (id, q, hidden) ->
+            if (id == null || q.length < 2) flowOf(emptyList())
+            else catalogRepo.searchSeries(id, q).map { list -> list.filter { it.categoryName !in hidden } }
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -995,6 +1022,30 @@ class LuminaViewModel(
             prefsRepo.setAutoIsraeliEpg(enabled)
             if (enabled && activePlaylist.value != null && !_syncProgress.value.isSyncing) {
                 refreshEpg()
+            }
+        }
+    }
+
+    /**
+     * Turning "live TV only" on deletes the cached movies and series right away (frees memory and
+     * storage); turning it off runs a full sync so they come back.
+     */
+    fun setLiveOnlyMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setLiveOnlyMode(enabled)
+            val pl = activePlaylist.value ?: return@launch
+            if (enabled) {
+                // A sync already running read the old setting and may write movies back when it ends,
+                // so clear only after it, under the same lock.
+                try {
+                    CatalogSync.runAfterSync { catalogRepo.clearVodAndSeries(pl.id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not clear movies/series", e)
+                }
+            } else if (!_syncProgress.value.isSyncing) {
+                syncProvider(pl)
             }
         }
     }

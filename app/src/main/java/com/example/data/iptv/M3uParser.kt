@@ -26,7 +26,7 @@ class M3uParser(
 ) {
     private val attrRegex = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
 
-    suspend fun parseFromUrl(playlistId: String, m3uUrl: String): M3uParseResult =
+    suspend fun parseFromUrl(playlistId: String, m3uUrl: String, liveOnly: Boolean = false): M3uParseResult =
         withContext(Dispatchers.IO) {
             val normalized = XtreamClient.normalizeServerUrl(m3uUrl)
             val request = Request.Builder().url(normalized).get().build()
@@ -36,21 +36,23 @@ class M3uParser(
                 }
                 val stream = response.body?.byteStream()
                     ?: throw IOException("קובץ ה-M3U שהתקבל ריק.")
-                parseInputStream(playlistId, stream)
+                parseInputStream(playlistId, stream, liveOnly)
             }
         }
 
     suspend fun parseFromContentUri(
         context: Context,
         playlistId: String,
-        uri: Uri
+        uri: Uri,
+        liveOnly: Boolean = false
     ): M3uParseResult = withContext(Dispatchers.IO) {
         val stream = context.contentResolver.openInputStream(uri)
             ?: throw IOException("לא ניתן לפתוח את קובץ ה-M3U שנבחר.")
-        stream.use { parseInputStream(playlistId, it) }
+        stream.use { parseInputStream(playlistId, it, liveOnly) }
     }
 
-    fun parseInputStream(playlistId: String, inputStream: InputStream): M3uParseResult {
+    /** With [liveOnly], movie and series entries are skipped instead of kept in memory. */
+    fun parseInputStream(playlistId: String, inputStream: InputStream, liveOnly: Boolean = false): M3uParseResult {
         val channels = mutableListOf<CachedChannelEntity>()
         val vod = mutableListOf<CachedVodEntity>()
         val series = mutableListOf<CachedSeriesEntity>()
@@ -116,6 +118,7 @@ class M3uParser(
 
                 val itemKey = "m3u_$index"
                 when {
+                    liveOnly && (isSeries || isMovie) -> Unit
                     isSeries -> {
                         series.add(
                             CachedSeriesEntity(
