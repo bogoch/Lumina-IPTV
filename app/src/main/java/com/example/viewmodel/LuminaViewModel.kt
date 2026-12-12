@@ -181,6 +181,7 @@ class LuminaViewModel(
     companion object {
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
+        private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
         private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
         private const val CURRENT_EPG_PARSER_VERSION = 2
@@ -692,41 +693,44 @@ class LuminaViewModel(
         }
     }
 
+    // Keyed on the playlist id, not the whole cloud profile: the profile changes on every favourite
+    // reorder and every stream-quality sync (seconds after a channel starts), and each change used
+    // to re-read the whole guide and regroup it while the player was starting.
     val epgPrograms: StateFlow<List<CachedEpgEntity>> =
-        combine(activePlaylist, epgTimeOffsetMinutesPref, epgWindowTicker) { pl, offsetMin, _ -> pl to offsetMin }
-            .flatMapLatest { (pl, offsetMin) ->
-                if (pl == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(pl.id, offsetMin)
+        combine(activePlaylistId, epgTimeOffsetMinutesPref, epgWindowTicker) { id, offsetMin, _ -> id to offsetMin }
+            .flatMapLatest { (id, offsetMin) ->
+                if (id == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(id, offsetMin)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val epgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
-        combine(epgPrograms, _shortEpgByKey, epgTimeOffsetMinutesPref) { programs, shortEpg, offsetMin ->
-            val offsetMs = offsetMin * 60_000L
-            fun shift(list: List<CachedEpgEntity>): List<CachedEpgEntity> =
-                if (offsetMs == 0L) list
-                else list.map {
-                    it.copy(
-                        startTimeMs = it.startTimeMs + offsetMs,
-                        endTimeMs = it.endTimeMs + offsetMs
-                    )
-                }
-
-            val grouped = shift(programs)
-                .groupBy { it.channelEpgId }
-                .mapValues { (_, list) -> list.sortedBy { it.startTimeMs } }
-                .toMutableMap()
-            shortEpg.forEach { (key, list) ->
-                if (grouped[key].isNullOrEmpty() && list.isNotEmpty()) {
-                    grouped[key] = shift(list).sortedBy { it.startTimeMs }
-                }
-            }
-            grouped.toMap()
+    /**
+     * The downloaded guide (XMLTV / provider EPG) grouped per channel. Rebuilt only when the guide
+     * itself or the time offset changes, not when one channel's short guide arrives.
+     */
+    private val baseEpgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
+        combine(epgPrograms, epgTimeOffsetMinutesPref) { programs, offsetMin ->
+            EpgMaps.group(programs, offsetMin * 60_000L)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
+    /**
+     * The guide plus the short guides fetched for channels that had none (fetched when such a
+     * channel is opened). Before, every such channel change regrouped the whole guide (tens of
+     * thousands of programmes) and re-ran the sports hub over every channel while the player was
+     * starting. Now a short guide only adds its own channel, and nothing changes when it adds nothing.
+     */
+    val epgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
+        combine(baseEpgByChannelId, _shortEpgByKey, epgTimeOffsetMinutesPref) { base, shortEpg, offsetMin ->
+            EpgMaps.withShortGuides(base, shortEpg, offsetMin * 60_000L)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
+
+    // The heavy all-channel views below read the downloaded guide only, so opening a channel (which
+    // may fetch that channel's short guide) does not make them rescan every channel.
     val epgMatchedChannelCount: StateFlow<Int> =
-        combine(liveChannels, epgByChannelId) { channels, epgMap ->
+        combine(liveChannels, baseEpgByChannelId) { channels, epgMap ->
             if (channels.isEmpty() || epgMap.isEmpty()) 0
             else channels.count { ch ->
                 !epgMap[ch.streamId].isNullOrEmpty() ||
@@ -737,7 +741,7 @@ class LuminaViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
 
     val sportsHubData: StateFlow<SportsHubData> =
-        combine(liveChannels, epgByChannelId) { channels, epgMap ->
+        combine(liveChannels, baseEpgByChannelId) { channels, epgMap ->
             SportsMatchDetector.buildHub(channels, epgMap)
         }
             .flowOn(Dispatchers.Default)
@@ -748,7 +752,7 @@ class LuminaViewModel(
      * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(_footballFixtures, sportsHubData, epgByChannelId) { fixtures, hub, epgMap ->
+        combine(_footballFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
             if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
                 emptyMap()
             } else {
@@ -2353,17 +2357,20 @@ class LuminaViewModel(
                 _statusBanner.value = "הקטלוג עדיין נטען — נסה שוב בעוד רגע."
                 return@launch
             }
-            val resolution = withContext(Dispatchers.Default) {
-                runCatching {
-                    MatchStreamMatcher.resolveStreamsForFixture(
-                        fixture = fixture,
-                        channels = allChannels,
-                        epgByChannelId = epgByChannelId.value,
-                        favoriteKeys = favoriteKeys.value,
-                        preferIsraeliStreams = preferIsraeliStreamsPref.value
-                    )
-                }.getOrNull()
+            // On a big catalog and a weak TV stick the lookup can take a moment: say so, instead of
+            // a screen that seems to ignore the press. Quick lookups show nothing.
+            val searchingNotice = launch {
+                delay(400L)
+                if (_statusBanner.value == null) _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
             }
+            // Usually already looked up while the football hub was open (see prefetchHubWatchTargets),
+            // so the player opens at once. Stop looking up other matches: this one comes first.
+            watchPrefetchJob?.cancel()
+            val stamp = currentWatchLookupStamp()
+            val resolution = watchResolutionForPress(fixture, stamp)
+            searchingNotice.cancel()
+            // Found (or not): take the notice down, the player or the picker opens now.
+            if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
             if (resolution == null) {
                 _statusBanner.value = "לא ניתן היה לאתר ערוץ שידור כרגע."
                 return@launch
@@ -2433,7 +2440,17 @@ class LuminaViewModel(
      * appear late; now each match is looked up once (and the drawer's other matches ahead of time).
      */
     private data class WatchLookupStamp(val channels: Int, val epg: Int, val favorites: Int, val preferIsraeli: Boolean)
-    private class CachedWatchLookup(val stamp: WatchLookupStamp, val atMs: Long, val resolution: MatchStreamResolution?)
+    private class CachedWatchLookup(
+        val stamp: WatchLookupStamp,
+        val atMs: Long,
+        val resolution: MatchStreamResolution?,
+        /** The match's live state at lookup time: a result from before kickoff is redone after it. */
+        val wasLive: Boolean
+    )
+    /** Lookups running right now, so a press waits for a background lookup of the same match instead of repeating it. */
+    private val inFlightWatchLookups =
+        java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<MatchStreamResolution?>>()
+    private var watchPrefetchIsHub = false
     private val watchLookupCache = java.util.concurrent.ConcurrentHashMap<String, CachedWatchLookup>()
     private var watchPrefetchJob: Job? = null
     private var watchTargetEventId: String? = null
@@ -2446,26 +2463,55 @@ class LuminaViewModel(
     )
 
     private fun cachedWatchLookup(fixture: FootballFixture, stamp: WatchLookupStamp, nowMs: Long): CachedWatchLookup? =
-        watchLookupCache[fixture.eventId]?.takeIf { it.stamp == stamp && nowMs - it.atMs < WATCH_LOOKUP_TTL_MS }
+        watchLookupCache[fixture.eventId]?.takeIf {
+            it.stamp == stamp && nowMs - it.atMs < WATCH_LOOKUP_TTL_MS && it.wasLive == fixture.isLive
+        }
 
     /** Runs on a background thread. */
-    private fun lookUpWatchResolution(fixture: FootballFixture, stamp: WatchLookupStamp): MatchStreamResolution? {
+    private fun lookUpWatchResolution(
+        fixture: FootballFixture,
+        stamp: WatchLookupStamp,
+        reuseEmpty: Boolean = true
+    ): MatchStreamResolution? {
         val now = System.currentTimeMillis()
-        cachedWatchLookup(fixture, stamp, now)?.let { return it.resolution }
+        cachedWatchLookup(fixture, stamp, now)?.let { hit ->
+            val empty = hit.resolution == null || hit.resolution.candidates.isEmpty()
+            if (reuseEmpty || !empty) return hit.resolution
+        }
         val channels = liveChannels.value
         if (channels.isEmpty()) return null
-        val resolution = runCatching {
-            MatchStreamMatcher.resolveStreamsForFixture(
-                fixture = fixture,
-                channels = channels,
-                epgByChannelId = epgByChannelId.value,
-                favoriteKeys = favoriteKeys.value,
-                preferIsraeliStreams = preferIsraeliStreamsPref.value
-            )
-        }.getOrNull()
+        val pending = kotlinx.coroutines.CompletableDeferred<MatchStreamResolution?>()
+        inFlightWatchLookups[fixture.eventId] = pending
+        val resolution = try {
+            runCatching {
+                MatchStreamMatcher.resolveStreamsForFixture(
+                    fixture = fixture,
+                    channels = channels,
+                    epgByChannelId = epgByChannelId.value,
+                    favoriteKeys = favoriteKeys.value,
+                    preferIsraeliStreams = preferIsraeliStreamsPref.value
+                )
+            }.getOrNull()
+        } finally {
+            inFlightWatchLookups.remove(fixture.eventId, pending)
+        }
+        pending.complete(resolution)
         if (watchLookupCache.size > 64) watchLookupCache.clear()
-        watchLookupCache[fixture.eventId] = CachedWatchLookup(stamp, now, resolution)
+        watchLookupCache[fixture.eventId] = CachedWatchLookup(stamp, now, resolution, fixture.isLive)
         return resolution
+    }
+
+    /**
+     * Lookup for a press: waits for a background lookup of the same match that is already running
+     * (instead of scanning every channel a second time beside it), else uses the cache, else scans.
+     * A cached "nothing found" is not trusted for a press; it is looked up again.
+     */
+    private suspend fun watchResolutionForPress(fixture: FootballFixture, stamp: WatchLookupStamp): MatchStreamResolution? {
+        inFlightWatchLookups[fixture.eventId]?.let { running ->
+            val shared = running.await()
+            if (shared != null && shared.candidates.isNotEmpty()) return shared
+        }
+        return withContext(Dispatchers.Default) { lookUpWatchResolution(fixture, stamp, reuseEmpty = false) }
     }
 
     /** Finds the channel for the match shown in the stats drawer. Only looks, never switches. */
@@ -2502,14 +2548,38 @@ class LuminaViewModel(
      */
     private fun prefetchDrawerWatchTargets(stamp: WatchLookupStamp) {
         if (watchPrefetchJob?.isActive == true) return
+        prefetchWatchTargets(_matchCenterFixtures.value, stamp, limit = 24, forHub = false)
+    }
+
+    /**
+     * While the football hub is open, looks up today's live and soon-starting matches in the
+     * background (live first), so pressing one opens its channel without the multi-second scan
+     * over every channel. Results share the drawer's cache.
+     */
+    fun prefetchHubWatchTargets() {
+        if (liveChannels.value.isEmpty()) return
+        // The hub is what's on screen now: its matches replace a drawer prefetch still running.
+        if (watchPrefetchJob?.isActive == true && watchPrefetchIsHub) return
+        watchPrefetchJob?.cancel()
+        val fixtures = _footballFixtures.value.sortedByDescending { it.isLive }
+        prefetchWatchTargets(fixtures, currentWatchLookupStamp(), limit = 12, forHub = true)
+    }
+
+    /** The hub closed: stop its background lookups so they don't slow down what comes next (the player). */
+    fun cancelHubWatchPrefetch() {
+        if (watchPrefetchIsHub) watchPrefetchJob?.cancel()
+    }
+
+    private fun prefetchWatchTargets(fixtures: List<FootballFixture>, stamp: WatchLookupStamp, limit: Int, forHub: Boolean) {
         val now = System.currentTimeMillis()
-        val todo = _matchCenterFixtures.value
+        val todo = fixtures
             .filter { fx ->
                 !fx.isFinished && (fx.isLive || (fx.kickoffMs > 0 && kotlin.math.abs(fx.kickoffMs - now) < 3 * 60 * 60_000L))
             }
             .filter { cachedWatchLookup(it, stamp, now) == null }
-            .take(24)
+            .take(limit)
         if (todo.isEmpty()) return
+        watchPrefetchIsHub = forHub
         watchPrefetchJob = safeScope.launch(Dispatchers.Default) {
             for (fx in todo) {
                 if (!isActive || currentWatchLookupStamp() != stamp) return@launch

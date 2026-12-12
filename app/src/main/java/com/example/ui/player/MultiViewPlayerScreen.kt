@@ -176,7 +176,7 @@ fun MultiViewPlayerScreen(
         }
     }
 
-    val okHttpClient = remember { XtreamClient.defaultIptvOkHttpClient() }
+    val okHttpClient = XtreamClient.playbackOkHttpClient
     val players = remember(context) {
         val dsFactory = OkHttpDataSource.Factory(okHttpClient)
         List(4) {

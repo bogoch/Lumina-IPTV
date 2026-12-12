@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,10 +16,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -64,14 +68,18 @@ fun Modifier.luminaInteractive(
     val keyPress = remember { DpadPressState() }
 
     val targetScale = if (isFocused) (if (isTv) tvScale else 1.02f) else 1f
-    val scale by animateFloatAsState(
+    // The zoom and ring colour are read only while drawing (graphicsLayer / draw lambdas), not
+    // during composition: before, every frame of the focus animation recomposed the whole item
+    // (texts, logo, everything inside it) for the item gaining focus and the one losing it, which
+    // made moving through lists with the remote stutter on weak TV sticks.
+    val scale = animateFloatAsState(
         targetValue = targetScale,
         // No bounce: an overshooting zoom makes the ring wobble, and costs frames on weak sticks.
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         label = "tvFocusScale"
     )
 
-    val borderColor by animateColorAsState(
+    val borderColor = animateColorAsState(
         targetValue = if (isFocused) FocusGlowRing else unfocusedBorderColor,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tvFocusBorder"
@@ -80,11 +88,15 @@ fun Modifier.luminaInteractive(
 
     this
         .zIndex(if (isFocused) 4f else 0f)
-        .scale(scale)
+        .graphicsLayer {
+            val s = scale.value
+            scaleX = s
+            scaleY = s
+        }
         // No shadow: on TV it showed through see-through items as a dark box, shifted
         // down from the ring.
         .clip(shape)
-        .border(borderWidth, borderColor, shape)
+        .focusRing(borderWidth, { borderColor.value }, shape)
         .then(
             if (isFocused && isTv) {
                 Modifier.drawWithContent {
@@ -129,6 +141,26 @@ fun Modifier.luminaInteractive(
         )
         .focusable(interactionSource = interactionSource)
 }
+
+/**
+ * Same look as Modifier.border (a stroke inside the bounds, drawn over the content), but the
+ * colour is read while drawing, so an animated colour redraws the ring without recomposing.
+ */
+private fun Modifier.focusRing(width: Dp, color: () -> Color, shape: Shape): Modifier =
+    drawWithCache {
+        val strokePx = width.toPx()
+        val half = strokePx / 2f
+        val inner = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f))
+        val outline = shape.createOutline(inner, layoutDirection, this)
+        val stroke = Stroke(width = strokePx)
+        onDrawWithContent {
+            drawContent()
+            val c = color()
+            if (strokePx > 0f && c.alpha > 0f) {
+                translate(half, half) { drawOutline(outline, c, style = stroke) }
+            }
+        }
+    }
 
 /**
  * Tracks one OK/Enter press from the remote: a short press clicks on release,

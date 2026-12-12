@@ -80,6 +80,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -396,7 +397,7 @@ fun LuminaPlayerScreen(
         }
     }
 
-    val okHttpClient = remember { XtreamClient.defaultIptvOkHttpClient() }
+    val okHttpClient = XtreamClient.playbackOkHttpClient
     val audioSyncProcessor = remember { AudioSyncProcessor() }
     val exoPlayer = remember(context, bufferProfile) {
         val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
@@ -685,10 +686,16 @@ fun LuminaPlayerScreen(
     }
 
     // Next-Episode countdown trigger & auto-advance
-    val showNextEpisodeCard = request.nextEpisode != null &&
-        !nextEpisodeDismissed &&
-        !isLocked &&
-        (playbackEnded || (durationMs > 60_000L && (durationMs - currentPosMs) in 1L..25_000L))
+    // derivedStateOf: the position ticks every second, and reading it here directly would
+    // recompose the whole player screen each second. Now only a change of the result does.
+    val showNextEpisodeCard by remember(request) {
+        derivedStateOf {
+            request.nextEpisode != null &&
+                !nextEpisodeDismissed &&
+                !isLocked &&
+                (playbackEnded || (durationMs > 60_000L && (durationMs - currentPosMs) in 1L..25_000L))
+        }
+    }
 
     LaunchedEffect(showNextEpisodeCard, request.streamUrl) {
         if (showNextEpisodeCard) {

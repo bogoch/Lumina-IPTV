@@ -55,6 +55,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +90,7 @@ import com.example.data.football.FootballFixture
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.DisplayModePreference
+import com.example.ui.components.skipDrawWhen
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.luminaInteractive
@@ -339,7 +341,15 @@ fun LuminaAuthenticatedRoot(
                 .background(ObsidianCanvas)
         ) {
             // 1. Main Adaptive Shell (Phone BottomBar / Tablet Rail / Android TV 10-Foot Side Rail)
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            // While a full-screen player covers it, the shell stays composed (scroll position and
+            // focus are kept for when the player closes) but is not drawn: drawing the home or
+            // channel list under the video every frame costs a weak TV stick dearly.
+            val playerCoversShell = activePlayback != null || multiViewChannels.size >= 2
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .skipDrawWhen(playerCoversShell)
+            ) {
                 val useSideRail = effectiveTvMode || maxWidth >= 700.dp
 
                 Scaffold(
@@ -718,9 +728,11 @@ fun LuminaAuthenticatedRoot(
                     onZapChannel = luminaViewModel::zapChannel,
                     onPlayNextEpisode = luminaViewModel::playNextEpisode,
                     onOpenMultiView = { luminaViewModel.openMultiView() },
-                    supportsCatchup = playback.contentType == MediaContentType.LIVE &&
-                        !playback.isCatchup &&
-                        liveChannels.any { it.streamId == playback.itemKey && it.tvArchive },
+                    supportsCatchup = remember(liveChannels, playback) {
+                        playback.contentType == MediaContentType.LIVE &&
+                            !playback.isCatchup &&
+                            liveChannels.any { it.streamId == playback.itemKey && it.tvArchive }
+                    },
                     onOpenCatchupArchive = {
                         luminaViewModel.openCatchupArchiveByStreamId(playback.itemKey)
                     },
@@ -815,6 +827,14 @@ fun LuminaAuthenticatedRoot(
 
             // 5c. Football & Sports Match Center Modal
             if (showFootballCenter) {
+                // Look up the channels of live and soon-starting matches while the hub is open
+                // (again when the day's fixtures or the catalog arrive), so a press plays at once.
+                LaunchedEffect(footballFixtures, liveChannels) {
+                    luminaViewModel.prefetchHubWatchTargets()
+                }
+                DisposableEffect(Unit) {
+                    onDispose { luminaViewModel.cancelHubWatchPrefetch() }
+                }
                 FootballCenterDialog(
                     sportsHub = sportsHub,
                     fixtures = footballFixtures,
