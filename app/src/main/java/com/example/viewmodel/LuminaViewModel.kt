@@ -12,6 +12,11 @@ import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.PlaylistType
 import com.example.data.cloud.WatchProgress
+import com.example.data.cloud.RemoteCommands
+import com.example.data.sync.MorningSummary
+import com.example.data.tv.AndroidWatchNextPublisher
+import com.example.data.tv.WatchNextItem
+import com.example.data.tv.WatchNextPublisher
 import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
@@ -69,6 +74,7 @@ import com.example.data.iptv.M3uParser
 import com.example.data.iptv.M3uKeyMigration
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -179,6 +185,10 @@ class LuminaViewModel(
     private val prefsRepo: PreferencesRepository,
     /** Sets and cancels alarms for auto reminders. */
     private val reminderAlarms: AutoReminders.Alarms = AutoReminders.Alarms.None,
+    /** Android TV home screen "continue watching" row. */
+    private val watchNext: WatchNextPublisher = WatchNextPublisher.None,
+    /** Turns the morning summary job on or off. */
+    private val applyMorningSummary: (Boolean) -> Unit = {},
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -222,7 +232,9 @@ class LuminaViewModel(
                     )
                 override fun cancel(key: String) = MatchReminderManager.cancelReminder(appCtx, key)
             }
-            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms) { interval, wifiOnly, lastSyncMs ->
+            val watchNext = AndroidWatchNextPublisher.createIfTv(appCtx)
+            val morning: (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
+            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
         }
@@ -501,7 +513,12 @@ class LuminaViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val favorites: StateFlow<List<FavoriteItem>> = rawCloudFavorites
-        .map { list -> list.filterNot { it.itemKey.startsWith(PlaylistProfile.WATCHLIST_KEY_PREFIX) } }
+        .map { list ->
+            list.filterNot {
+                it.itemKey.startsWith(PlaylistProfile.WATCHLIST_KEY_PREFIX) ||
+                    RemoteCommands.isReminder(it.itemKey) || RemoteCommands.isRecording(it.itemKey)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val watchlistItems: StateFlow<List<FavoriteItem>> =
@@ -552,8 +569,13 @@ class LuminaViewModel(
             result.toSet()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
 
-    val watchHistory: StateFlow<List<WatchProgress>> = cloudRepo.observeWatchHistory(currentUserId)
+    /** Watch history plus "send to TV" commands, which ride in the same collection. */
+    private val rawWatchHistory: StateFlow<List<WatchProgress>> = cloudRepo.observeWatchHistory(currentUserId)
         .retryCloudListener("watch history") { root -> Log.w(TAG, "Failed to observe watch history", root) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val watchHistory: StateFlow<List<WatchProgress>> = rawWatchHistory
+        .map { list -> list.filterNot { RemoteCommands.isCast(it.itemKey) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     // --- LOCAL ROOM CACHE STREAMS SCOPED TO ACTIVE PLAYLIST ---
@@ -935,6 +957,8 @@ class LuminaViewModel(
         // Update from a version that shifted the guide on screen: the stored provider guide is
         // unshifted, so fetch it once with the offset applied at download.
         startEpgOffsetReconciler()
+        startReminderSync()
+        startMorningSummarySnapshot()
         startM3uKeyMigration()
         // Closed during a "from kickoff" replay: its temporary spoiler mode ends now.
         safeScope.launch { if (_activePlayback.value == null) endTemporaryAntiSpoiler() }
@@ -1240,9 +1264,14 @@ class LuminaViewModel(
     private fun startM3uKeyMigration() {
         val moved = HashSet<String>()
         safeScope.launch {
-            combine(activePlaylist, rawLiveChannels, rawVodMovies, rawCloudFavorites, watchHistory) { pl, chs, vods, favs, hist ->
-                if (pl == null || pl.playlistType == PlaylistType.XTREAM || chs.isEmpty()) null
-                else listOf(pl, chs, vods, favs, hist)
+            combine(
+                combine(activePlaylist, rawLiveChannels, rawVodMovies, rawSeriesList) { pl, chs, vods, series -> listOf(pl, chs, vods, series) },
+                rawCloudFavorites,
+                watchHistory
+            ) { catalog, favs, hist ->
+                val pl = catalog[0] as PlaylistProfile?
+                if (pl == null || pl.playlistType == PlaylistType.XTREAM || (catalog[1] as List<*>).isEmpty()) null
+                else listOf(pl, catalog[1], catalog[2], favs, hist, catalog[3])
             }
                 .debounce(4_000L)
                 .filterNotNull()
@@ -1260,20 +1289,324 @@ class LuminaViewModel(
                         val m = HashMap<String, String>()
                         (parts[1] as List<CachedChannelEntity>).forEach { m[it.streamUrl.trim()] = it.streamId }
                         (parts[2] as List<CachedVodEntity>).forEach { m[it.streamUrl.trim()] = it.streamId }
+                        (parts[5] as List<CachedSeriesEntity>).forEach {
+                            if (it.directStreamUrl.isNotBlank()) m[it.directStreamUrl.trim()] = it.seriesId
+                        }
                         m
                     }
                     for (f in favs) {
                         val newKey = M3uKeyMigration.plan(listOf(f.itemKey to f.streamUrl), byUrl)[f.itemKey] ?: continue
                         moved += f.id
-                        val created = cloudRepo.toggleFavorite(currentUserId, f.copy(id = "", itemKey = newKey), null)
+                        val alreadyThere = (parts[3] as List<FavoriteItem>).any {
+                            it.playlistId == f.playlistId && it.contentType == f.contentType && it.itemKey == newKey
+                        }
+                        val created = if (alreadyThere) Result.success(true)
+                        else cloudRepo.toggleFavorite(currentUserId, f.copy(id = "", itemKey = newKey), null)
                         if (created.isSuccess) cloudRepo.toggleFavorite(currentUserId, f, f.id)
                     }
+                    val allHistory = parts[4] as List<WatchProgress>
                     for (h in hist) {
                         val newKey = M3uKeyMigration.plan(listOf(h.itemKey to h.streamUrl), byUrl)[h.itemKey] ?: continue
                         moved += h.id
-                        val created = cloudRepo.upsertWatchProgress(currentUserId, h.copy(id = "", itemKey = newKey), null)
+                        // Already watched under the new key since the update: that entry is newer.
+                        val hasNewer = allHistory.any {
+                            it.playlistId == h.playlistId && it.contentType == h.contentType && it.itemKey == newKey
+                        }
+                        val created = if (hasNewer) Result.success(Unit)
+                        else cloudRepo.upsertWatchProgress(currentUserId, h.copy(id = "", itemKey = newKey), null)
                         if (created.isSuccess) cloudRepo.deleteWatchHistoryItem(currentUserId, h.id)
                     }
+                }
+        }
+    }
+
+    // --- Phone and TV together ---
+
+    /** Phone: the TV (app open, same account) starts this, at [positionMs] for a movie/episode. */
+    fun sendToTv(request: PlaybackRequest, positionMs: Long) {
+        safeScope.launch {
+            val nowMs = System.currentTimeMillis()
+            val type = when (request.contentType) {
+                MediaContentType.MOVIE -> "MOVIE"
+                MediaContentType.EPISODE, MediaContentType.SERIES -> "EPISODE"
+                else -> "LIVE"
+            }
+            val progress = WatchProgress(
+                userId = currentUserId,
+                playlistId = request.playlistId,
+                itemKey = (RemoteCommands.CAST_PREFIX + request.itemKey).take(200),
+                contentType = type,
+                title = request.title.ifBlank { "Lumina" },
+                subtitle = request.subtitle,
+                posterUrl = request.posterUrl,
+                streamUrl = request.streamUrl,
+                positionMs = if (type == "LIVE" && !request.isCatchup) 0L else positionMs.coerceAtLeast(0L),
+                durationMs = 0L,
+                seriesId = request.seriesId,
+                seasonNumber = request.seasonNumber.toLong(),
+                episodeNumber = request.episodeNumber.toLong()
+            )
+            val res = cloudRepo.sendCastCommand(currentUserId, progress, RemoteCommands.castDocId(nowMs))
+            _statusBanner.value = if (res.isSuccess) "נשלח לטלוויזיה. האפליקציה צריכה להיות פתוחה שם."
+            else "השליחה לטלוויזיה נכשלה. בדוק חיבור לאינטרנט."
+        }
+    }
+
+    private var castReceiverStarted = false
+
+    /** TV: plays what the phone sent, once, while it is fresh; removes handled and stale commands. */
+    fun startCastReceiver() {
+        if (castReceiverStarted) return
+        castReceiverStarted = true
+        val handled = HashSet<String>()
+        safeScope.launch {
+            rawWatchHistory.collect { list ->
+                val nowMs = System.currentTimeMillis()
+                val casts = list.filter { RemoteCommands.isCast(it.itemKey) && it.id !in handled }
+                if (casts.isEmpty()) return@collect
+                val sentAt: (WatchProgress) -> Long = { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+                val newest = casts.filter { RemoteCommands.isFreshCast(sentAt(it), nowMs) }.maxByOrNull(sentAt)
+                for (c in casts) {
+                    val t = sentAt(c)
+                    // Not yet stamped by the server (t == 0): wait for the next snapshot.
+                    if (c === newest || RemoteCommands.isStaleCast(t, nowMs) || (newest != null && t in 1 until sentAt(newest))) {
+                        handled += c.id
+                        cloudRepo.deleteWatchHistoryItem(currentUserId, c.id)
+                    }
+                }
+                if (newest != null) playCastCommand(newest)
+            }
+        }
+    }
+
+    private suspend fun playCastCommand(cmd: WatchProgress) {
+        val pl = activePlaylist.value
+        if (pl == null || pl.id != cmd.playlistId) {
+            _statusBanner.value = "התקבל שידור מהטלפון, אבל בטלוויזיה פעיל ספק אחר."
+            return
+        }
+        val key = cmd.itemKey.removePrefix(RemoteCommands.CAST_PREFIX)
+        if (cmd.contentType == "LIVE" && !key.startsWith("catchup_")) {
+            val channels = withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }.orEmpty()
+            val ch = channels.firstOrNull { it.streamId == key }
+            if (ch != null) {
+                playLiveChannel(ch)
+                _statusBanner.value = "מנגן מהטלפון: ${ch.name}"
+                return
+            }
+        }
+        _detailOverlay.value = DetailOverlayState.None
+        _multiViewChannels.value = emptyList()
+        _activePlayback.value = PlaybackRequest(
+            playlistId = cmd.playlistId,
+            itemKey = key,
+            contentType = when (cmd.contentType) {
+                "MOVIE" -> MediaContentType.MOVIE
+                "EPISODE" -> MediaContentType.EPISODE
+                else -> MediaContentType.LIVE
+            },
+            title = cmd.title,
+            subtitle = cmd.subtitle,
+            posterUrl = cmd.posterUrl,
+            streamUrl = cmd.streamUrl,
+            startPositionMs = cmd.positionMs,
+            seriesId = cmd.seriesId,
+            seasonNumber = cmd.seasonNumber.toInt(),
+            episodeNumber = cmd.episodeNumber.toInt(),
+            isCatchup = key.startsWith("catchup_")
+        )
+        _statusBanner.value = "מנגן מהטלפון: ${cmd.title}"
+    }
+
+    /** A reminder set by hand is shared, so the other devices (TV and phone) ring too. */
+    private suspend fun publishReminder(streamId: String, channelName: String, title: String, startMs: Long) {
+        val pl = activePlaylist.value ?: return
+        val item = FavoriteItem(
+            userId = currentUserId,
+            playlistId = pl.id,
+            itemKey = RemoteCommands.reminderItemKey(streamId, startMs).take(200),
+            contentType = MediaContentType.LIVE.name,
+            title = title.ifBlank { channelName }.take(200),
+            category = channelName.take(120)
+        )
+        if (rawCloudFavorites.value.none { it.itemKey == item.itemKey }) {
+            cloudRepo.toggleFavorite(currentUserId, item, null)
+        }
+        // Shared now: if another device cancels it, the sync below may cancel it here too.
+        prefsRepo.addSyncedReminderKey(MatchReminderManager.reminderKey(streamId, startMs))
+    }
+
+    private suspend fun unpublishReminder(reminderKey: String) {
+        val streamId = reminderKey.substringBeforeLast("::")
+        val start = reminderKey.substringAfterLast("::").toLongOrNull() ?: return
+        val itemKey = RemoteCommands.reminderItemKey(streamId, start)
+        rawCloudFavorites.value.filter { it.itemKey == itemKey }.forEach { doc ->
+            cloudRepo.toggleFavorite(currentUserId, doc, doc.id)
+        }
+        prefsRepo.removeSyncedReminderKey(reminderKey)
+    }
+
+    /**
+     * Sets here the reminders set by hand on another device, and cancels them here when they are
+     * cancelled there. Only keys seen in the cloud during this run count as "cancelled there", so
+     * a slow first load never wipes them.
+     */
+    private fun startReminderSync() {
+        val seenInCloud = HashSet<String>()
+        safeScope.launch {
+            rawCloudFavorites
+                .map { list -> list.filter { RemoteCommands.isReminder(it.itemKey) } }
+                .distinctUntilChanged()
+                .debounce(2_000L)
+                .collect { entries ->
+                    val nowMs = System.currentTimeMillis()
+                    val cloudKeys = HashMap<String, FavoriteItem>()
+                    for (e in entries) {
+                        val (streamId, start) = RemoteCommands.parseReminderKey(e.itemKey) ?: continue
+                        if (start < nowMs - 2 * 3_600_000L) {
+                            cloudRepo.toggleFavorite(currentUserId, e, e.id) // long past: tidy up
+                            continue
+                        }
+                        cloudKeys[MatchReminderManager.reminderKey(streamId, start)] = e
+                    }
+                    seenInCloud += cloudKeys.keys
+                    val scheduled = prefsRepo.scheduledReminderKeys.first()
+                    val synced = prefsRepo.syncedReminderKeys()
+                    if (reminderAlarms.canNotify()) {
+                        for ((key, e) in cloudKeys) {
+                            if (key in scheduled) continue
+                            val (streamId, start) = RemoteCommands.parseReminderKey(e.itemKey) ?: continue
+                            if (start <= nowMs) continue
+                            val c = AutoReminders.Candidate(streamId, e.category, e.title, start)
+                            if (reminderAlarms.schedule(c)) {
+                                prefsRepo.addScheduledReminder(ScheduledReminderRecord(key, streamId, e.category, e.title, start))
+                                prefsRepo.addSyncedReminderKey(key)
+                            }
+                        }
+                    }
+                    // Cancelled on another device: its shared entry was here and is gone now.
+                    // Only shared reminders; auto reminders and other local ones are never touched.
+                    for (key in synced) {
+                        if (key in seenInCloud && key !in cloudKeys) {
+                            seenInCloud -= key
+                            reminderAlarms.cancel(key)
+                            prefsRepo.removeScheduledReminderKey(key)
+                            prefsRepo.removeSyncedReminderKey(key)
+                        }
+                    }
+                }
+        }
+    }
+
+    /** Recordings of the active provider (kept in the favourites collection, so every device has them). */
+    val recordings: StateFlow<List<RemoteCommands.Recording>> =
+        combine(activePlaylistId, rawCloudFavorites) { id, list ->
+            if (id == null) emptyList()
+            else list.filter { it.playlistId == id }
+                .mapNotNull { RemoteCommands.parseRecording(it.itemKey, it.title, it.category, it.id) }
+                .sortedByDescending { it.startMs }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /**
+     * "Record" a programme on a channel with an archive: after it ends it shows under "הקלטות"
+     * and plays from the provider's archive (nothing is downloaded to the device).
+     */
+    fun toggleRecording(channel: CachedChannelEntity, program: CachedEpgEntity) {
+        val pl = activePlaylist.value ?: return
+        if (pl.playlistType != PlaylistType.XTREAM || !channel.tvArchive) {
+            _statusBanner.value = "הקלטה אפשרית רק בערוצים עם ארכיון אצל ספק Xtream."
+            return
+        }
+        val key = RemoteCommands.recordingItemKey(channel.streamId, program.startTimeMs, program.endTimeMs)
+        safeScope.launch {
+            val existing = rawCloudFavorites.value.firstOrNull { it.itemKey == key }
+            if (existing != null) {
+                cloudRepo.toggleFavorite(currentUserId, existing, existing.id)
+                _statusBanner.value = "ההקלטה של \"${program.title}\" בוטלה."
+            } else {
+                val item = FavoriteItem(
+                    userId = currentUserId,
+                    playlistId = pl.id,
+                    itemKey = key.take(200),
+                    contentType = MediaContentType.LIVE.name,
+                    title = program.title.ifBlank { channel.name }.take(200),
+                    category = channel.name.take(120)
+                )
+                val res = cloudRepo.toggleFavorite(currentUserId, item, null)
+                _statusBanner.value = if (res.isSuccess) {
+                    "\"${program.title}\" יוקלט. אחרי שייגמר הוא יופיע בדף הבית תחת הקלטות."
+                } else "ההקלטה לא נשמרה. בדוק חיבור לאינטרנט."
+            }
+        }
+    }
+
+    fun playRecording(rec: RemoteCommands.Recording) {
+        val ch = liveChannels.value.firstOrNull { it.streamId == rec.streamId }
+        if (ch == null) {
+            _statusBanner.value = "הערוץ של ההקלטה כבר לא נמצא אצל הספק."
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        if (!RemoteCommands.isPlayable(rec, ch.tvArchiveDurationDays, nowMs)) {
+            _statusBanner.value = if (rec.endMs > nowMs) "התוכנית עוד לא נגמרה." else "ההקלטה כבר יצאה מהארכיון של הספק."
+            return
+        }
+        playCatchupProgram(
+            ch,
+            CachedEpgEntity(
+                playlistId = activePlaylist.value?.id.orEmpty(),
+                channelEpgId = ch.epgChannelId,
+                title = rec.title,
+                description = "",
+                startTimeMs = rec.startMs,
+                endTimeMs = rec.endMs
+            )
+        )
+    }
+
+    fun deleteRecording(rec: RemoteCommands.Recording) {
+        safeScope.launch {
+            rawCloudFavorites.value.filter { it.itemKey == rec.key }.forEach {
+                cloudRepo.toggleFavorite(currentUserId, it, it.id)
+            }
+        }
+    }
+
+    val morningSummaryEnabled: StateFlow<Boolean> = prefsRepo.morningSummaryEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setMorningSummaryEnabled(enabled: Boolean) {
+        safeScope.launch {
+            prefsRepo.setMorningSummaryEnabled(enabled)
+            applyMorningSummary(enabled)
+            _statusBanner.value = if (enabled) "כל בוקר ב־9:00 תקבל את מה ששווה לראות הערב." else "סיכום הבוקר כבוי."
+        }
+    }
+
+    /** Saves the channels the morning summary reads (favourites first, then recent ones). */
+    private fun startMorningSummarySnapshot() {
+        safeScope.launch {
+            applyMorningSummary(prefsRepo.morningSummaryEnabled.first())
+            combine(activePlaylistId, liveChannels, favorites, watchHistory) { id, chs, favs, hist ->
+                if (id == null || chs.isEmpty()) null else listOf(id, chs, favs, hist)
+            }
+                .debounce(10_000L)
+                .filterNotNull()
+                .collectLatest { parts ->
+                    val id = parts[0] as String
+                    @Suppress("UNCHECKED_CAST")
+                    val picked = withContext(Dispatchers.Default) {
+                        val byId = (parts[1] as List<CachedChannelEntity>).associateBy { it.streamId }
+                        val favIds = (parts[2] as List<FavoriteItem>)
+                            .filter { it.playlistId == id && it.contentType == MediaContentType.LIVE.name }
+                            .map { it.itemKey }
+                        val recentIds = (parts[3] as List<WatchProgress>)
+                            .filter { it.playlistId == id && it.contentType == MediaContentType.LIVE.name }
+                            .map { it.itemKey }
+                        (favIds + recentIds).distinct().mapNotNull { byId[it] }.take(30)
+                            .map { MorningSummary.Channel(it.streamId, it.epgChannelId, it.name) }
+                    }
+                    if (picked.isNotEmpty()) prefsRepo.setTonightChannels(id, picked)
                 }
         }
     }
@@ -1335,6 +1668,7 @@ class LuminaViewModel(
             if (currentlyScheduled) {
                 MatchReminderManager.cancelReminder(context, key)
                 prefsRepo.removeScheduledReminderKey(key)
+                unpublishReminder(key)
                 _statusBanner.value = "התזכורת עבור \"${program.title}\" בוטלה."
             } else {
                 val scheduled = MatchReminderManager.scheduleReminder(
@@ -1354,6 +1688,7 @@ class LuminaViewModel(
                             startTimeMs = program.startTimeMs
                         )
                     )
+                    publishReminder(channel.streamId, channel.name, program.title, program.startTimeMs)
                     _statusBanner.value = "נקבעה תזכורת 5 דקות לפני \"${program.title}\"."
                 } else {
                     _statusBanner.value = "השידור כבר התחיל או הסתיים."
@@ -1366,6 +1701,7 @@ class LuminaViewModel(
         safeScope.launch {
             MatchReminderManager.cancelReminder(context, record.key)
             prefsRepo.removeScheduledReminderKey(record.key)
+            unpublishReminder(record.key)
             _statusBanner.value = "התזכורת עבור \"${record.programTitle}\" בוטלה."
         }
     }
@@ -1690,7 +2026,7 @@ class LuminaViewModel(
             if (res == null) {
                 _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
             } else if (res.isSuccess) {
-                prefsRepo.setEpgAppliedOffset(target.id, offsetUsed)
+                if (catalogRepo.providerGuideStored(target.id)) prefsRepo.setEpgAppliedOffset(target.id, offsetUsed)
                 val summary = res.getOrNull()
                 val count = summary?.totalPrograms ?: 0
                 val charltonPart = if (summary != null && summary.charltonBucketsTotal > 0) {
@@ -2057,6 +2393,33 @@ class LuminaViewModel(
         playCatchupProgram(channel, syntheticProg)
     }
 
+    /** Live paused for a while: continue from the pause point through the archive. */
+    fun resumeLiveFromPause(pausedAtMs: Long) {
+        val req = _activePlayback.value ?: return
+        if (req.contentType != MediaContentType.LIVE || req.isCatchup) return
+        val ch = liveChannels.value.firstOrNull { it.streamId == req.itemKey } ?: return
+        val start = pausedAtMs - com.example.ui.player.LivePause.REWIND_MS
+        val program = CachedEpgEntity(
+            playlistId = req.playlistId,
+            channelEpgId = ch.epgChannelId,
+            title = req.title,
+            description = "",
+            startTimeMs = start,
+            endTimeMs = start + com.example.ui.player.LivePause.TIMESHIFT_LENGTH_MIN * 60_000L
+        )
+        playCatchupProgram(ch, program)
+        _statusBanner.value = "ממשיך מהרגע שעצרת (" +
+            com.example.ui.player.LivePause.behindText(pausedAtMs, System.currentTimeMillis()) + ")"
+    }
+
+    /** From catch-up or a paused live stream back to the live broadcast of the same channel. */
+    fun returnToLive() {
+        val req = _activePlayback.value ?: return
+        val streamId = req.itemKey.removePrefix("catchup_").substringBeforeLast('_')
+        val ch = liveChannels.value.firstOrNull { it.streamId == streamId } ?: return
+        playLiveChannel(ch)
+    }
+
     fun playCatchupProgram(channel: CachedChannelEntity, program: CachedEpgEntity) {
         val pl = activePlaylist.value ?: return
         if (pl.playlistType != PlaylistType.XTREAM) {
@@ -2365,12 +2728,46 @@ class LuminaViewModel(
                 episodeNumber = request.episodeNumber.toLong()
             )
             cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+            if (request.contentType != MediaContentType.LIVE) {
+                withContext(Dispatchers.IO) {
+                    if (ContinueWatching.isShown(progress)) {
+                        watchNext.publish(
+                            WatchNextItem(
+                                itemKey = progress.itemKey,
+                                isEpisode = request.contentType == MediaContentType.EPISODE,
+                                title = progress.title,
+                                subtitle = progress.subtitle,
+                                posterUrl = progress.posterUrl,
+                                positionMs = progress.positionMs,
+                                durationMs = progress.durationMs
+                            )
+                        )
+                    } else {
+                        watchNext.remove(progress.itemKey)
+                    }
+                }
+            }
         }
     }
 
     fun removeFromWatchHistory(item: WatchProgress) {
         safeScope.launch {
             cloudRepo.deleteWatchHistoryItem(currentUserId, item.id)
+            withContext(Dispatchers.IO) { watchNext.remove(item.itemKey) }
+        }
+    }
+
+    /** A TV launcher card: resume that movie or episode once the history has loaded. */
+    fun resumeHistoryItemByKey(itemKey: String) {
+        safeScope.launch {
+            val item = withTimeoutOrNull(CATALOG_WAIT_MS) {
+                watchHistory.first { list -> list.any { it.itemKey == itemKey } }
+            }?.firstOrNull { it.itemKey == itemKey }
+            if (item == null) {
+                _statusBanner.value = "הפריט כבר לא נמצא בהמשך צפייה."
+                return@launch
+            }
+            resumeWatchProgress(item)
         }
     }
 
@@ -2581,7 +2978,8 @@ class LuminaViewModel(
         // Without notification permission the alarm would ring silently: set nothing and keep the
         // candidates unseen, so they are set once permission is given.
         if (!reminderAlarms.canNotify()) return
-        autoReminderMutex.withLock {
+        // Not cut off halfway by a newer guide (collectLatest): alarms and "seen" stay in step.
+        withContext(NonCancellable) { autoReminderMutex.withLock {
             val seen = prefsRepo.autoReminderSeen()
             // A moved kickoff or programme: drop the alarm at the old time first.
             AutoReminders.superseded(candidates, prefsRepo.scheduledReminderRecords.first(), seen).forEach { key ->
@@ -2589,7 +2987,7 @@ class LuminaViewModel(
                 prefsRepo.removeScheduledReminderKey(key)
             }
             val fresh = AutoReminders.newOnly(candidates, seen, prefsRepo.scheduledReminderKeys.first())
-            if (fresh.isEmpty()) return
+            if (fresh.isEmpty()) return@withContext
             val set = fresh.filter { c ->
                 reminderAlarms.schedule(c).also { ok ->
                     if (ok) prefsRepo.addScheduledReminder(
@@ -2602,8 +3000,9 @@ class LuminaViewModel(
                 _statusBanner.value = if (set.size == 1) "נקבעה תזכורת אוטומטית: ${set.first().title}"
                 else "נקבעו ${set.size} תזכורות אוטומטיות. אפשר לבטל במסך התזכורות."
             }
-        }
+        } }
     }
+
 
     fun setAutoRemindFollowedTeams(enabled: Boolean) {
         safeScope.launch {
@@ -2692,12 +3091,15 @@ class LuminaViewModel(
      * Spoiler mode turned on only for a "from kickoff" replay goes off when the player closes, or
      * at the next start if the app was closed during the replay. Saved, so it survives that.
      */
-    private suspend fun endTemporaryAntiSpoiler() {
+    private suspend fun endTemporaryAntiSpoiler() = spoilerMutex.withLock {
         if (prefsRepo.isAntiSpoilerTemporary()) {
             prefsRepo.setAntiSpoilerTemporary(false)
             prefsRepo.setAntiSpoilerMode(false)
         }
     }
+
+    /** Keeps "end the replay's spoiler mode" and "start a replay" from interleaving. */
+    private val spoilerMutex = Mutex()
 
     /**
      * "Missed the match?": plays it from the provider's archive, from just before kickoff, with
@@ -2716,40 +3118,63 @@ class LuminaViewModel(
             return
         }
         safeScope.launch {
-            val archived = withContext(Dispatchers.Default) {
-                liveChannels.value.filter { it.tvArchive && MatchStreamMatcher.couldCarry(fixture, it) }
-            }
+            // Every archive channel, not only sports ones: a national-team match can be on Kan 11.
+            val archived = withContext(Dispatchers.Default) { liveChannels.value.filter { it.tvArchive } }
             if (archived.isEmpty()) {
-                _statusBanner.value = "אצל הספק אין ערוצי ספורט עם ארכיון."
+                _statusBanner.value = "אצל הספק אין ערוצים עם ארכיון."
                 return@launch
             }
             _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
-            val pick = withContext(Dispatchers.Default) {
-                val programs = catalogRepo.epgForChannelsInRange(
-                    pl.id,
-                    archived.flatMap { listOf(it.streamId, it.epgChannelId) },
-                    fixture.kickoffMs - 2 * 3_600_000L,
-                    fixture.kickoffMs + 2 * 3_600_000L
-                )
-                val epgMap = EpgMaps.group(programs, 0L)
-                val resolution = MatchStreamMatcher.resolveStreamsForFixture(
+            val windowStart = fixture.kickoffMs - 2 * 3_600_000L
+            val windowEnd = fixture.kickoffMs + 2 * 3_600_000L
+            fun resolve(channels: List<CachedChannelEntity>, epgMap: Map<String, List<CachedEpgEntity>>) =
+                MatchStreamMatcher.resolveStreamsForFixture(
                     fixture = fixture,
-                    channels = archived,
+                    channels = channels,
                     epgByChannelId = epgMap,
                     favoriteKeys = favoriteKeys.value,
                     preferIsraeliStreams = preferIsraeliStreamsPref.value,
                     nowMs = fixture.kickoffMs
                 )
-                FixtureReplay.pickArchiveChannel(resolution, fixture.kickoffMs, nowMs)
+            val firstTry = withContext(Dispatchers.Default) {
+                val programs = catalogRepo.epgForChannelsInRange(
+                    pl.id, archived.flatMap { listOf(it.streamId, it.epgChannelId) }, windowStart, windowEnd
+                )
+                resolve(archived, EpgMaps.group(programs, 0L))
+            }
+            var pick = FixtureReplay.pickArchiveChannel(firstTry, fixture.kickoffMs, nowMs)
+            if (pick == null) {
+                // The stored guide keeps only a few hours of the past: ask the provider's archive
+                // guide of the likeliest sports channels instead.
+                val likely = firstTry.candidates.map { it.channel }.filter { it.tvArchive }.take(6)
+                if (likely.isNotEmpty()) {
+                    val archiveEpg = coroutineScope {
+                        likely.map { ch ->
+                            async(Dispatchers.IO) {
+                                ch to catalogRepo.xtreamClient.fetchChannelArchiveEpg(
+                                    pl.id, ch, pl.serverUrl, pl.username, pl.password
+                                ).filter { it.endTimeMs >= windowStart && it.startTimeMs <= windowEnd }
+                            }
+                        }.map { it.await() }
+                    }
+                    pick = withContext(Dispatchers.Default) {
+                        val epgMap = HashMap<String, List<CachedEpgEntity>>()
+                        archiveEpg.forEach { (ch, progs) -> if (progs.isNotEmpty()) epgMap[ch.streamId] = progs }
+                        FixtureReplay.pickArchiveChannel(resolve(likely, epgMap), fixture.kickoffMs, nowMs)
+                    }
+                }
             }
             if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
             if (pick == null) {
                 _statusBanner.value = "לא מצאתי ערוץ עם ארכיון שהמדריך שלו מראה את המשחק."
                 return@launch
             }
-            if (!prefsRepo.antiSpoilerMode.first()) {
-                prefsRepo.setAntiSpoilerTemporary(true)
-                prefsRepo.setAntiSpoilerMode(true)
+            spoilerMutex.withLock {
+                // Also when the previous replay's temporary mode is still on: keep it temporary.
+                if (!prefsRepo.antiSpoilerMode.first() || prefsRepo.isAntiSpoilerTemporary()) {
+                    prefsRepo.setAntiSpoilerTemporary(true)
+                    prefsRepo.setAntiSpoilerMode(true)
+                }
             }
             _activeMatchFixture.value = fixture
             activeMatchAutoDetected = false
@@ -3066,6 +3491,7 @@ class LuminaViewModel(
             if (currentlyScheduled) {
                 MatchReminderManager.cancelReminder(context, key)
                 prefsRepo.removeScheduledReminderKey(key)
+                unpublishReminder(key)
                 _statusBanner.value = "התזכורת עבור ${fixture.homeTeam} נגד ${fixture.awayTeam} בוטלה."
             } else {
                 val scheduled = MatchReminderManager.scheduleReminder(
@@ -3084,6 +3510,10 @@ class LuminaViewModel(
                             programTitle = "${fixture.homeTeam} - ${fixture.awayTeam}",
                             startTimeMs = fixture.kickoffMs
                         )
+                    )
+                    publishReminder(
+                        "fix_${fixture.eventId}", fixture.leagueNameHe,
+                        "${fixture.homeTeam} - ${fixture.awayTeam}", fixture.kickoffMs
                     )
                     _statusBanner.value = "נקבעה תזכורת 5 דקות לפני ${fixture.homeTeam} נגד ${fixture.awayTeam}."
                 } else {

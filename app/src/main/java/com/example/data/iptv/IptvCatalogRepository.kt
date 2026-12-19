@@ -371,6 +371,15 @@ class IptvCatalogRepository(
         }
     }
 
+    /**
+     * Whether the last guide download for a playlist stored programmes from a provider or extra
+     * XMLTV feed (the ones the guide-time offset applies to). False when every feed failed and
+     * the old guide was kept.
+     */
+    private val providerGuideStored = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    fun providerGuideStored(playlistId: String): Boolean = providerGuideStored[playlistId] == true
+
     private suspend fun syncEpgBestEffort(
         playlistId: String,
         epgUrls: List<String>,
@@ -442,6 +451,7 @@ class IptvCatalogRepository(
         }
 
         // 2. Provider XMLTV + User Extra XMLTV Feeds — ONLY for channels not yet claimed!
+        var providerFeedParsed = false
         validUrls.forEachIndexed { idx, url ->
             val remainingChannels = channels.filter { it.streamId !in claimedStreamIds }
             if (remainingChannels.isEmpty()) return@forEachIndexed
@@ -460,6 +470,7 @@ class IptvCatalogRepository(
                 // guide already carry correct times.
                 EpgOffset.applyToFeed(list, url, providerEpgOffsetMinutes)
             }
+            if (parsed.isNotEmpty()) providerFeedParsed = true
             acceptSourceBatch(if (idx == 0) "ספק" else "חיצוני", parsed)
         }
 
@@ -474,6 +485,7 @@ class IptvCatalogRepository(
         if (finalPrograms.isNotEmpty()) {
             dao.replaceEpg(playlistId, finalPrograms)
         }
+        providerGuideStored[playlistId] = providerFeedParsed && finalPrograms.isNotEmpty()
 
         val charltonBucketsPresent = HashSet<String>()
         val charltonBucketsCovered = HashSet<String>()

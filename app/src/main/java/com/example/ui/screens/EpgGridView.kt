@@ -818,6 +818,10 @@ fun ChannelScheduleDialog(
     onPlayCatchup: (CachedEpgEntity) -> Unit,
     onToggleReminder: (CachedEpgEntity) -> Unit,
     onDismiss: () -> Unit,
+    /** Keys (RemoteCommands.recordingItemKey) of programmes marked for recording. */
+    recordingKeys: Set<String> = emptySet(),
+    /** Long press on a future programme of an archive channel marks it for recording. */
+    onToggleRecording: ((CachedEpgEntity) -> Unit)? = null,
     /**
      * Draw inside the current screen instead of in a separate dialog window. The player uses
      * this: on some TV boxes a dialog window over the playing video made the video flicker
@@ -1022,6 +1026,9 @@ fun ChannelScheduleDialog(
                             val canCatchup = isPast && channel.tvArchive
                             val remKey = MatchReminderManager.reminderKey(channel.streamId, prog.startTimeMs)
                             val isReminded = isFuture && remKey in scheduledReminderKeys
+                            val canRecord = !isPast && channel.tvArchive && onToggleRecording != null
+                            val isRecorded = com.example.data.cloud.RemoteCommands
+                                .recordingItemKey(channel.streamId, prog.startTimeMs, prog.endTimeMs) in recordingKeys
 
                             Column(
                                 modifier = Modifier
@@ -1047,7 +1054,8 @@ fun ChannelScheduleDialog(
                                                 }
                                                 isFuture -> onToggleReminder(prog)
                                             }
-                                        }
+                                        },
+                                        onLongClick = if (canRecord) ({ onToggleRecording?.invoke(prog) }) else null
                                     )
                                     .background(
                                         when {
@@ -1136,6 +1144,19 @@ fun ChannelScheduleDialog(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (isRecorded) {
+                                    Text(
+                                        text = "● יוקלט (לחיצה ארוכה לביטול)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LiveCrimson
+                                    )
+                                } else if (canRecord && isFuture && prog === sortedPrograms.firstOrNull { it.startTimeMs > nowMs }) {
+                                    Text(
+                                        text = "לחיצה ארוכה על תוכנית: הקלטה",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateMutedText
+                                    )
+                                }
 
                                 if (prog.description.isNotBlank()) {
                                     Text(

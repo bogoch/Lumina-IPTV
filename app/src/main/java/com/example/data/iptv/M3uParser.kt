@@ -195,6 +195,8 @@ class M3uParser(
 
     companion object {
         private val XTREAM_PATH = Regex("""/(live|movie|series)/[^/]+/[^/]+/(\d+)(?:\.[a-z0-9]+)?$""", RegexOption.IGNORE_CASE)
+        /** Xtream "m3u_plus" live links have no "/live/": "http://host:port/user/pass/1234". */
+        private val XTREAM_SHORT_LIVE = Regex("""^[a-z]+://[^/]+/[^/]+/[^/]+/(\d+)(?:\.(?:ts|m3u8))?$""", RegexOption.IGNORE_CASE)
 
         /** Keys from before stable keys ("m3u_<position in list>"), moved over once (M3uKeyMigration). */
         val LEGACY_KEY = Regex("""^m3u_\d+$""")
@@ -217,7 +219,7 @@ class M3uParser(
                     else -> "m3u_s"
                 }
                 prefix + m.groupValues[2]
-            } ?: run {
+            } ?: XTREAM_SHORT_LIVE.find(path)?.let { "m3u_s" + it.groupValues[1] } ?: run {
                 val noLogin = path
                     .replace(Regex("""^([a-z]+://)[^/@]*@""", RegexOption.IGNORE_CASE), "$1")
                     .replace(Regex("""/(live|movie|series)/[^/]+/[^/]+/""", RegexOption.IGNORE_CASE), "/$1/")

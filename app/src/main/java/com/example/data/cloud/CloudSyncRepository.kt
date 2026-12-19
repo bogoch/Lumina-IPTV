@@ -455,6 +455,21 @@ class CloudSyncRepository(
         }
     }
 
+    /** "Send to TV": a new watch-history entry with its own id each time (see RemoteCommands). */
+    suspend fun sendCastCommand(userId: String, progress: WatchProgress, docId: String): Result<Unit> {
+        val path = "users/$userId/watchHistory/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            userDoc(uid).collection("watchHistory").document(docId).set(progress.toCreateMap(uid)).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteWatchHistoryItem(userId: String, historyId: String): Result<Unit> {
         val path = "users/$userId/watchHistory/$historyId"
         return try {

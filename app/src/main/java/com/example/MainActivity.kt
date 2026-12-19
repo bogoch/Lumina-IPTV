@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
 
         val isHardwareTv = detectAndroidTv(this)
         isHardwareTvDevice = isHardwareTv
+        // Chromecast from the phone (not on a TV, and only where Google Play services exist).
+        if (!isHardwareTv) com.example.data.cast.Chromecast.init(this)
 
         setContent {
             LuminaTheme {
@@ -95,6 +97,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleReminderIntent(intent: Intent?) {
+        // A card in the TV launcher's "continue watching" row (Watch Next).
+        com.example.data.tv.WatchNextEvents.itemKeyFrom(intent, MatchReminderReceiver.launchToken(this))?.let { key ->
+            com.example.data.tv.WatchNextEvents.post(key)
+            intent?.action = Intent.ACTION_MAIN
+            return
+        }
         val reminder = MatchReminderReceiver.reminderFromLaunchIntent(
             intent,
             MatchReminderReceiver.launchToken(this)

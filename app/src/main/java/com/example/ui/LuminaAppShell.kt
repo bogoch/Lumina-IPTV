@@ -190,6 +190,9 @@ fun LuminaAuthenticatedRoot(
     val antiSpoilerModePref by luminaViewModel.antiSpoilerModePref.collectAsStateWithLifecycle()
     val autoRemindFollowedTeamsPref by luminaViewModel.autoRemindFollowedTeams.collectAsStateWithLifecycle()
     val epgKeywordsPref by luminaViewModel.epgKeywordsPref.collectAsStateWithLifecycle()
+    val morningSummaryPref by luminaViewModel.morningSummaryEnabled.collectAsStateWithLifecycle()
+    val recordings by luminaViewModel.recordings.collectAsStateWithLifecycle()
+    val recordingKeys = remember(recordings) { recordings.map { it.key }.toSet() }
     val preferIsraeliStreamsPref by luminaViewModel.preferIsraeliStreamsPref.collectAsStateWithLifecycle()
     val highlightlyKeyPref by luminaViewModel.highlightlyKeyPref.collectAsStateWithLifecycle()
     val liveOnlyModePref by luminaViewModel.liveOnlyModePref.collectAsStateWithLifecycle()
@@ -380,6 +383,11 @@ fun LuminaAuthenticatedRoot(
         }
     }
 
+    // The TV plays what the phone sends ("שלח לטלוויזיה").
+    // Real TV hardware only: a phone switched to the TV layout must not take the commands.
+    LaunchedEffect(isHardwareTv) {
+        if (isHardwareTv) luminaViewModel.startCastReceiver()
+    }
     CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode) {
     ProvideTvFocusIndication(effectiveTvMode) {
         Box(
@@ -466,6 +474,9 @@ fun LuminaAuthenticatedRoot(
                                         fixtureBroadcasters = fixtureBroadcasters,
                                         onWatchFixture = luminaViewModel::onFixtureWatchClicked,
                                         onToggleFixtureReminder = ::requestOrToggleFixtureReminder,
+                                        recordings = recordings,
+                                        onPlayRecording = luminaViewModel::playRecording,
+                                        onDeleteRecording = luminaViewModel::deleteRecording,
                                         onToggleFavorite = luminaViewModel::toggleFavorite,
                                         onNavigateToLive = { currentTab = LuminaTab.LIVE },
                                         onNavigateToMovies = { currentTab = LuminaTab.MOVIES },
@@ -661,6 +672,8 @@ fun LuminaAuthenticatedRoot(
                                         highlightlyKey = highlightlyKeyPref,
                                         highlightlyUsage = highlightlyUsage,
                                         onSaveHighlightlyKey = luminaViewModel::setHighlightlyKey,
+                                        morningSummary = morningSummaryPref,
+                                        onToggleMorningSummary = luminaViewModel::setMorningSummaryEnabled,
                                         autoRemindFollowedTeams = autoRemindFollowedTeamsPref,
                                         onToggleAutoRemindFollowedTeams = luminaViewModel::setAutoRemindFollowedTeams,
                                         epgKeywords = epgKeywordsPref,
@@ -840,6 +853,14 @@ fun LuminaAuthenticatedRoot(
                         }
                     },
                     onStartOverCurrentProgram = luminaViewModel::playStartOverForActiveChannel,
+                    onSendToTv = { pos -> luminaViewModel.sendToTv(playback, pos) },
+                    onResumeLiveFromPause = luminaViewModel::resumeLiveFromPause,
+                    onReturnToLive = luminaViewModel::returnToLive,
+                    recordingKeys = recordingKeys,
+                    onToggleRecording = { prog ->
+                        liveChannels.firstOrNull { it.streamId == playback.itemKey }
+                            ?.let { luminaViewModel.toggleRecording(it, prog) }
+                    },
                     preferredAudioLang = preferredAudioLangPref,
                     preferredSubtitleLang = preferredSubtitleLangPref,
                     activeGoalAlert = activeGoalAlert,
@@ -866,6 +887,12 @@ fun LuminaAuthenticatedRoot(
 
             // Reminders: a notification tap opens its channel; an alarm while the app is open shows
             // a card, and at the start time switches to the channel after a short countdown.
+            val watchNextKey by com.example.data.tv.WatchNextEvents.resumeKey.collectAsStateWithLifecycle()
+            LaunchedEffect(watchNextKey) {
+                val key = watchNextKey ?: return@LaunchedEffect
+                com.example.data.tv.WatchNextEvents.consume()
+                luminaViewModel.resumeHistoryItemByKey(key)
+            }
             val reminderLaunchTarget by ReminderEvents.launchTarget.collectAsStateWithLifecycle()
             LaunchedEffect(reminderLaunchTarget) {
                 if (reminderLaunchTarget != null) {
@@ -987,7 +1014,9 @@ fun LuminaAuthenticatedRoot(
                     onPlayLive = { luminaViewModel.playLiveChannel(ch) },
                     onPlayCatchup = { prog -> luminaViewModel.playCatchupProgram(ch, prog) },
                     onToggleReminder = { prog -> requestOrToggleMatchReminder(ch, prog) },
-                    onDismiss = { scheduleDialogChannel = null }
+                    onDismiss = { scheduleDialogChannel = null },
+                    recordingKeys = recordingKeys,
+                    onToggleRecording = { prog -> luminaViewModel.toggleRecording(ch, prog) }
                 )
             }
 

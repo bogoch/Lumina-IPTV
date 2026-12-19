@@ -127,6 +127,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
@@ -224,6 +225,14 @@ fun LuminaPlayerScreen(
     onPlayCatchupProgram: (CachedEpgEntity) -> Unit = {},
     onToggleProgramReminder: (CachedEpgEntity) -> Unit = {},
     onStartOverCurrentProgram: () -> Unit = {},
+    /** Phone: hand what is playing to the TV, at the current position. */
+    onSendToTv: (Long) -> Unit = {},
+    /** Live paused for a while on an archive channel: continue from the pause point (catch-up). */
+    onResumeLiveFromPause: (Long) -> Unit = {},
+    /** In catch-up / paused live: jump back to the live broadcast. */
+    onReturnToLive: () -> Unit = {},
+    recordingKeys: Set<String> = emptySet(),
+    onToggleRecording: ((CachedEpgEntity) -> Unit)? = null,
     preferredAudioLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     activeGoalAlert: LiveGoalAlert? = null,
@@ -243,6 +252,14 @@ fun LuminaPlayerScreen(
     val setAutoPip = LocalAutoPipSetter.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val isTrueLive = request.contentType == MediaContentType.LIVE && !request.isCatchup
+    // Read by the long-lived player listener: one holder, reset when the stream changes.
+    val livePausedAt = remember { mutableLongStateOf(0L) }
+    // Set right before a pause the viewer didn't ask for (cast, sleep timer, external player),
+    // so it doesn't count as a live pause.
+    val skipLivePause = remember { booleanArrayOf(false) }
+    LaunchedEffect(request.streamUrl) { livePausedAt.longValue = 0L }
+    val latestCanTimeshift by rememberUpdatedState(isTrueLive && supportsCatchup)
+    val latestOnResumeLiveFromPause by rememberUpdatedState(onResumeLiveFromPause)
     val isSeekable = !isTrueLive
     val latestRequest by rememberUpdatedState(request)
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
@@ -260,6 +277,8 @@ fun LuminaPlayerScreen(
     var showTracksDialog by remember { mutableStateOf(false) }
     var showAudioSyncDialog by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var showCastPicker by remember { mutableStateOf(false) }
+    val castAvailable by com.example.data.cast.Chromecast.available.collectAsStateWithLifecycle()
     var isAudioOnlyMode by remember { mutableStateOf(false) }
     var audioDelayMs by remember { mutableIntStateOf(0) }
     var channelDigitBuffer by remember { mutableStateOf("") }
@@ -546,6 +565,26 @@ fun LuminaPlayerScreen(
                 isPlaying = playing
             }
 
+            // Live pause: remember when the viewer paused live; on resume after a while, continue
+            // from that moment through the provider's archive instead of jumping to live.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!latestCanTimeshift) return
+                val now = System.currentTimeMillis()
+                if (!playWhenReady) {
+                    val skip = skipLivePause[0]
+                    skipLivePause[0] = false
+                    // Only a pause from the controls, the remote or a media key while the player is
+                    // on screen. Leaving the app (ON_STOP: state already below STARTED) rejoins live.
+                    if (!skip && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    ) livePausedAt.longValue = now
+                } else if (playWhenReady && livePausedAt.longValue > 0L) {
+                    val pausedAt = livePausedAt.longValue
+                    livePausedAt.longValue = 0L
+                    if (LivePause.shouldTimeshift(pausedAt, now)) latestOnResumeLiveFromPause(pausedAt)
+                }
+            }
+
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     streamQuality = streamQuality.copy(
@@ -725,6 +764,7 @@ fun LuminaPlayerScreen(
             val rem = sleepTimerRemainingSec ?: break
             if (rem <= 1) {
                 sleepTimerRemainingSec = null
+                skipLivePause[0] = exoPlayer.playWhenReady
                 exoPlayer.pause()
                 latestOnSaveProgress(
                     latestRequest,
@@ -1121,6 +1161,7 @@ fun LuminaPlayerScreen(
         }
 
         fun openInExternalPlayer() {
+            skipLivePause[0] = exoPlayer.playWhenReady
             exoPlayer.pause()
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -1965,6 +2006,36 @@ fun LuminaPlayerScreen(
                         .align(Alignment.BottomCenter),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (request.isCatchup && request.itemKey.startsWith("catchup_")) {
+                        Surface(
+                            color = ObsidianSurface.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .testTag("player_return_to_live")
+                                .luminaInteractive(
+                                    shape = RoundedCornerShape(999.dp),
+                                    tvScale = 1.06f,
+                                    unfocusedBorderColor = LiveCrimson.copy(alpha = 0.75f),
+                                    onClick = {
+                                        interactionCounter++
+                                        onReturnToLive()
+                                    }
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(LiveCrimson))
+                                Text(
+                                    text = "חזרה לשידור החי",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = PlatinumText
+                                )
+                            }
+                        }
+                    }
                     if (isTrueLive) {
                         val curProg = nowNext.current
                         val nextProg = nowNext.next
@@ -2369,7 +2440,26 @@ fun LuminaPlayerScreen(
                     },
                     onToggleReminder = onToggleProgramReminder,
                     onDismiss = { showScheduleDialog = false },
+                    recordingKeys = recordingKeys,
+                    onToggleRecording = onToggleRecording,
                     inline = true
+                )
+            }
+        }
+
+        if (showCastPicker) {
+            run {
+                CastPickerDialog(
+                    media = com.example.data.cast.CastMedia(
+                        url = request.streamUrl,
+                        title = request.title,
+                        subtitle = request.subtitle,
+                        posterUrl = request.posterUrl,
+                        isLive = isTrueLive,
+                        positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    ),
+                    onCastStarted = { skipLivePause[0] = exoPlayer.playWhenReady; exoPlayer.pause() },
+                    onDismiss = { showCastPicker = false }
                 )
             }
         }
@@ -2400,6 +2490,13 @@ fun LuminaPlayerScreen(
                 onToggleAudioOnlyMode = { isAudioOnlyMode = !isAudioOnlyMode },
                 onCycleAspectRatio = { onChangeAspectRatio(aspectRatioMode.next()) },
                 onStartOver = onStartOverCurrentProgram,
+                onSendToTv = { onSendToTv(exoPlayer.currentPosition.coerceAtLeast(0L)) },
+                onCast = if (castAvailable) ({
+                    if (com.example.data.cast.CastLinks.isCastable(request.streamUrl)) showCastPicker = true
+                    else android.widget.Toast.makeText(
+                        context, "את השידור הזה אי אפשר להעביר ל־Chromecast.", android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }) else null,
                 onOpenCatchup = onOpenCatchupArchive,
                 onOpenMultiView = onOpenMultiView,
                 onOpenBackupStreams = { showBackupDialog = true },
