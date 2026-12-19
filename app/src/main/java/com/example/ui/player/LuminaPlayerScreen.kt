@@ -251,6 +251,8 @@ fun LuminaPlayerScreen(
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     activeGoalAlert: LiveGoalAlert? = null,
     onDismissGoalAlert: () -> Unit = {},
+    /** "Switch to the match" on a goal alert: plays from just before the goal where it can. */
+    onWatchGoal: (LiveGoalAlert) -> Unit = { onOpenParallelFixture(it.fixture) },
     onSaveProgress: (PlaybackRequest, Long, Long) -> Unit,
     onClose: () -> Unit
 ) {
@@ -1592,7 +1594,7 @@ fun LuminaPlayerScreen(
                                         unfocusedBorderColor = PitchGreen.copy(alpha = 0.6f),
                                         onClick = {
                                             onDismissGoalAlert()
-                                            onOpenParallelFixture(alert.fixture)
+                                            onWatchGoal(alert)
                                         }
                                     )
                             ) {

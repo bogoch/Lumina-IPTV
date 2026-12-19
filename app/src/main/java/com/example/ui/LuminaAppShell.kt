@@ -883,6 +883,7 @@ fun LuminaAuthenticatedRoot(
                     preferredSubtitleLang = preferredSubtitleLangPref,
                     activeGoalAlert = activeGoalAlert,
                     onDismissGoalAlert = luminaViewModel::dismissGoalAlert,
+                    onWatchGoal = luminaViewModel::watchGoalFromAlert,
                     onSaveProgress = luminaViewModel::savePlaybackProgress,
                     onClose = luminaViewModel::closePlayer
                 )
