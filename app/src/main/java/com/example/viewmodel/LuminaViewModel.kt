@@ -60,6 +60,12 @@ import com.example.data.sync.BackgroundSyncScheduler
 import com.example.data.sync.CatalogSync
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.example.data.iptv.AutoReminders
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -163,12 +169,14 @@ sealed interface CatchupDialogState {
     ) : CatchupDialogState
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class LuminaViewModel(
     private val currentUserId: String,
     private val cloudRepo: CloudSyncRepository,
     val catalogRepo: IptvCatalogRepository,
     private val prefsRepo: PreferencesRepository,
+    /** Sets a reminder alarm (auto reminders); false when it could not be set. */
+    private val scheduleReminderAlarm: (AutoReminders.Candidate) -> Boolean = { false },
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -204,7 +212,10 @@ class LuminaViewModel(
             val localDb = LuminaDatabase.getInstance(appCtx)
             val catalogRepo = IptvCatalogRepository(appCtx, localDb.iptvDao())
             val prefsRepo = PreferencesRepository(appCtx)
-            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo) { interval, wifiOnly, lastSyncMs ->
+            val scheduleAlarm: (AutoReminders.Candidate) -> Boolean = { c ->
+                MatchReminderManager.scheduleReminder(appCtx, c.channelName, c.title, c.streamId, c.startMs)
+            }
+            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, scheduleAlarm) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
         }
@@ -928,6 +939,7 @@ class LuminaViewModel(
         }
         startHighlightlyKeySync()
         startStreamQualitySync()
+        startAutoReminders()
 
         // Stagger football fixtures load so cold launch stays instantaneous and responsive
         safeScope.launch {
@@ -2433,8 +2445,99 @@ class LuminaViewModel(
 
             _footballFixtures.value = list
             if (!silent) _footballLoading.value = false
+            if (dayOffset == 0 || dayOffset == 1) scheduleFixtureAutoReminders(list)
         }
     }
+
+    /** Followed teams' matches today/tomorrow, and guide keyword hits, get reminders by themselves. */
+    private fun startAutoReminders() {
+        // Tomorrow's fixtures once per app start, from free sources only (Highlightly cache only).
+        safeScope.launch {
+            delay(20_000L)
+            if (!prefsRepo.autoRemindFollowedTeams.first()) return@launch
+            val leagues = prefsRepo.followedLeagues.first()
+            val tomorrow = runCatching {
+                footballApiClient.fetchScoreboards(leagues, 1, QuotaUse.CACHE_ONLY)
+            }.getOrDefault(emptyList())
+            scheduleFixtureAutoReminders(tomorrow)
+        }
+        // Guide keywords: rescanned when the guide, the channels or the words change.
+        safeScope.launch {
+            prefsRepo.epgKeywords
+                .map { AutoReminders.parseKeywords(it) }
+                .distinctUntilChanged()
+                .flatMapLatest { words ->
+                    if (words.isEmpty()) flowOf(null)
+                    else combine(baseEpgByChannelId, liveChannels, favorites) { epg, chs, favs ->
+                        Triple(words, epg to chs, favs)
+                    }.debounce(5_000L)
+                }
+                .filterNotNull()
+                .collectLatest { (words, data, favs) ->
+                    val (epg, chs) = data
+                    if (epg.isEmpty() || chs.isEmpty()) return@collectLatest
+                    val favIds = favs.filter { it.contentType == MediaContentType.LIVE.name }
+                        .map { it.itemKey }.toSet()
+                    val candidates = withContext(Dispatchers.Default) {
+                        AutoReminders.keywordCandidates(epg, chs, words, System.currentTimeMillis(), favIds)
+                    }
+                    scheduleAutoReminders(candidates)
+                }
+        }
+    }
+
+    private suspend fun scheduleFixtureAutoReminders(fixtures: List<FootballFixture>) {
+        if (fixtures.isEmpty() || !prefsRepo.autoRemindFollowedTeams.first()) return
+        val candidates = AutoReminders.fixtureCandidates(
+            fixtures, prefsRepo.followedTeams.first(), System.currentTimeMillis()
+        )
+        scheduleAutoReminders(candidates)
+    }
+
+    private val autoReminderMutex = Mutex()
+
+    private suspend fun scheduleAutoReminders(candidates: List<AutoReminders.Candidate>) {
+        if (candidates.isEmpty()) return
+        autoReminderMutex.withLock {
+            val fresh = AutoReminders.newOnly(
+                candidates, prefsRepo.autoReminderSeen(), prefsRepo.scheduledReminderKeys.first()
+            )
+            if (fresh.isEmpty()) return
+            val set = fresh.filter { c ->
+                scheduleReminderAlarm(c).also { ok ->
+                    if (ok) prefsRepo.addScheduledReminder(
+                        ScheduledReminderRecord(c.key, c.streamId, c.channelName, c.title, c.startMs)
+                    )
+                }
+            }
+            prefsRepo.addAutoReminderSeen(fresh.map { it.key }, System.currentTimeMillis())
+            if (set.isNotEmpty()) {
+                _statusBanner.value = if (set.size == 1) "נקבעה תזכורת אוטומטית: ${set.first().title}"
+                else "נקבעו ${set.size} תזכורות אוטומטיות. אפשר לבטל במסך התזכורות."
+            }
+        }
+    }
+
+    fun setAutoRemindFollowedTeams(enabled: Boolean) {
+        safeScope.launch {
+            prefsRepo.setAutoRemindFollowedTeams(enabled)
+            if (enabled) scheduleFixtureAutoReminders(_footballFixtures.value)
+        }
+    }
+
+    fun setEpgKeywords(raw: String) {
+        safeScope.launch {
+            prefsRepo.setEpgKeywords(raw)
+            val words = AutoReminders.parseKeywords(raw)
+            _statusBanner.value = if (words.isEmpty()) "התראות לפי מילים כבויות."
+            else "נשמר. תקבל תזכורת לתוכניות עם: ${words.joinToString(", ")}"
+        }
+    }
+
+    val autoRemindFollowedTeams: StateFlow<Boolean> = prefsRepo.autoRemindFollowedTeams
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val epgKeywordsPref: StateFlow<String> = prefsRepo.epgKeywords
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     fun toggleFollowedLeague(slug: String) {
         safeScope.launch {

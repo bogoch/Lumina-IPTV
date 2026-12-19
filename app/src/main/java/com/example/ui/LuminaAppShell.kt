@@ -188,6 +188,8 @@ fun LuminaAuthenticatedRoot(
     val followedLeaguesPref by luminaViewModel.followedLeaguesPref.collectAsStateWithLifecycle()
     val followedTeamsPref by luminaViewModel.followedTeamsPref.collectAsStateWithLifecycle()
     val antiSpoilerModePref by luminaViewModel.antiSpoilerModePref.collectAsStateWithLifecycle()
+    val autoRemindFollowedTeamsPref by luminaViewModel.autoRemindFollowedTeams.collectAsStateWithLifecycle()
+    val epgKeywordsPref by luminaViewModel.epgKeywordsPref.collectAsStateWithLifecycle()
     val preferIsraeliStreamsPref by luminaViewModel.preferIsraeliStreamsPref.collectAsStateWithLifecycle()
     val highlightlyKeyPref by luminaViewModel.highlightlyKeyPref.collectAsStateWithLifecycle()
     val liveOnlyModePref by luminaViewModel.liveOnlyModePref.collectAsStateWithLifecycle()
@@ -656,6 +658,10 @@ fun LuminaAuthenticatedRoot(
                                         highlightlyKey = highlightlyKeyPref,
                                         highlightlyUsage = highlightlyUsage,
                                         onSaveHighlightlyKey = luminaViewModel::setHighlightlyKey,
+                                        autoRemindFollowedTeams = autoRemindFollowedTeamsPref,
+                                        onToggleAutoRemindFollowedTeams = luminaViewModel::setAutoRemindFollowedTeams,
+                                        epgKeywords = epgKeywordsPref,
+                                        onSaveEpgKeywords = luminaViewModel::setEpgKeywords,
                                         onOpenFootballCenter = {
                                             showFootballCenter = true
                                             luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true)

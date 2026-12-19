@@ -410,6 +410,42 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[keyEpgTimeOffsetMin] = offsetMin.coerceIn(-1440, 1440) }
     }
 
+    /** Auto reminders for the followed teams' matches (on by default). */
+    val autoRemindFollowedTeams: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[booleanPreferencesKey("auto_remind_followed_teams")] ?: true
+    }
+
+    suspend fun setAutoRemindFollowedTeams(enabled: Boolean) {
+        context.luminaDataStore.edit { it[booleanPreferencesKey("auto_remind_followed_teams")] = enabled }
+    }
+
+    /** Guide keywords ("ביתר, דרבי"): a programme whose title has one gets a reminder. */
+    val epgKeywords: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[stringPreferencesKey("epg_keywords")] ?: ""
+    }
+
+    suspend fun setEpgKeywords(raw: String) {
+        context.luminaDataStore.edit { it[stringPreferencesKey("epg_keywords")] = raw.trim() }
+    }
+
+    /**
+     * Reminder keys the app already set by itself. Never set again, so a reminder the viewer
+     * cancelled stays cancelled. Old entries (by start time in the key) are dropped.
+     */
+    suspend fun autoReminderSeen(): Set<String> =
+        context.luminaDataStore.data.first()[stringSetPreferencesKey("auto_reminder_seen")] ?: emptySet()
+
+    suspend fun addAutoReminderSeen(keys: Collection<String>, nowMs: Long) {
+        context.luminaDataStore.edit { prefs ->
+            val k = stringSetPreferencesKey("auto_reminder_seen")
+            val kept = (prefs[k] ?: emptySet()).filter { key ->
+                val start = key.substringAfterLast("::").toLongOrNull() ?: 0L
+                start > nowMs - 2 * 24 * 3_600_000L
+            }
+            prefs[k] = (kept + keys).toSet()
+        }
+    }
+
     /** One-time markers (data migrations and the like). */
     suspend fun isOneTimeDone(name: String): Boolean =
         context.luminaDataStore.data.first()[booleanPreferencesKey("once_$name")] == true
