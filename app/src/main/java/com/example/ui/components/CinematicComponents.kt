@@ -687,10 +687,10 @@ fun ChannelCard(
                     color = SlateMutedText,
                     modifier = Modifier.widthIn(min = 22.dp)
                 )
-                // Name + markers get two thirds of the row after the number, "next" at most one
-                // third, so neither the name nor the markers are squeezed out by the other.
+                // Name + markers get 60% of the row after the number, "next" at most 40%,
+                // so neither the name nor the markers are squeezed out by the other.
                 Row(
-                    modifier = Modifier.weight(2f),
+                    modifier = Modifier.weight(3f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -732,7 +732,7 @@ fun ChannelCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.weight(2f, fill = false)
                     )
                 }
             }
