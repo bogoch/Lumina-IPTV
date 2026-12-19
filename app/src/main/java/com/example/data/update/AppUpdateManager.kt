@@ -126,7 +126,11 @@ object AppUpdateManager {
             result.fold(
                 onSuccess = { info ->
                     if (info != null && info.versionCode > BuildConfig.VERSION_CODE) {
-                        _state.value = AppUpdateState.Available(info)
+                        // Already downloaded this version: keep it ready, don't fetch it again.
+                        _state.value = if (current is AppUpdateState.ReadyToInstall &&
+                            current.info.versionCode == info.versionCode &&
+                            current.apk.exists()
+                        ) current else AppUpdateState.Available(info)
                         if (userInitiated || !isSnoozed(appContext, info.versionCode)) {
                             _dialogVisible.value = true
                         }
@@ -199,8 +203,11 @@ object AppUpdateManager {
 
     private fun startDownload(context: Context, info: AppUpdateInfo) {
         val appContext = context.applicationContext
+        // Set before the coroutine starts: a quick second tap now finds "Downloading" and does
+        // nothing, instead of starting a second download into the same file.
+        if (_state.value is AppUpdateState.Downloading) return
+        _state.value = AppUpdateState.Downloading(info, null)
         activeJob = scope.launch {
-            _state.value = AppUpdateState.Downloading(info, null)
             val result = runCatching { downloadApk(appContext, info) }
             result.fold(
                 onSuccess = { apk ->

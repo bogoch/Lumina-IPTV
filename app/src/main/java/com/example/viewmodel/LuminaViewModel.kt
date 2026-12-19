@@ -20,6 +20,8 @@ import com.example.data.football.HighlightlyUsage
 import com.example.data.cloud.HighlightlyKeySync
 import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
+import com.example.data.local.StreamQualityMemory
+import com.example.data.iptv.ReminderEvents
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
 import com.example.data.football.FixtureWatchTarget
@@ -77,6 +79,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -181,6 +186,8 @@ class LuminaViewModel(
     companion object {
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
+        private const val CATALOG_WAIT_MS = 30_000L
+        private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
         private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
@@ -446,16 +453,15 @@ class LuminaViewModel(
 
     // --- CLOUD STREAMS (TWO-TIER CANCELLATION UNWRAPPING) ---
 
+    // Cloud listeners: on an error keep the last good value (the app must not fall back to "add a
+    // provider" while Room still holds the catalog) and listen again with growing back-off.
     val playlists: StateFlow<List<PlaylistProfile>> = cloudRepo.observePlaylists(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val root = firestoreError ?: error
+        .retryCloudListener(
+            label = "playlists",
+            onRecovered = { if (_cloudError.value == CLOUD_OUTAGE_MESSAGE) _cloudError.value = null }
+        ) { root ->
+            _cloudError.value = CLOUD_OUTAGE_MESSAGE
             Log.w(TAG, "Failed to observe playlists", root)
-            _cloudError.value = root.message ?: "שגיאה בטעינת ספקי ה-IPTV מהענן"
-            emit(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -470,14 +476,7 @@ class LuminaViewModel(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     private val rawCloudFavorites: StateFlow<List<FavoriteItem>> = cloudRepo.observeFavorites(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Failed to observe favorites", firestoreError ?: error)
-            emit(emptyList())
-        }
+        .retryCloudListener("favorites") { root -> Log.w(TAG, "Failed to observe favorites", root) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val favorites: StateFlow<List<FavoriteItem>> = rawCloudFavorites
@@ -533,14 +532,7 @@ class LuminaViewModel(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
 
     val watchHistory: StateFlow<List<WatchProgress>> = cloudRepo.observeWatchHistory(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Failed to observe watch history", firestoreError ?: error)
-            emit(emptyList())
-        }
+        .retryCloudListener("watch history") { root -> Log.w(TAG, "Failed to observe watch history", root) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     // --- LOCAL ROOM CACHE STREAMS SCOPED TO ACTIVE PLAYLIST ---
@@ -894,7 +886,14 @@ class LuminaViewModel(
             } else {
                 val cur = all.firstOrNull { it.streamId == req.itemKey }
                 val autoSameChannel = if (cur != null) {
-                    MatchStreamMatcher.findBackupStreamsForChannel(cur, all)
+                    // Same-channel feeds: best measured quality first (the automatic failover and
+                    // the "switch source" list both take them in this order).
+                    val qualities = StreamQualityMemory.all.value
+                    StreamQualityMemory.rankByMeasured(
+                        MatchStreamMatcher.findBackupStreamsForChannel(cur, all),
+                        streamIdOf = { it.streamId },
+                        measured = { id -> qualities[StreamQualityMemory.key(req.playlistId, id)] }
+                    )
                 } else {
                     emptyList()
                 }
@@ -1081,6 +1080,10 @@ class LuminaViewModel(
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun showStatus(message: String) {
+        _statusBanner.value = message
     }
 
     fun clearBanners() {
@@ -1273,6 +1276,42 @@ class LuminaViewModel(
             playLiveChannel(ch)
         } else {
             _statusBanner.value = "הערוץ \"${record.channelName}\" לא נמצא בקטלוג הפעיל."
+        }
+    }
+
+    /**
+     * Opens what a reminder points at: from a notification tap (possibly a cold start, so wait for
+     * the catalog) or from the in-app "starting now" card. Fixture reminders ("fix_<eventId>")
+     * resolve to the broadcasting channel; today's fixtures are fetched if they aren't loaded yet
+     * (free scoreboard sources only, Highlightly from cache only).
+     */
+    fun openReminderFromNotification(reminder: ReminderEvents.Reminder) {
+        safeScope.launch {
+            withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }
+            val record = prefsRepo.scheduledReminderRecords.first()
+                .firstOrNull { it.streamId == reminder.streamId }
+                ?: ScheduledReminderRecord(
+                    key = MatchReminderManager.reminderKey(reminder.streamId, reminder.startTimeMs),
+                    streamId = reminder.streamId,
+                    channelName = reminder.channelName,
+                    programTitle = reminder.programTitle,
+                    startTimeMs = reminder.startTimeMs
+                )
+            if (record.isFootballFixture) {
+                val eventId = record.streamId.removePrefix("fix_")
+                if (_footballFixtures.value.none { it.eventId == eventId }) {
+                    val leagues = prefsRepo.followedLeagues.first()
+                    val today = runCatching {
+                        footballApiClient.fetchScoreboards(leagues, 0, QuotaUse.CACHE_ONLY)
+                    }.getOrDefault(emptyList())
+                    val fx = today.firstOrNull { it.eventId == eventId }
+                    if (fx != null) {
+                        onFixtureWatchClicked(fx)
+                        return@launch
+                    }
+                }
+            }
+            openReminderTarget(record)
         }
     }
 
@@ -1904,6 +1943,7 @@ class LuminaViewModel(
             return
         }
         _catchupDialogState.value = CatchupDialogState.None
+        safeScope.launch {
         val durationMin = (((program.endTimeMs - program.startTimeMs) / 60_000L).toInt()).coerceAtLeast(5)
         val catchupUrl = XtreamClient.buildCatchupUrl(
             serverUrl = pl.serverUrl,
@@ -1911,7 +1951,8 @@ class LuminaViewModel(
             password = pl.password,
             streamId = channel.streamId,
             startTimeMs = program.startTimeMs,
-            durationMinutes = durationMin
+            durationMinutes = durationMin,
+            serverTimeZone = XtreamClient.resolveServerTimeZone(prefsRepo.serverTimezone(pl.id))
         )
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
@@ -1927,6 +1968,7 @@ class LuminaViewModel(
             epgChannelId = channel.epgChannelId,
             isCatchup = true
         )
+        }
     }
 
     private fun loadShortEpgIfNeeded(pl: PlaylistProfile, channel: CachedChannelEntity) {
@@ -2155,6 +2197,8 @@ class LuminaViewModel(
                     it.contentType == request.contentType.name &&
                     it.itemKey == request.itemKey
             }
+            // A movie or episode opened for a moment doesn't go into "continue watching".
+            if (!ContinueWatching.shouldSave(request.contentType, positionMs, existing != null)) return@launch
             val progress = WatchProgress(
                 userId = currentUserId,
                 playlistId = request.playlistId,
@@ -2737,3 +2781,31 @@ class LuminaViewModel(
         return EpgNowNext(current, next)
     }
 }
+
+/**
+ * Re-subscribes a Firestore snapshot flow after an error, with back-off (2 s doubling to 60 s),
+ * instead of ending it. [onOutage] runs on the first error of each outage, [onRecovered] when data
+ * arrives again after one; the back-off starts over after each recovery. Cancellation passes through.
+ */
+private fun <T> kotlinx.coroutines.flow.Flow<T>.retryCloudListener(
+    label: String,
+    onRecovered: () -> Unit = {},
+    onOutage: (Throwable) -> Unit
+): kotlinx.coroutines.flow.Flow<T> {
+    val failures = java.util.concurrent.atomic.AtomicLong(0L)
+    return this
+        .onEach { if (failures.getAndSet(0L) > 0L) onRecovered() }
+        .retryWhen { error, _ ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) return@retryWhen false
+            val n = failures.getAndIncrement()
+            if (n == 0L) onOutage(firestoreError ?: error)
+            kotlinx.coroutines.delay(cloudRetryDelayMs(n))
+            true
+        }
+}
+
+internal fun cloudRetryDelayMs(attempt: Long): Long =
+    (2_000L shl attempt.coerceAtMost(5L).toInt()).coerceAtMost(60_000L)

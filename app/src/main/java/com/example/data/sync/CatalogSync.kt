@@ -69,6 +69,9 @@ object CatalogSync {
             return if (result.isSuccess) {
                 prefsRepo.setLastLocalSyncMs(System.currentTimeMillis())
                 cloudRepo.markPlaylistSynced(userId, profile.id)
+                result.getOrNull()?.serverTimezone?.takeIf { it.isNotBlank() }?.let {
+                    prefsRepo.setServerTimezone(profile.id, it)
+                }
                 Outcome.Success(result.getOrNull())
             } else {
                 Outcome.Failure(result.exceptionOrNull() ?: IllegalStateException("סנכרון הספק נכשל."))

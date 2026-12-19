@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import android.os.SystemClock
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
@@ -283,6 +284,17 @@ fun LuminaPlayerScreen(
     var playbackEnded by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var reconnectAttempts by remember { mutableIntStateOf(0) }
+    // When the current stream became ready (0 = not playing). See StreamErrorPolicy.STEADY_PLAYBACK_MS.
+    var readySinceMs by remember { mutableLongStateOf(0L) }
+    // Sources already tried by automatic failover since playback was last healthy.
+    val failoverTried = remember { mutableSetOf<String>() }
+    var failoverNotice by remember { mutableStateOf<String?>(null) }
+    // Errors since the stream last became ready (any kind).
+    var attemptsSinceReady by remember { mutableIntStateOf(0) }
+    // The source automatic failover just switched to; any other new source starts a fresh chain.
+    var autoFailoverTarget by remember { mutableStateOf<String?>(null) }
+    val latestBackupChannels by rememberUpdatedState(backupChannels)
+    val latestOnSwitchBackup by rememberUpdatedState(onSwitchBackupChannel)
     var isReconnecting by remember { mutableStateOf(false) }
     var currentPosMs by remember(request.streamUrl) { mutableLongStateOf(request.startPositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -517,7 +529,11 @@ fun LuminaPlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     errorText = null
                     isReconnecting = false
-                    reconnectAttempts = 0
+                    // The retry counter only starts over after real playback (see onPlayerError):
+                    // a dead channel whose playlist loads but whose video doesn't would otherwise
+                    // reset it on every attempt and spin forever.
+                    if (readySinceMs == 0L) readySinceMs = SystemClock.elapsedRealtime()
+                    attemptsSinceReady = 0
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 }
             }
@@ -563,14 +579,41 @@ fun LuminaPlayerScreen(
                 // Network drops and stalls are retried for as long as the viewer stays on the
                 // channel. Errors that won't fix themselves (stream gone, no access, unplayable
                 // format) get a few tries, then show the error.
-                val permanent = error.errorCode in PERMANENT_STREAM_ERRORS
+                val now = SystemClock.elapsedRealtime()
+                if (readySinceMs > 0L && now - readySinceMs >= StreamErrorPolicy.STEADY_PLAYBACK_MS) {
+                    reconnectAttempts = 0
+                    failoverTried.clear()
+                }
+                readySinceMs = 0L
+                attemptsSinceReady += 1
+                val permanent = StreamErrorPolicy.isPermanent(error.errorCode, StreamErrorPolicy.httpStatusOf(error))
                 val maxAttempts = if (permanent) 3 else Int.MAX_VALUE
-                if (latestIsTrueLive && latestAutoReconnect && reconnectAttempts < maxAttempts) {
+                // A source that keeps failing without ever playing (503, expired line) moves to a
+                // backup after a few tries instead of retrying forever; with no backup it keeps trying.
+                val stuck = !permanent && attemptsSinceReady > StreamErrorPolicy.TRANSIENT_FAILOVER_AFTER &&
+                    latestBackupChannels.any { it.streamId !in failoverTried && it.streamId != latestRequest.itemKey }
+                if (!stuck && latestIsTrueLive && latestAutoReconnect && reconnectAttempts < maxAttempts) {
                     reconnectAttempts += 1
                     isReconnecting = true
                     isBuffering = true
                     errorText = null
                 } else {
+                    // This source is dead: move to the best backup source of the same channel
+                    // once, before showing an error.
+                    val backup = if (latestIsTrueLive && latestAutoReconnect) {
+                        failoverTried.add(latestRequest.itemKey)
+                        StreamErrorPolicy.pickFailover(latestBackupChannels, failoverTried)
+                    } else null
+                    if (backup != null) {
+                        failoverTried.add(backup.streamId)
+                        autoFailoverTarget = backup.streamId
+                        failoverNotice = "המקור לא עובד. עברתי אל ${backup.name}"
+                        isReconnecting = false
+                        isBuffering = true
+                        errorText = null
+                        latestOnSwitchBackup(backup)
+                        return
+                    }
                     isReconnecting = false
                     isBuffering = false
                     errorText = "לא ניתן לנגן את הזרם כרגע (${error.errorCodeName}). בדוק חיבור רשת, נסה שוב או פתח בנגן חיצוני."
@@ -613,6 +656,11 @@ fun LuminaPlayerScreen(
         errorText = null
         isReconnecting = false
         reconnectAttempts = 0
+        readySinceMs = 0L
+        attemptsSinceReady = 0
+        // A zap or a source picked by hand: earlier failover attempts no longer apply.
+        if (request.itemKey != autoFailoverTarget) failoverTried.clear()
+        autoFailoverTarget = null
         isBuffering = true
         playbackEnded = false
         durationMs = 0L
@@ -1142,6 +1190,36 @@ fun LuminaPlayerScreen(
                         color = PlatinumText
                     )
                 }
+            }
+        }
+
+        // Automatic switch to a backup source: say so for a few seconds.
+        LaunchedEffect(failoverNotice) {
+            if (failoverNotice != null) {
+                delay(5_000L)
+                failoverNotice = null
+            }
+        }
+        AnimatedVisibility(
+            visible = failoverNotice != null && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 24.dp)
+        ) {
+            Surface(
+                color = ObsidianSurface.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(999.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.65f))
+            ) {
+                Text(
+                    text = failoverNotice.orEmpty(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = PlatinumText,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                )
             }
         }
 
@@ -2336,14 +2414,3 @@ fun LuminaPlayerScreen(
 /** Arrow keys the timeline handles itself on the remote (their key-up is swallowed too). */
 private val SLIDER_REMOTE_KEYS = setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
 
-/** Playback errors that retrying the same URL won't fix. */
-private val PERMANENT_STREAM_ERRORS = setOf(
-    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
-    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
-    PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
-    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
-)

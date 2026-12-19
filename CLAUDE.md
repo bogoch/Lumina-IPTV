@@ -43,5 +43,5 @@ Android IPTV player for phone, tablet and Android TV. Hebrew (RTL) UI. Personal 
 - Run code review and security review on every PR, and list findings and fixes in the PR body.
 - Bugs: find the root cause first (Crashlytics, reproduce, failing test), then fix.
 - Free tools only. Say the cost before suggesting anything paid.
-- Features the owner chose not to have: PIN or parental lock, night audio boost, long-press menu on "continue watching". Do not add them.
+- Features the owner chose not to have: PIN or parental lock, night audio boost. Do not add them.
 - Model: Sonnet for most work (UI, text, simple bugs, tests); Opus for heavy or risky work (core playback, sync, security, big refactors). Say which one in the first line of each task.

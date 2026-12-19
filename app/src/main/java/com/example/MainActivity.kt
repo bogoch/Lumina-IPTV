@@ -3,6 +3,7 @@ package com.example
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -24,6 +25,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.data.diagnostics.CrashLog
 import com.example.data.iptv.MatchReminderManager
+import com.example.data.iptv.MatchReminderReceiver
+import com.example.data.iptv.ReminderEvents
 import com.example.ui.components.CrashReportDialog
 import kotlinx.coroutines.launch
 import com.example.data.cloud.authStateFlow
@@ -49,6 +52,8 @@ class MainActivity : ComponentActivity() {
         LowMemoryImageLoader.installIfNeeded(this)
         com.example.data.local.StreamQualityMemory.attach(applicationContext)
         pendingCrashReport = CrashLog.takePendingReport(this)
+        // Opened from a reminder notification: play that channel once the catalog is ready.
+        if (savedInstanceState == null) handleReminderIntent(intent)
         // Alarms are cleared by a force-stop or a reboot; restore saved reminders.
         lifecycleScope.launch { runCatching { MatchReminderManager.rescheduleAll(applicationContext) } }
         enableEdgeToEdge(
@@ -81,6 +86,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleReminderIntent(intent)
+    }
+
+    private fun handleReminderIntent(intent: Intent?) {
+        val reminder = MatchReminderReceiver.reminderFromLaunchIntent(
+            intent,
+            MatchReminderReceiver.launchToken(this)
+        ) ?: return
+        ReminderEvents.postLaunchTarget(reminder)
+        // Consumed: a later recreation of the activity must not replay it.
+        intent?.action = Intent.ACTION_MAIN
     }
 
     private fun updateAutoPipEnabled(enabled: Boolean) {

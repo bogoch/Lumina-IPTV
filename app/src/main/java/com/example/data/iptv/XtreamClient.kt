@@ -65,16 +65,29 @@ class XtreamClient(
             return "$base/xmltv.php?username=${urlEncode(username)}&password=${urlEncode(password)}"
         }
 
+        /** The server's zone from its account info ("Europe/Amsterdam"), or null when unknown. */
+        fun resolveServerTimeZone(id: String?): java.util.TimeZone? {
+            val trimmed = id?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            if (trimmed !in java.util.TimeZone.getAvailableIDs()) return null
+            return java.util.TimeZone.getTimeZone(trimmed)
+        }
+
         fun buildCatchupUrl(
             serverUrl: String,
             username: String,
             password: String,
             streamId: String,
             startTimeMs: Long,
-            durationMinutes: Int
+            durationMinutes: Int,
+            /** The provider's clock (server_info.timezone). Null = the device's zone. */
+            serverTimeZone: java.util.TimeZone? = null
         ): String {
             val base = normalizeServerUrl(serverUrl)
-            val startFormatted = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).format(Date(startTimeMs))
+            // Xtream reads the archive start in the server's local time, not the viewer's.
+            val startFormatted = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US)
+                .apply { if (serverTimeZone != null) timeZone = serverTimeZone }
+                .format(Date(startTimeMs))
             val safeDuration = durationMinutes.coerceIn(5, 360)
             return "$base/timeshift/${username.trim()}/${password.trim()}/$safeDuration/$startFormatted/$streamId.ts"
         }

@@ -1,6 +1,5 @@
 package com.example.data.sync
 
-import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
@@ -30,11 +29,13 @@ class CatalogSyncWorker(
         val prefsRepo = PreferencesRepository(appCtx)
         if (prefsRepo.autoSyncInterval.first() == AutoSyncInterval.MANUAL) return Result.success()
 
-        // On a weak box a full sync next to a playing stream can run the app out of memory, so wait
-        // (with growing back-off) while the app is on screen or playing, but not forever.
+        // On a weak box a full sync next to a playing stream can run the app out of memory: while a
+        // player is open, try again later in a separate job (never forced). Only playback counts,
+        // so a box that just sits on the home screen all day still syncs.
         val budget = MemoryBudget.forDevice(appCtx)
-        if (budget == MemoryBudget.LOW && isAppInUse() && runAttemptCount < MAX_POSTPONES) {
-            return Result.retry()
+        if (budget == MemoryBudget.LOW && isPlaying()) {
+            BackgroundSyncScheduler.postpone(appCtx, prefsRepo.autoSyncWifiOnly.first())
+            return Result.success()
         }
 
         val userId = FirebaseAuth.getInstance().currentUser?.uid ?: return Result.success()
@@ -69,12 +70,8 @@ class CatalogSyncWorker(
         }
     }
 
-    /** Visible on screen, or playing in the background (foreground media service). */
-    private fun isAppInUse(): Boolean {
-        val info = ActivityManager.RunningAppProcessInfo()
-        ActivityManager.getMyMemoryState(info)
-        return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-    }
+    /** A player screen is open in this process (WorkManager runs in the app's own process). */
+    private fun isPlaying(): Boolean = com.example.ui.player.PlayerPresence.isOpen
 
     private fun retryOrFail(): Result =
         if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
@@ -82,6 +79,5 @@ class CatalogSyncWorker(
     companion object {
         private const val TAG = "LuminaBgSync"
         private const val MAX_RETRIES = 2
-        private const val MAX_POSTPONES = 6
     }
 }

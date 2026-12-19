@@ -31,12 +31,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,6 +84,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.ContinueWatching
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.favoriteCompositeKey
 import java.util.Calendar
@@ -111,6 +117,7 @@ fun HomeScreen(
     onOpenMovie: (CachedVodEntity) -> Unit,
     onOpenSeries: (CachedSeriesEntity) -> Unit,
     onResumeProgress: (WatchProgress) -> Unit,
+    onRemoveFromHistory: (WatchProgress) -> Unit = {},
     onToggleFavorite: (MediaContentType, String, String, String, String, String) -> Unit,
     onNavigateToLive: () -> Unit,
     onNavigateToMovies: () -> Unit,
@@ -158,13 +165,29 @@ fun HomeScreen(
             .take(15)
             .toList()
     }
-    val activeHistory = remember(watchHistory, activePlaylist.id) {
-        watchHistory
-            .filter {
-                it.playlistId == activePlaylist.id &&
-                    MediaContentType.fromRaw(it.contentType) != MediaContentType.LIVE
+    var editingHistory by remember(activePlaylist.id) { mutableStateOf(false) }
+    var confirmRemoveItem by remember { mutableStateOf<WatchProgress?>(null) }
+    confirmRemoveItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { confirmRemoveItem = null },
+            title = { Text("להסיר מהמשך צפייה?") },
+            text = { Text(item.title) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRemoveFromHistory(item)
+                    confirmRemoveItem = null
+                }) { Text("הסר") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveItem = null }) { Text("ביטול") }
             }
-            .take(15)
+        )
+    }
+    val activeHistory = remember(watchHistory, activePlaylist.id) {
+        ContinueWatching.rowFor(watchHistory, activePlaylist.id)
+    }
+    LaunchedEffect(activeHistory.isEmpty()) {
+        if (activeHistory.isEmpty()) editingHistory = false
     }
 
     // "הערב בטלוויזיה" (Prime Time 20:00–23:59 tonight across Favorite channels, falling back to top Live channels)
@@ -206,10 +229,36 @@ fun HomeScreen(
     }
 
     // Dynamic focus-driven hero spotlight (updates smoothly as user navigates with Android TV D-Pad!)
-    val defaultHero: HeroSpotlightModel? = remember(vodMovies, channels, favoriteChannels, epgMap) {
+    // Order: the channel watched last (one press back to it), then a favourite, then a movie.
+    val defaultHero: HeroSpotlightModel? = remember(vodMovies, channels, favoriteChannels, recentLiveChannels, epgMap) {
         val firstVod = vodMovies.firstOrNull { it.posterUrl.isNotBlank() } ?: vodMovies.firstOrNull()
-        val firstChannel = favoriteChannels.firstOrNull() ?: channels.firstOrNull()
+        val lastChannel = recentLiveChannels.firstOrNull()
+        val firstChannel = lastChannel ?: favoriteChannels.firstOrNull() ?: channels.firstOrNull()
+        val preferChannel = lastChannel != null || favoriteChannels.isNotEmpty() || firstVod == null
         when {
+            firstChannel != null && preferChannel -> {
+                val now = findNowNext.forChannel(firstChannel).current
+                HeroSpotlightModel(
+                    contentType = MediaContentType.LIVE,
+                    itemKey = firstChannel.streamId,
+                    title = firstChannel.name,
+                    subtitle = now?.title ?: firstChannel.categoryName,
+                    badge = if (firstChannel == lastChannel) "ערוץ אחרון" else firstChannel.categoryName,
+                    isLive = true,
+                    backdropUrl = firstChannel.logoUrl,
+                    onPlay = { onPlayChannel(firstChannel) },
+                    onToggleFavorite = {
+                        onToggleFavorite(
+                            MediaContentType.LIVE,
+                            firstChannel.streamId,
+                            firstChannel.name,
+                            firstChannel.categoryName,
+                            firstChannel.logoUrl,
+                            firstChannel.streamUrl
+                        )
+                    }
+                )
+            }
             firstVod != null -> HeroSpotlightModel(
                 contentType = MediaContentType.MOVIE,
                 itemKey = firstVod.streamId,
@@ -259,6 +308,16 @@ fun HomeScreen(
 
     var focusedHero by remember(activePlaylist.id) { mutableStateOf<HeroSpotlightModel?>(null) }
     val hero = focusedHero ?: defaultHero
+
+    // TV: when Home opens, the remote starts on "צפה עכשיו" instead of nowhere.
+    val heroPlayFocus = remember { FocusRequester() }
+    val hasHero = hero != null
+    LaunchedEffect(isTv, hasHero) {
+        if (isTv && hasHero) {
+            withFrameNanos { }
+            runCatching { heroPlayFocus.requestFocus() }
+        }
+    }
 
     val showFootballBanner = sportsHub.hasAnySportsContent || footballFixtures.isNotEmpty()
     val showRemindersPill = scheduledRemindersCount > 0
@@ -438,6 +497,7 @@ fun HomeScreen(
                     isFavorite = heroIsFavorite,
                     onPlayClick = hero.onPlay,
                     onFavoriteClick = hero.onToggleFavorite,
+                    playFocusRequester = if (isTv) heroPlayFocus else null,
                     sideContent = if (bannersInHero) {
                         {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -470,11 +530,18 @@ fun HomeScreen(
         }
 
         // 1. Continue Watching (VOD & Series synced across phone & Android TV!)
+        // Edit mode: a visible "ערוך" button (no long-press menu), then OK/tap on a card removes it.
         if (activeHistory.isNotEmpty()) {
             item(key = "home_continue_watching") {
                 SectionHeader(
                     title = "המשך צפייה",
-                    subtitle = if (isTv) null else "מסונכרן אוטומטית בין כל המכשירים שלך"
+                    subtitle = when {
+                        editingHistory -> "בחר פריט כדי להסיר אותו"
+                        isTv -> null
+                        else -> "מסונכרן אוטומטית בין כל המכשירים שלך"
+                    },
+                    actionLabel = if (editingHistory) "סיום" else "ערוך",
+                    onActionClick = { editingHistory = !editingHistory }
                 )
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
@@ -484,9 +551,13 @@ fun HomeScreen(
                     items(activeHistory, key = { "hist_${it.id}" }) { progress ->
                         ContinueWatchingCard(
                             item = progress,
-                            onClick = { onResumeProgress(progress) },
+                            removeMode = editingHistory,
+                            onLongClick = { confirmRemoveItem = progress },
+                            onClick = {
+                                if (editingHistory) confirmRemoveItem = progress else onResumeProgress(progress)
+                            },
                             onFocused = {
-                                if (isTv) {
+                                if (isTv && !editingHistory) {
                                     val rawType = MediaContentType.fromRaw(progress.contentType)
                                     val isLive = rawType == MediaContentType.LIVE
                                     val favType = if (rawType == MediaContentType.EPISODE) {
