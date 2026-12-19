@@ -239,7 +239,7 @@ fun CategoryChipRow(
                 )
             }
         }
-        items(categories.distinct(), key = { "cat_name_$it" }) { category ->
+        items(categories.filter { it.isNotBlank() }.distinct(), key = { "cat_name_$it" }) { category ->
             LuminaFilterPill(
                 label = category,
                 selected = selectedCategory == category && !favoritesSelected,
@@ -346,16 +346,20 @@ fun HeroSpotlightBanner(
             .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
             .background(ObsidianSurface)
     ) {
-        if (backdropUrl.isNotBlank()) {
+        val defaultBackdrop = painterResource(id = R.drawable.img_cinema_backdrop_1796849847517)
+        if (backdropUrl.isNotBlank() && !isLive) {
             AsyncImage(
                 model = backdropUrl,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
+                error = defaultBackdrop,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            // Live channels only have a small logo: blowing it up to the whole banner gave a
+            // blurry slice, so they get the default backdrop and the logo at its own size.
             Image(
-                painter = painterResource(id = R.drawable.img_cinema_backdrop_1796849847517),
+                painter = defaultBackdrop,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -384,6 +388,27 @@ fun HeroSpotlightBanner(
                     )
                 )
         )
+
+        // Live: the channel logo at its real size in the empty top corner (phone) / beside the title (TV handled by side cards).
+        if (isLive && backdropUrl.isNotBlank() && (!isTv || sideContent == null)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(if (isTv) 24.dp else 20.dp)
+                    .size(if (isTv) 96.dp else 88.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
+                    .padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = backdropUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
 
         Row(
             modifier = Modifier
@@ -414,7 +439,11 @@ fun HeroSpotlightBanner(
                                 text = badgeText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = PlatinumText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .widthIn(max = if (isTv) 320.dp else 240.dp)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -638,7 +667,11 @@ fun ChannelCard(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = if (isTv) 280.dp else 170.dp)
+                    // Weighted so a long name ellipsizes instead of pushing the heart,
+                    // archive icon and quality chip out of the row.
+                    modifier = Modifier
+                        .weight(if (isTv) 2f else 1f, fill = false)
+                        .widthIn(max = if (isTv) 280.dp else 170.dp)
                 )
                 if (isFavorite) {
                     Icon(
@@ -658,17 +691,20 @@ fun ChannelCard(
                 }
                 StreamQualityChip(channel)
                 // Up next, on the far side of the first line to keep rows two lines tall.
-                Text(
-                    text = if (nextProg != null && currentProg != null) {
-                        "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${nextProg.title}"
-                    } else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SlateMutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f)
-                )
+                // TV only: on a phone the row is too narrow for both the name and this.
+                if (isTv) {
+                    Text(
+                        text = if (nextProg != null && currentProg != null) {
+                            "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${Bidi.isolate(nextProg.title)}"
+                        } else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             if (currentProg != null) {

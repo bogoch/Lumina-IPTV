@@ -1,5 +1,8 @@
 package com.example.ui.player
 
+import com.example.data.football.awayNameHe
+import com.example.data.football.homeNameHe
+import com.example.ui.components.Bidi
 import android.os.SystemClock
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -652,7 +655,7 @@ fun LuminaPlayerScreen(
                     if (backup != null) {
                         failoverTried.add(backup.streamId)
                         autoFailoverTarget = backup.streamId
-                        failoverNotice = "המקור לא עובד. עברתי אל ${backup.name}"
+                        failoverNotice = "המקור לא עובד. עברתי אל ${Bidi.isolate(backup.name)}"
                         isReconnecting = false
                         isBuffering = true
                         errorText = null
@@ -1533,14 +1536,14 @@ fun LuminaPlayerScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "שער! ${alert.scoringTeam} (${alert.scoreText})",
+                                    text = "שער! ${Bidi.isolate(alert.scoringTeam)} (${alert.scoreText})",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = CinemaGold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${alert.fixture.homeTeam} - ${alert.fixture.awayTeam} • ${alert.fixture.leagueNameHe}",
+                                    text = "${Bidi.pair(alert.fixture.homeNameHe, alert.fixture.awayNameHe)} • ${alert.fixture.leagueNameHe}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = PlatinumText,
                                     maxLines = 1,
@@ -1647,7 +1650,7 @@ fun LuminaPlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "לא מצליח לנגן את ${request.title.ifBlank { "השידור" }}",
+                    text = "לא מצליח לנגן את ${Bidi.isolate(request.title.ifBlank { "השידור" })}",
                     style = MaterialTheme.typography.titleLarge,
                     color = PlatinumText,
                     textAlign = TextAlign.Center,
@@ -2084,7 +2087,7 @@ fun LuminaPlayerScreen(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
-                                                text = "חזור אל ${previousChannel.name}",
+                                                text = "חזור אל ${Bidi.isolate(previousChannel.name)}",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = PlatinumText,
                                                 maxLines = 1,
@@ -2162,7 +2165,7 @@ fun LuminaPlayerScreen(
                                 ) {
                                     Text(
                                         text = if (curProg != null) {
-                                            "משודר כעת: ${curProg.title}"
+                                            "משודר כעת: ${Bidi.isolate(curProg.title)}"
                                         } else {
                                             "שידור חי פעיל • ${aspectRatioMode.labelHe}"
                                         },
@@ -2226,7 +2229,7 @@ fun LuminaPlayerScreen(
                                 }
                                 if (nextProg != null) {
                                     Text(
-                                        text = "הבא בתור (${formatTimeHm(nextProg.startTimeMs)}): ${nextProg.title}",
+                                        text = "הבא בתור (${Bidi.ltr(formatTimeHm(nextProg.startTimeMs))}): ${Bidi.isolate(nextProg.title)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateMutedText,
                                         maxLines = 1,

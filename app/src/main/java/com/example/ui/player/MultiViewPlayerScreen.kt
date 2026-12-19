@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.Bidi
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableLongStateOf
@@ -592,7 +593,7 @@ private fun MultiViewPane(
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 Text(
-                    text = "שגיאה בטעינת ${channel.name}",
+                    text = "שגיאה בטעינת ${Bidi.isolate(channel.name)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = PlatinumText,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)

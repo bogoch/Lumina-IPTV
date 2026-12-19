@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.Bidi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -212,7 +213,7 @@ fun PlayerMoreOptionsDialog(
                     )
                     MoreOptionTile(
                         icon = Icons.Filled.GraphicEq,
-                        label = if (audioDelayMs > 0) "סנכרון שמע (+${audioDelayMs} מ״ש)" else "תיקון סנכרון שמע",
+                        label = if (audioDelayMs > 0) "סנכרון שמע (${Bidi.signed(audioDelayMs)} מ״ש)" else "תיקון סנכרון שמע",
                         tint = if (audioDelayMs > 0) CinemaGold else PlatinumText,
                         modifier = tileMod.testTag("player_more_audio_sync"),
                         onClick = { onDismiss(); onOpenAudioSync() }
@@ -400,7 +401,7 @@ fun PlayerBackupStreamDialog(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "פעיל כעת: $currentChannelTitle" +
+                            text = "פעיל כעת: ${Bidi.isolate(currentChannelTitle)}" +
                                 (currentQualityLabel?.let { "  •  \u2066$it\u2069" } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = SlateMutedText,

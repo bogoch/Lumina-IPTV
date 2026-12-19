@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.heCount
+import com.example.ui.theme.ElectricSapphireBright
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
@@ -641,13 +643,22 @@ fun EpgGridView(
                                         }
                                     }
                                 } else {
-                                    programs.forEach { prog ->
+                                    programs.forEachIndexed { index, prog ->
                                         val clampedStart = prog.startTimeMs.coerceAtLeast(windowStartMs)
                                         val clampedEnd = prog.endTimeMs.coerceAtMost(windowEndMs)
                                         val startMin = (clampedStart - windowStartMs) / 60_000f
-                                        val durMin = ((clampedEnd - clampedStart) / 60_000f).coerceAtLeast(12f)
+                                        // Short fillers (2-5 min) get a minimum width so they stay reachable,
+                                        // but never reach into the next programme (that gave two overlapping
+                                        // focus targets).
+                                        val nextStart = programs.getOrNull(index + 1)?.startTimeMs ?: windowEndMs
+                                        val roomMin = ((nextStart.coerceAtMost(windowEndMs) - clampedStart) / 60_000f)
+                                            .coerceAtLeast((clampedEnd - clampedStart) / 60_000f)
+                                        val durMin = ((clampedEnd - clampedStart) / 60_000f)
+                                            .coerceAtLeast(12f)
+                                            .coerceAtMost(roomMin)
                                         val offsetX = (startMin * DP_PER_MINUTE).dp
                                         val blockW = (durMin * DP_PER_MINUTE).dp
+                                        val showMetaRow = blockW >= 72.dp
 
                                         val isNow = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
                                         val isPast = prog.endTimeMs <= nowMs
@@ -713,15 +724,17 @@ fun EpgGridView(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
-                                                    Row(
+                                                    if (showMetaRow) Row(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                     ) {
                                                         Text(
                                                             text = formatTimeRangeHm(prog.startTimeMs, prog.endTimeMs),
                                                             style = MaterialTheme.typography.labelSmall,
-                                                            color = if (isNow) ElectricSapphire else SlateMutedText,
-                                                            maxLines = 1
+                                                            color = if (isNow) ElectricSapphireBright else SlateMutedText,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                         if (isNow) {
                                                             Surface(
@@ -930,7 +943,7 @@ fun ChannelScheduleDialog(
                         )
                         Text(
                             text = if (sortedPrograms.isNotEmpty()) {
-                                "לוח שידורים מלא • ${sortedPrograms.size} תוכניות"
+                                "לוח שידורים מלא • ${heCount(sortedPrograms.size, "תוכנית אחת", "תוכניות")}"
                             } else {
                                 "אין לוח שידורים זמין לערוץ זה"
                             },

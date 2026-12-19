@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.heCount
+import com.example.ui.components.Bidi
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.background
@@ -203,7 +205,7 @@ fun LiveTvScreen(
                     color = PlatinumText
                 )
                 Text(
-                    text = "${filteredChannels.size} ערוצים • ${activePlaylist.name}",
+                    text = "${heCount(filteredChannels.size, "ערוץ אחד", "ערוצים")} • ${Bidi.isolate(activePlaylist.name)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMutedText,
                     maxLines = 1,

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.heCount
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -140,7 +141,7 @@ fun MyRemindersDialog(
                                 text = if (reminders.isEmpty()) {
                                     "אין תזכורות פעילות כרגע"
                                 } else {
-                                    "${reminders.size} תזכורות מתוזמנות (התראה 5 דק׳ לפני)"
+                                    "${heCount(reminders.size, "תזכורת אחת מתוזמנת", "תזכורות מתוזמנות")} (התראה 5 דק׳ לפני)"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SlateMutedText

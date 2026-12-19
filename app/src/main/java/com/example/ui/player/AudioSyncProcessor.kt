@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.Bidi
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -244,7 +245,7 @@ fun AudioSyncDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (audioDelayMs == 0) "ללא השהיה (0 מ״ש)" else "+$audioDelayMs מ״ש",
+                        text = if (audioDelayMs == 0) "ללא השהיה (0 מ״ש)" else "${Bidi.signed(audioDelayMs)} מ״ש",
                         style = MaterialTheme.typography.headlineSmall,
                         color = if (audioDelayMs > 0) CinemaGold else PlatinumText,
                         fontWeight = FontWeight.Bold,

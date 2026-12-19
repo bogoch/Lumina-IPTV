@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.Bidi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -1125,7 +1126,7 @@ fun SettingsScreen(
             if (activePlaylist != null && show(SettingsCategory.PROVIDERS)) {
                 item(key = "settings_active_stats") {
                     SettingsSectionCard(
-                        title = "סטטוס ספק פעיל: ${activePlaylist.name}",
+                        title = "סטטוס ספק פעיל: ${Bidi.isolate(activePlaylist.name)}",
                         subtitle = "$channelCount ערוצים • $vodCount סרטים • $seriesCount סדרות"
                     ) {
                         if (accountInfo != null) {

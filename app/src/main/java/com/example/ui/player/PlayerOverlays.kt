@@ -1,5 +1,7 @@
 package com.example.ui.player
 
+import com.example.ui.theme.ElectricSapphireBright
+import com.example.ui.components.Bidi
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -322,7 +324,7 @@ internal fun GestureHudOverlay(
                         modifier = Modifier.size(26.dp)
                     )
                     Text(
-                        text = if (forward) "+${state.deltaSeconds} שניות" else "${state.deltaSeconds} שניות",
+                        text = "${Bidi.signed(state.deltaSeconds)} שניות",
                         style = MaterialTheme.typography.titleMedium,
                         color = PlatinumText
                     )
@@ -733,7 +735,7 @@ internal fun NextEpisodeCountdownCard(
             }
 
             Text(
-                text = "עונה ${nextEpisode.episode.seasonNum} • פרק ${nextEpisode.episode.episodeNum} — ${nextEpisode.episode.title}",
+                text = "עונה ${nextEpisode.episode.seasonNum} • פרק ${nextEpisode.episode.episodeNum} — ${Bidi.isolate(nextEpisode.episode.title)}",
                 style = MaterialTheme.typography.titleSmall,
                 color = PlatinumText,
                 maxLines = 2,
@@ -898,9 +900,16 @@ internal fun TrackOptionRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = PlatinumText)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = PlatinumText,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
         if (selected) {
-            Text("פעיל", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text("פעיל", style = MaterialTheme.typography.labelSmall, color = ElectricSapphireBright)
         }
     }
 }
@@ -912,8 +921,8 @@ private fun extractTracks(tracks: Tracks, trackType: Int): List<SelectableTrack>
         if (group.type != trackType) continue
         for (i in 0 until group.length) {
             val fmt = group.getTrackFormat(i)
-            val lang = fmt.language?.let { Locale(it).displayLanguage }?.takeIf { it.isNotBlank() }
-            val name = listOfNotNull(fmt.label, lang)
+            val lang = trackLanguageHe(fmt.language)
+            val name = listOfNotNull(fmt.label?.takeIf { it.isNotBlank() }, lang)
                 .distinct()
                 .joinToString(" • ")
                 .ifBlank { "מסלול ${result.size + 1}" }
@@ -927,7 +936,34 @@ private fun extractTracks(tracks: Tracks, trackType: Int): List<SelectableTrack>
             )
         }
     }
-    return result
+    return disambiguateTrackLabels(result)
+}
+
+/** Language name in Hebrew ("אנגלית"); null for "und"/"mul"/unknown codes. */
+internal fun trackLanguageHe(code: String?): String? {
+    val c = code?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+    if (c == "und" || c == "mul" || c == "zxx" || c == "mis") return null
+    val name = Locale.forLanguageTag(c).getDisplayLanguage(Locale.forLanguageTag("he"))
+    return name.takeIf { it.isNotBlank() && !it.equals(c, ignoreCase = true) }
+}
+
+/** Two tracks both called "אנגלית" get their channel layout added: "אנגלית • 5.1". */
+@OptIn(UnstableApi::class)
+private fun disambiguateTrackLabels(list: List<SelectableTrack>): List<SelectableTrack> {
+    val dupes = list.groupingBy { it.label }.eachCount().filterValues { it > 1 }.keys
+    if (dupes.isEmpty()) return list
+    return list.map { t ->
+        if (t.label !in dupes) return@map t
+        val fmt = t.group.getTrackFormat(t.trackIndex)
+        val extra = when (fmt.channelCount) {
+            1 -> "מונו"
+            2 -> "סטריאו"
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> fmt.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT)
+        }
+        if (extra.isNullOrBlank()) t else t.copy(label = "${t.label} • ${Bidi.ltr(extra)}")
+    }
 }
 
 internal fun formatDurationMs(ms: Long): String {

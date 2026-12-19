@@ -809,7 +809,7 @@ fun HomeScreen(
                                         itemKey = ch.streamId,
                                         title = ch.name,
                                         subtitle = nowTitle ?: ch.categoryName,
-                                        badge = "ערוץ אחרון • ${ch.categoryName}",
+                                        badge = "ערוץ אחרון • ${Bidi.isolate(ch.categoryName)}",
                                         isLive = true,
                                         backdropUrl = ch.logoUrl,
                                         onPlay = { onPlayChannel(ch) },
@@ -961,7 +961,7 @@ fun HomeScreen(
             item(key = "home_watchlist_strip") {
                 SectionHeader(
                     title = "לצפייה מאוחר יותר",
-                    subtitle = "${watchlistResolved.size} סרטים וסדרות שמורים בענן"
+                    subtitle = "${heCount(watchlistResolved.size, "פריט אחד", "סרטים וסדרות")} שמורים בענן"
                 )
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
@@ -1000,7 +1000,7 @@ fun HomeScreen(
             item(key = "home_live_strip") {
                 SectionHeader(
                     title = "שידור חי עכשיו",
-                    subtitle = "${channels.size} ערוצים זמינים",
+                    subtitle = "${heCount(channels.size, "ערוץ אחד", "ערוצים")} זמינים",
                     actionLabel = "לוח שידורים",
                     onActionClick = onNavigateToLive
                 )
@@ -1051,7 +1051,7 @@ fun HomeScreen(
             item(key = "home_movies_strip") {
                 SectionHeader(
                     title = "סרטים שנוספו לאחרונה",
-                    subtitle = "${vodMovies.size} סרטים בספרייה",
+                    subtitle = "${heCount(vodMovies.size, "סרט אחד", "סרטים")} בספרייה",
                     actionLabel = "לכל הסרטים",
                     onActionClick = onNavigateToMovies
                 )
@@ -1105,7 +1105,7 @@ fun HomeScreen(
             item(key = "home_series_strip") {
                 SectionHeader(
                     title = "סדרות נבחרות",
-                    subtitle = "${seriesList.size} סדרות בספרייה",
+                    subtitle = "${heCount(seriesList.size, "סדרה אחת", "סדרות")} בספרייה",
                     actionLabel = "לכל הסדרות",
                     onActionClick = onNavigateToSeries
                 )

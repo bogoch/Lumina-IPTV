@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.heCount
 import com.example.ui.components.Bidi
 import androidx.compose.foundation.BorderStroke
 import com.example.ui.player.paletteFor
@@ -198,7 +199,7 @@ fun FootballCenterDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "$liveCount בשידור חי • ${fixtures.size} משחקים • ${followedLeagues.size} ליגות",
+                                    text = "$liveCount בשידור חי • ${heCount(fixtures.size, "משחק אחד", "משחקים")} • ${heCount(followedLeagues.size, "ליגה אחת", "ליגות")}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateMutedText,
                                     maxLines = 1,
@@ -786,13 +787,16 @@ private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, mod
             fixture.isLive -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(LiveCrimson))
+                    val minute = fixture.statusDetail.ifBlank { "חי" }
                     Text(
-                        text = ltr(fixture.statusDetail.ifBlank { "חי" }),
+                        text = ltr(minute),
                         style = NumberStyle,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
+                        // Stoppage time in extra time ("120'+3'") is too wide for the 60dp column at 14sp.
+                        fontSize = if (minute.length > 4) 12.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = LiveCrimsonText,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -878,7 +882,10 @@ private fun FixtureTeamLine(
             fontWeight = FontWeight.Bold,
             color = PlatinumText,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(if (isTv) 28.dp else 24.dp)
+            maxLines = 1,
+            softWrap = false,
+            // Min width keeps the column aligned; "10" at a large font may grow it instead of wrapping.
+            modifier = Modifier.widthIn(min = if (isTv) 28.dp else 24.dp)
         )
     }
 }

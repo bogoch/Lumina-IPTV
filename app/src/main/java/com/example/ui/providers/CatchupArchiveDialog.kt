@@ -1,5 +1,6 @@
 package com.example.ui.providers
 
+import com.example.ui.components.Bidi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -136,7 +137,7 @@ fun CatchupArchiveDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "ארכיון • ${channel.name}",
+                            text = "ארכיון • ${Bidi.isolate(channel.name)}",
                             style = MaterialTheme.typography.titleLarge,
                             color = PlatinumText,
                             maxLines = 1,

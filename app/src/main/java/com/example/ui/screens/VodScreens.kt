@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import com.example.ui.components.heCount
+import com.example.ui.theme.ElectricSapphireBright
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.TextStyle
+import com.example.ui.components.Bidi
 import com.example.ui.components.formatRating
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -171,7 +176,7 @@ fun MoviesScreen(
                     color = PlatinumText
                 )
                 Text(
-                    text = "${filtered.size} סרטים זמינים",
+                    text = "${heCount(filtered.size, "סרט אחד", "סרטים")} זמינים",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMutedText
                 )
@@ -334,7 +339,7 @@ fun SeriesScreen(
                     color = PlatinumText
                 )
                 Text(
-                    text = "${filtered.size} סדרות זמינות",
+                    text = "${heCount(filtered.size, "סדרה אחת", "סדרות")} זמינות",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMutedText
                 )
@@ -692,7 +697,7 @@ private fun MovieDetailContent(
                 }
 
                 if (details.plot.isNotBlank()) {
-                    Text(
+                    ExpandablePlot(
                         text = details.plot,
                         style = MaterialTheme.typography.bodyLarge,
                         color = PlatinumText.copy(alpha = 0.9f)
@@ -703,7 +708,9 @@ private fun MovieDetailContent(
                     Text(
                         text = "בימוי: ${details.director}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SlateMutedText
+                        color = SlateMutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -711,7 +718,9 @@ private fun MovieDetailContent(
                     Text(
                         text = "שחקנים: ${details.cast}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SlateMutedText
+                        color = SlateMutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -753,7 +762,7 @@ private fun SeriesDetailContent(
                 title = details.title,
                 metaLine = listOfNotNull(
                     details.releaseDate.take(4).takeIf { it.isNotBlank() },
-                    "${seasonNumbers.size} עונות".takeIf { seasonNumbers.isNotEmpty() },
+                    heCount(seasonNumbers.size, "עונה אחת", "עונות").takeIf { seasonNumbers.isNotEmpty() },
                     details.genre.takeIf { it.isNotBlank() }
                 ).joinToString(" • "),
                 rating = details.rating,
@@ -849,7 +858,7 @@ private fun SeriesDetailContent(
                 }
 
                 if (details.plot.isNotBlank()) {
-                    Text(
+                    ExpandablePlot(
                         text = details.plot,
                         style = MaterialTheme.typography.bodyMedium,
                         color = SlateMutedText
@@ -973,7 +982,7 @@ private fun EpisodeCardRow(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = "פרק ${episode.episodeNum} • ${episode.title}",
+                text = "פרק ${episode.episodeNum} • ${Bidi.isolate(episode.title)}",
                 style = MaterialTheme.typography.titleSmall,
                 color = PlatinumText,
                 maxLines = 2,
@@ -1130,3 +1139,34 @@ private fun DetailHeroBackdrop(
 internal fun posterGridMinSize(isTv: Boolean): Dp = if (isTv) 108.dp else 100.dp
 
 internal fun posterGridSpacing(isTv: Boolean): Dp = if (isTv) 12.dp else 10.dp
+
+
+/**
+ * Long provider plots (up to ~2000 characters) are cut to four lines with a focusable
+ * "עוד" / "פחות" toggle, so the remote can still reach the episodes below.
+ */
+@Composable
+private fun ExpandablePlot(text: String, style: TextStyle, color: Color) {
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
+    var overflows by remember(text) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = text,
+            style = style,
+            color = color,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow }
+        )
+        if (overflows || expanded) {
+            Text(
+                text = if (expanded) "פחות" else "עוד",
+                style = MaterialTheme.typography.labelLarge,
+                color = ElectricSapphireBright,
+                modifier = Modifier
+                    .luminaInteractive(shape = RoundedCornerShape(10.dp), onClick = { expanded = !expanded })
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+    }
+}

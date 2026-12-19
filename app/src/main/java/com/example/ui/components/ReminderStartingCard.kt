@@ -110,7 +110,7 @@ private fun ReminderStartingCard(
         latestWatch()
     }
     ReminderCard(
-        title = "מתחיל עכשיו: ${reminder.programTitle.ifBlank { reminder.channelName }}",
+        title = "מתחיל עכשיו: ${Bidi.isolate(reminder.programTitle.ifBlank { reminder.channelName })}",
         detail = buildString {
             if (reminder.channelName.isNotBlank()) append(reminder.channelName).append(" • ")
             append("עובר לשידור בעוד $secondsLeft שניות")

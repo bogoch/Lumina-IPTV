@@ -1,5 +1,6 @@
 package com.example.ui.providers
 
+import com.example.ui.components.Bidi
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -279,7 +280,7 @@ fun ProviderSetupDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = if (pickedFileLabel.isNotBlank()) {
-                                    "קובץ נבחר: $pickedFileLabel"
+                                    "קובץ נבחר: ${Bidi.isolate(pickedFileLabel)}"
                                 } else {
                                     "בחר קובץ .m3u או .m3u8 מהמכשיר (ללא צורך בהרשאות אחסון)"
                                 },
