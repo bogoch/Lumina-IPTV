@@ -54,10 +54,28 @@ class TvRemotePressTest {
         assertEquals(false, s.isDown)
         s.handle(key(AndroidKeyEvent.ACTION_DOWN), onClick, onLong)
         assertEquals(true, s.isDown)
-        s.handle(key(AndroidKeyEvent.ACTION_DOWN, repeat = 1), onClick, onLong)
-        assertEquals(true, s.isDown)
         s.handle(key(AndroidKeyEvent.ACTION_UP), onClick, onLong)
         assertEquals(false, s.isDown)
+    }
+
+    @Test
+    fun longPressReleasesTheDipWhenItFires() {
+        // The long press may open a dialog that takes focus, so the dip must not wait for KeyUp.
+        val s = DpadPressState()
+        s.handle(key(AndroidKeyEvent.ACTION_DOWN), onClick, onLong)
+        s.handle(key(AndroidKeyEvent.ACTION_DOWN, repeat = 1), onClick, onLong)
+        assertEquals(1, longClicks)
+        assertEquals(false, s.isDown)
+    }
+
+    @Test
+    fun resetClearsAHeldPress() {
+        val s = DpadPressState()
+        s.handle(key(AndroidKeyEvent.ACTION_DOWN), onClick, onLong)
+        s.reset()
+        assertEquals(false, s.isDown)
+        s.handle(key(AndroidKeyEvent.ACTION_UP), onClick, onLong)
+        assertEquals(0, clicks)
     }
 
     @Test
