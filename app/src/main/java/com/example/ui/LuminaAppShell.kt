@@ -190,6 +190,7 @@ fun LuminaAuthenticatedRoot(
     val antiSpoilerModePref by luminaViewModel.antiSpoilerModePref.collectAsStateWithLifecycle()
     val autoRemindFollowedTeamsPref by luminaViewModel.autoRemindFollowedTeams.collectAsStateWithLifecycle()
     val epgKeywordsPref by luminaViewModel.epgKeywordsPref.collectAsStateWithLifecycle()
+    val morningSummaryPref by luminaViewModel.morningSummaryEnabled.collectAsStateWithLifecycle()
     val preferIsraeliStreamsPref by luminaViewModel.preferIsraeliStreamsPref.collectAsStateWithLifecycle()
     val highlightlyKeyPref by luminaViewModel.highlightlyKeyPref.collectAsStateWithLifecycle()
     val liveOnlyModePref by luminaViewModel.liveOnlyModePref.collectAsStateWithLifecycle()
@@ -665,6 +666,8 @@ fun LuminaAuthenticatedRoot(
                                         highlightlyKey = highlightlyKeyPref,
                                         highlightlyUsage = highlightlyUsage,
                                         onSaveHighlightlyKey = luminaViewModel::setHighlightlyKey,
+                                        morningSummary = morningSummaryPref,
+                                        onToggleMorningSummary = luminaViewModel::setMorningSummaryEnabled,
                                         autoRemindFollowedTeams = autoRemindFollowedTeamsPref,
                                         onToggleAutoRemindFollowedTeams = luminaViewModel::setAutoRemindFollowedTeams,
                                         epgKeywords = epgKeywordsPref,

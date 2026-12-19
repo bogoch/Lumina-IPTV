@@ -13,6 +13,7 @@ import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.PlaylistType
 import com.example.data.cloud.WatchProgress
 import com.example.data.cloud.RemoteCommands
+import com.example.data.sync.MorningSummary
 import com.example.data.tv.AndroidWatchNextPublisher
 import com.example.data.tv.WatchNextItem
 import com.example.data.tv.WatchNextPublisher
@@ -185,6 +186,8 @@ class LuminaViewModel(
     private val reminderAlarms: AutoReminders.Alarms = AutoReminders.Alarms.None,
     /** Android TV home screen "continue watching" row. */
     private val watchNext: WatchNextPublisher = WatchNextPublisher.None,
+    /** Turns the morning summary job on or off. */
+    private val applyMorningSummary: (Boolean) -> Unit = {},
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -229,7 +232,8 @@ class LuminaViewModel(
                 override fun cancel(key: String) = MatchReminderManager.cancelReminder(appCtx, key)
             }
             val watchNext = AndroidWatchNextPublisher.createIfTv(appCtx)
-            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext) { interval, wifiOnly, lastSyncMs ->
+            val morning: (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
+            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
         }
@@ -952,6 +956,7 @@ class LuminaViewModel(
         // unshifted, so fetch it once with the offset applied at download.
         startEpgOffsetReconciler()
         startReminderSync()
+        startMorningSummarySnapshot()
         startM3uKeyMigration()
         // Closed during a "from kickoff" replay: its temporary spoiler mode ends now.
         safeScope.launch { if (_activePlayback.value == null) endTemporaryAntiSpoiler() }
@@ -1466,6 +1471,45 @@ class LuminaViewModel(
                             prefsRepo.removeSyncedReminderKey(key)
                         }
                     }
+                }
+        }
+    }
+
+    val morningSummaryEnabled: StateFlow<Boolean> = prefsRepo.morningSummaryEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setMorningSummaryEnabled(enabled: Boolean) {
+        safeScope.launch {
+            prefsRepo.setMorningSummaryEnabled(enabled)
+            applyMorningSummary(enabled)
+            _statusBanner.value = if (enabled) "כל בוקר ב־9:00 תקבל את מה ששווה לראות הערב." else "סיכום הבוקר כבוי."
+        }
+    }
+
+    /** Saves the channels the morning summary reads (favourites first, then recent ones). */
+    private fun startMorningSummarySnapshot() {
+        safeScope.launch {
+            applyMorningSummary(prefsRepo.morningSummaryEnabled.first())
+            combine(activePlaylistId, liveChannels, favorites, watchHistory) { id, chs, favs, hist ->
+                if (id == null || chs.isEmpty()) null else listOf(id, chs, favs, hist)
+            }
+                .debounce(10_000L)
+                .filterNotNull()
+                .collectLatest { parts ->
+                    val id = parts[0] as String
+                    @Suppress("UNCHECKED_CAST")
+                    val picked = withContext(Dispatchers.Default) {
+                        val byId = (parts[1] as List<CachedChannelEntity>).associateBy { it.streamId }
+                        val favIds = (parts[2] as List<FavoriteItem>)
+                            .filter { it.playlistId == id && it.contentType == MediaContentType.LIVE.name }
+                            .map { it.itemKey }
+                        val recentIds = (parts[3] as List<WatchProgress>)
+                            .filter { it.playlistId == id && it.contentType == MediaContentType.LIVE.name }
+                            .map { it.itemKey }
+                        (favIds + recentIds).distinct().mapNotNull { byId[it] }.take(30)
+                            .map { MorningSummary.Channel(it.streamId, it.epgChannelId, it.name) }
+                    }
+                    if (picked.isNotEmpty()) prefsRepo.setTonightChannels(id, picked)
                 }
         }
     }

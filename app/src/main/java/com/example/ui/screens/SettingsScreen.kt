@@ -164,6 +164,8 @@ fun SettingsScreen(
     highlightlyKey: String = "",
     highlightlyUsage: HighlightlyUsage = HighlightlyUsage(),
     onSaveHighlightlyKey: (String) -> Unit = {},
+    morningSummary: Boolean = false,
+    onToggleMorningSummary: (Boolean) -> Unit = {},
     autoRemindFollowedTeams: Boolean = true,
     onToggleAutoRemindFollowedTeams: (Boolean) -> Unit = {},
     epgKeywords: String = "",
@@ -241,6 +243,34 @@ fun SettingsScreen(
                         subtitle = "גרסה ${BuildConfig.VERSION_NAME} (בנייה ${BuildConfig.VERSION_CODE})"
                     ) {
                         AppUpdateSettingsContent()
+                    }
+                }
+                if (!isTv) item(key = "settings_morning_summary") {
+                    SettingsSectionCard(
+                        title = "הערב בטלוויזיה",
+                        subtitle = "התראה כל בוקר ב־9:00 עם מה שמשודר הערב בערוצים שלך"
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleMorningSummary(!morningSummary) })
+                                .background(ObsidianSurfaceElevated)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "סיכום בוקר בטלפון",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PlatinumText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = morningSummary,
+                                onCheckedChange = null,
+                                modifier = Modifier.testTag("toggle_morning_summary")
+                            )
+                        }
                     }
                 }
                 item(key = "settings_error_log") {

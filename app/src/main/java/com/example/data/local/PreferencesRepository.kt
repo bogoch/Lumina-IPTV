@@ -448,6 +448,30 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /** Morning "tonight on TV" notification on the phone (off by default). */
+    val morningSummaryEnabled: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[booleanPreferencesKey("morning_summary")] ?: false
+    }
+
+    suspend fun setMorningSummaryEnabled(enabled: Boolean) {
+        context.luminaDataStore.edit { it[booleanPreferencesKey("morning_summary")] = enabled }
+    }
+
+    /** The channels the morning summary looks at (favourites, then recent), saved by the app. */
+    suspend fun tonightChannels(): Pair<String, List<com.example.data.sync.MorningSummary.Channel>>? {
+        val prefs = context.luminaDataStore.data.first()
+        val playlistId = prefs[stringPreferencesKey("tonight_playlist")] ?: return null
+        val raw = prefs[stringSetPreferencesKey("tonight_channels")] ?: return null
+        return playlistId to com.example.data.sync.MorningSummary.decodeChannels(raw)
+    }
+
+    suspend fun setTonightChannels(playlistId: String, channels: List<com.example.data.sync.MorningSummary.Channel>) {
+        context.luminaDataStore.edit {
+            it[stringPreferencesKey("tonight_playlist")] = playlistId
+            it[stringSetPreferencesKey("tonight_channels")] = com.example.data.sync.MorningSummary.encodeChannels(channels)
+        }
+    }
+
     /** Auto reminders for the followed teams' matches (on by default). */
     val autoRemindFollowedTeams: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
         prefs[booleanPreferencesKey("auto_remind_followed_teams")] ?: true
