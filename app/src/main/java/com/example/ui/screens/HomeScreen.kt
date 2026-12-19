@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.MatchdayCard
+import com.example.viewmodel.NowForYou
+import com.example.viewmodel.Matchday
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -140,7 +143,10 @@ fun HomeScreen(
     lastSyncError: String? = null,
     onRetrySync: () -> Unit = {},
     /** Bumped when the player closes: TV puts the focus back on "צפה עכשיו". */
-    restoreFocusToken: Int = 0
+    restoreFocusToken: Int = 0,
+    fixtureBroadcasters: Map<String, String> = emptyMap(),
+    onWatchFixture: (FootballFixture) -> Unit = {},
+    onToggleFixtureReminder: (FootballFixture) -> Unit = {}
 ) {
     if (activePlaylist == null) {
         EmptyProviderHero(onAddProviderClick = onAddProvider)
@@ -325,6 +331,13 @@ fun HomeScreen(
     }
 
     val showFootballBanner = sportsHub.hasAnySportsContent || footballFixtures.isNotEmpty()
+    // Matchday mode: a followed team plays today, so the football card becomes that match.
+    val matchdayFixture = remember(footballFixtures, followedTeams) {
+        Matchday.pick(footballFixtures, followedTeams, System.currentTimeMillis())
+    }
+    val nowForYou = remember(favoriteChannels, recentLiveChannels, epgMap) {
+        NowForYou.pick(favoriteChannels + recentLiveChannels, { findNowNext.forChannel(it).current }, System.currentTimeMillis())
+    }
     val showRemindersPill = scheduledRemindersCount > 0
     // On TV the football card and the reminders pill sit inside the hero, beside the title, so the
     // hero stays short and "continue watching" and favourites show on the first screen.
@@ -332,6 +345,18 @@ fun HomeScreen(
 
     // Football & Sports Match Center Quick Banner
     val footballBanner: @Composable (Modifier) -> Unit = { modifier ->
+        if (matchdayFixture != null) {
+            MatchdayCard(
+                fixture = matchdayFixture,
+                followedTeams = followedTeams,
+                antiSpoilerMode = antiSpoilerMode,
+                broadcasterLabel = fixtureBroadcasters[matchdayFixture.eventId],
+                isReminded = MatchReminderManager.reminderKey("fix_${matchdayFixture.eventId}", matchdayFixture.kickoffMs) in scheduledReminderKeys,
+                onWatch = { onWatchFixture(matchdayFixture) },
+                onToggleReminder = { onToggleFixtureReminder(matchdayFixture) },
+                modifier = modifier.testTag("home_matchday_card")
+            )
+        } else {
         val emerald = Color(0xFF10B981)
         val liveFixtures = remember(footballFixtures) { footballFixtures.filter { it.isLive } }
         val featuredFixture = remember(footballFixtures, followedTeams) {
@@ -445,6 +470,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -607,6 +633,31 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                        )
+                    }
+                }
+            }
+        }
+
+        // "עכשיו בשבילך": what is on now on the channels the viewer actually watches.
+        if (nowForYou.isNotEmpty()) {
+            item(key = "home_now_for_you") {
+                SectionHeader(
+                    title = "עכשיו בשבילך",
+                    subtitle = if (isTv) null else "מה משודר עכשיו בערוצים שאתה רואה"
+                )
+                Spacer(Modifier.height(10.dp))
+                val nowMs = System.currentTimeMillis()
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(nowForYou, key = { "nfy_${it.channel.uid}" }) { entry ->
+                        NowForYouCard(
+                            entry = entry,
+                            nowMs = nowMs,
+                            onClick = { onPlayChannel(entry.channel) },
+                            onLongClick = { onOpenChannelQuickActions(entry.channel) }
                         )
                     }
                 }
@@ -1034,5 +1085,68 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun NowForYouCard(
+    entry: NowForYou.Entry,
+    nowMs: Long,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val isTv = LocalIsTvMode.current
+    val p = entry.program
+    val fraction = ((nowMs - p.startTimeMs).toFloat() / (p.endTimeMs - p.startTimeMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+    Column(
+        modifier = Modifier
+            .width(if (isTv) 240.dp else 200.dp)
+            .luminaInteractive(
+                shape = RoundedCornerShape(16.dp),
+                tvScale = 1.04f,
+                unfocusedBorderColor = ObsidianGlassBorder,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .background(ObsidianSurface)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = entry.channel.name,
+            style = MaterialTheme.typography.labelMedium,
+            color = SlateMutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = p.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = PlatinumText,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            minLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(ObsidianSurfaceElevated)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction)
+                    .height(3.dp)
+                    .background(LiveCrimson)
+            )
+        }
+        Text(
+            text = NowForYou.startedText(p, nowMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMutedText
+        )
     }
 }

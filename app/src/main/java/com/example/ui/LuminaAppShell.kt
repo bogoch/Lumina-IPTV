@@ -463,6 +463,9 @@ fun LuminaAuthenticatedRoot(
                                         lastSyncError = lastSyncError,
                                         onRetrySync = { luminaViewModel.syncProvider() },
                                         restoreFocusToken = restoreFocusToken,
+                                        fixtureBroadcasters = fixtureBroadcasters,
+                                        onWatchFixture = luminaViewModel::onFixtureWatchClicked,
+                                        onToggleFixtureReminder = ::requestOrToggleFixtureReminder,
                                         onToggleFavorite = luminaViewModel::toggleFavorite,
                                         onNavigateToLive = { currentTab = LuminaTab.LIVE },
                                         onNavigateToMovies = { currentTab = LuminaTab.MOVIES },
@@ -943,6 +946,10 @@ fun LuminaAuthenticatedRoot(
                     onWatchFixture = { fx ->
                         showFootballCenter = false
                         luminaViewModel.onFixtureWatchClicked(fx)
+                    },
+                    onWatchFromKickoff = { fx ->
+                        showFootballCenter = false
+                        luminaViewModel.watchFixtureFromKickoff(fx)
                     },
                     onToggleFixtureReminder = ::requestOrToggleFixtureReminder,
                     onPlayChannel = { ch, sportsList ->

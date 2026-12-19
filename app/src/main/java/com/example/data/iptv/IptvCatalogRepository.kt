@@ -61,6 +61,10 @@ class IptvCatalogRepository(
     fun observeSeriesCategories(playlistId: String): Flow<List<String>> =
         dao.observeSeriesCategories(playlistId)
 
+    /** Guide programmes between [startMs] and [endMs] (e.g. around a past kickoff). */
+    suspend fun epgInRange(playlistId: String, startMs: Long, endMs: Long): List<CachedEpgEntity> =
+        dao.epgInRange(playlistId, startMs, endMs, memoryBudget.epgWindowRowLimit)
+
     fun observeEpgWindow(
         playlistId: String,
         timeOffsetMinutes: Int = 0

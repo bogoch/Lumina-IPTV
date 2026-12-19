@@ -2296,6 +2296,10 @@ class LuminaViewModel(
     }
 
     fun closePlayer() {
+        if (restoreAntiSpoilerOnClose) {
+            restoreAntiSpoilerOnClose = false
+            setAntiSpoilerMode(false)
+        }
         zapJob?.cancel()
         _zapPreview.value = null
         _activePlayback.value = null
@@ -2594,6 +2598,64 @@ class LuminaViewModel(
             } else {
                 _statusBanner.value = "לא נמצא ערוץ ספורט תואם בקטלוג הפעיל."
             }
+        }
+    }
+
+    /** Spoiler mode was turned on only for a "from kickoff" replay: back off when the player closes. */
+    private var restoreAntiSpoilerOnClose = false
+
+    /**
+     * "Missed the match?": plays it from the provider's archive, from just before kickoff, with
+     * scores hidden until the player closes. Looks for a channel with an archive whose guide shows
+     * the match at kickoff (read from the stored guide, which keeps past programmes).
+     */
+    fun watchFixtureFromKickoff(fixture: FootballFixture) {
+        val pl = activePlaylist.value ?: return
+        val nowMs = System.currentTimeMillis()
+        if (pl.playlistType != PlaylistType.XTREAM) {
+            _statusBanner.value = "צפייה מההתחלה זמינה רק בספקי Xtream Codes."
+            return
+        }
+        if (fixture.kickoffMs <= 0L || fixture.kickoffMs > nowMs) {
+            _statusBanner.value = "המשחק עוד לא התחיל."
+            return
+        }
+        safeScope.launch {
+            val archived = liveChannels.value.filter { it.tvArchive }
+            if (archived.isEmpty()) {
+                _statusBanner.value = "אצל הספק אין ערוצים עם ארכיון."
+                return@launch
+            }
+            _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
+            val pick = withContext(Dispatchers.Default) {
+                val programs = catalogRepo.epgInRange(
+                    pl.id, fixture.kickoffMs - 2 * 3_600_000L, fixture.kickoffMs + 2 * 3_600_000L
+                )
+                val epgMap = EpgMaps.group(programs, 0L)
+                val resolution = MatchStreamMatcher.resolveStreamsForFixture(
+                    fixture = fixture,
+                    channels = archived,
+                    epgByChannelId = epgMap,
+                    favoriteKeys = favoriteKeys.value,
+                    preferIsraeliStreams = preferIsraeliStreamsPref.value,
+                    nowMs = fixture.kickoffMs
+                )
+                FixtureReplay.pickArchiveChannel(resolution, fixture.kickoffMs, nowMs)
+            }
+            if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+            if (pick == null) {
+                _statusBanner.value = "לא מצאתי ערוץ עם ארכיון שהמדריך שלו מראה את המשחק."
+                return@launch
+            }
+            if (!antiSpoilerModePref.value) {
+                prefsRepo.setAntiSpoilerMode(true)
+                restoreAntiSpoilerOnClose = true
+            }
+            _activeMatchFixture.value = fixture
+            activeMatchAutoDetected = false
+            val program = FixtureReplay.replayProgram(pl.id, pick, fixture)
+            playCatchupProgram(pick, program)
+            _statusBanner.value = "מתחיל מהשריקה. התוצאות מוסתרות עד שתצא מהנגן."
         }
     }
 
