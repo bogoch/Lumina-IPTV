@@ -48,6 +48,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.focusRequester
@@ -150,6 +152,8 @@ fun LiveTvScreen(
     val restoreFocusRequester = remember { FocusRequester() }
     fun restoreTargetModifier(streamId: String): Modifier =
         if (isTv && streamId == restoreFocusChannelId) Modifier.focusRequester(restoreFocusRequester) else Modifier
+    // Acts once per player close (token change), not every time this screen or a view opens.
+    var handledRestoreToken by rememberSaveable { mutableIntStateOf(restoreFocusToken) }
 
     val activeViewMode = when {
         favoritesOnly && isReorderingFavorites -> LiveViewMode.LIST
@@ -167,6 +171,18 @@ fun LiveTvScreen(
             }
         }
         if (favoritesOnly) sortChannelsByFavoriteOrder(base, favoriteChannelOrder) else base
+    }
+
+
+    LaunchedEffect(restoreFocusToken) {
+        if (restoreFocusToken == handledRestoreToken) return@LaunchedEffect
+        handledRestoreToken = restoreFocusToken
+        if (!isTv || activeViewMode == LiveViewMode.EPG) return@LaunchedEffect
+        val idx = filteredChannels.indexOfFirst { it.streamId == restoreFocusChannelId }
+        if (idx < 0) return@LaunchedEffect
+        if (activeViewMode == LiveViewMode.GRID) gridState.scrollToItem(idx) else listState.scrollToItem(idx)
+        withFrameNanos { }
+        runCatching { restoreFocusRequester.requestFocus() }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -361,14 +377,6 @@ fun LiveTvScreen(
             }
 
             LiveViewMode.GRID -> {
-                LaunchedEffect(restoreFocusToken) {
-                    val idx = filteredChannels.indexOfFirst { it.streamId == restoreFocusChannelId }
-                    if (isTv && restoreFocusToken > 0 && idx >= 0) {
-                        gridState.scrollToItem(idx)
-                        withFrameNanos { }
-                        runCatching { restoreFocusRequester.requestFocus() }
-                    }
-                }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = if (isTv) 186.dp else 148.dp),
                     state = gridState,
@@ -400,14 +408,6 @@ fun LiveTvScreen(
             }
 
             LiveViewMode.LIST -> {
-                LaunchedEffect(restoreFocusToken) {
-                    val idx = filteredChannels.indexOfFirst { it.streamId == restoreFocusChannelId }
-                    if (isTv && restoreFocusToken > 0 && idx >= 0) {
-                        listState.scrollToItem(idx)
-                        withFrameNanos { }
-                        runCatching { restoreFocusRequester.requestFocus() }
-                    }
-                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),

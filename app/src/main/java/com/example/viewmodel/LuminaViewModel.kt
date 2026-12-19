@@ -1503,9 +1503,16 @@ class LuminaViewModel(
         }
     }
 
-    private val _lastSyncError = MutableStateFlow<String?>(null)
-    /** Plain-Hebrew reason the last manual sync failed; stays on screen (with "נסה שוב") until one succeeds. */
-    val lastSyncError: StateFlow<String?> = _lastSyncError.asStateFlow()
+    private data class SyncFailure(val playlistId: String, val message: String, val atMs: Long)
+    private val _lastSyncError = MutableStateFlow<SyncFailure?>(null)
+    /**
+     * Plain-Hebrew reason the last manual sync of the ACTIVE provider failed; stays on screen (with
+     * "נסה שוב") until any sync of it succeeds (button, background job) or another provider is active.
+     */
+    val lastSyncError: StateFlow<String?> =
+        combine(_lastSyncError, activePlaylist, prefsRepo.lastLocalSyncMs) { failure, pl, lastOkMs ->
+            failure?.takeIf { it.playlistId == pl?.id && lastOkMs < it.atMs }?.message
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
     fun syncProvider(profile: PlaylistProfile? = activePlaylist.value, localUri: Uri? = null) {
         val target = profile ?: return
@@ -1537,7 +1544,7 @@ class LuminaViewModel(
                 }
                 is CatalogSync.Outcome.Failure -> {
                     val friendly = SyncErrorText.friendly(outcome.error)
-                    _lastSyncError.value = friendly
+                    _lastSyncError.value = SyncFailure(target.id, friendly, System.currentTimeMillis())
                     _cloudError.value = friendly
                 }
                 CatalogSync.Outcome.AlreadyRunning -> {
@@ -2108,6 +2115,7 @@ class LuminaViewModel(
     /** Channel the viewer is zapping to (shown at once); it starts playing once the presses stop. */
     val zapPreview: StateFlow<CachedChannelEntity?> = _zapPreview.asStateFlow()
     private var zapJob: Job? = null
+    private var zapBase: PlaybackRequest? = null
 
     /**
      * Up/down zapping. Each press moves the preview at once, but the stream only starts once the
@@ -2119,6 +2127,9 @@ class LuminaViewModel(
         if (current.contentType != MediaContentType.LIVE || current.isCatchup) return
         val channels = zapChannelList.value.ifEmpty { liveChannels.value }
         if (channels.isEmpty()) return
+        // A preview from before another play/close no longer applies.
+        if (zapBase !== current) _zapPreview.value = null
+        if (_zapPreview.value == null) zapBase = current
         val fromKey = _zapPreview.value?.streamId ?: current.itemKey
         val target = ZapNavigator.next(channels, fromKey, delta) ?: return
         _zapPreview.value = target
@@ -2126,7 +2137,10 @@ class LuminaViewModel(
         zapJob = safeScope.launch {
             delay(ZAP_SETTLE_MS)
             _zapPreview.value = null
-            if (target.streamId != _activePlayback.value?.itemKey) {
+            // Only if nothing else happened meanwhile (another channel picked, multiview, closed).
+            val stillSame = _activePlayback.value === zapBase
+            zapBase = null
+            if (stillSame && target.streamId != current.itemKey) {
                 playLiveChannel(target, preserveContext = true)
             }
         }

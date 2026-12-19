@@ -225,6 +225,7 @@ fun LuminaAuthenticatedRoot(
     val activePlayback by luminaViewModel.activePlayback.collectAsStateWithLifecycle()
     val zapPreview by luminaViewModel.zapPreview.collectAsStateWithLifecycle()
     val lastSyncError by luminaViewModel.lastSyncError.collectAsStateWithLifecycle()
+    val multiViewChannels by luminaViewModel.multiViewChannels.collectAsStateWithLifecycle()
     // When the player closes, the screen underneath gets the remote's focus back (TV): the live
     // list on the channel just watched (after zapping too), Home on "צפה עכשיו".
     var lastPlayedChannelId by remember { mutableStateOf<String?>(null) }
@@ -232,17 +233,20 @@ fun LuminaAuthenticatedRoot(
     var wasPlaying by remember { mutableStateOf(false) }
     LaunchedEffect(activePlayback) {
         val playback = activePlayback
-        if (playback != null) {
-            if (playback.contentType == MediaContentType.LIVE && !playback.isCatchup) {
-                lastPlayedChannelId = playback.itemKey
-            }
+        if (playback != null && playback.contentType == MediaContentType.LIVE && !playback.isCatchup) {
+            lastPlayedChannelId = playback.itemKey
+        }
+    }
+    // Only when no player is left at all: going from the player to split screen is not a close.
+    val anyPlayerOpen = activePlayback != null || multiViewChannels.isNotEmpty()
+    LaunchedEffect(anyPlayerOpen) {
+        if (anyPlayerOpen) {
             wasPlaying = true
         } else if (wasPlaying) {
             wasPlaying = false
             restoreFocusToken++
         }
     }
-    val multiViewChannels by luminaViewModel.multiViewChannels.collectAsStateWithLifecycle()
     val detailOverlay by luminaViewModel.detailOverlay.collectAsStateWithLifecycle()
     val catchupDialogState by luminaViewModel.catchupDialogState.collectAsStateWithLifecycle()
     val searchQuery by luminaViewModel.searchQuery.collectAsStateWithLifecycle()
