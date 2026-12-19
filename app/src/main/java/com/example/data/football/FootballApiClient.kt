@@ -319,6 +319,20 @@ class FootballApiClient(
         const val STAT_POSSESSION = "החזקת כדור"
     }
 
+    /** Per match: when the score last read for it was fetched from its source (see [dataAsOfMs]). */
+    private val dataAsOf = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * When the score last returned for [eventId] was fetched from its source. A cached Highlightly
+     * answer keeps the time it was fetched, so a goal alert can tell fresh news from old.
+     */
+    fun dataAsOfMs(eventId: String): Long? = dataAsOf[eventId]
+
+    private fun stampDataTime(fixtures: List<FootballFixture>, atMs: Long) {
+        if (dataAsOf.size > 2_000) dataAsOf.clear()
+        fixtures.forEach { dataAsOf[it.eventId] = atMs }
+    }
+
     /**
      * Fetches real fixtures across the user's selected leagues for today & upcoming days.
      */
@@ -360,14 +374,23 @@ class FootballApiClient(
             val hl = runCatching {
                 highlightly.scoreboard(leagueSlug, FootballDirectory.leagueNameHe(leagueSlug), day, quota)
             }.getOrNull()
-            if (hl != null) return hl
+            if (hl != null) {
+                val at = highlightly.scoreboardFetchedAtMs(leagueSlug, day) ?: System.currentTimeMillis()
+                stampDataTime(hl, at)
+                return hl
+            }
         }
         val espn = fetchEspnScoreboard(leagueSlug, dateStr)
-        if (espn.isNotEmpty()) return espn
+        if (espn.isNotEmpty()) {
+            stampDataTime(espn, System.currentTimeMillis())
+            return espn
+        }
         // ESPN stopped updating some leagues (the Israeli Premier League is stuck on 2024-25),
         // so those come from TheSportsDB's free API instead.
         val tsdbLeagueId = TheSportsDb.leagueIds[leagueSlug] ?: return espn
-        return runCatching { fetchTheSportsDbDay(leagueSlug, tsdbLeagueId, dateStr) }.getOrDefault(emptyList())
+        val tsdb = runCatching { fetchTheSportsDbDay(leagueSlug, tsdbLeagueId, dateStr) }.getOrDefault(emptyList())
+        stampDataTime(tsdb, System.currentTimeMillis())
+        return tsdb
     }
 
     private fun fetchTheSportsDbDay(leagueSlug: String, tsdbLeagueId: String, dateStr: String): List<FootballFixture> {

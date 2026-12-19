@@ -130,6 +130,10 @@ class HighlightlyClient(
         }
     }
 
+    /** When the cached fixtures of [leagueSlug] on [day] were fetched from Highlightly. Null when none are cached. */
+    suspend fun scoreboardFetchedAtMs(leagueSlug: String, day: String): Long? =
+        mutex.withLock { dayCache["$leagueSlug|$day"]?.fetchedAtMs }
+
     /** Score, events, statistics and lineups of a Highlightly fixture. Null when not available. */
     suspend fun details(fixture: FootballFixture, use: QuotaUse): FootballMatchDetails? {
         if (!fixture.eventId.startsWith(Highlightly.ID_PREFIX)) return null

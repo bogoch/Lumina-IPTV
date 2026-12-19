@@ -157,6 +157,8 @@ data class LiveGoalAlert(
     val fixture: FootballFixture,
     val scoringTeam: String,
     val scoreText: String,
+    /** Archive start just before the goal, for "watch the goal"; 0 when unknown. */
+    val replayFromMs: Long = 0L,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -212,6 +214,9 @@ class LuminaViewModel(
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
         private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
+        private const val GOAL_POLL_INTERVAL_MS = 20_000L
+        /** A goal replay still applies when the channel is picked from the list within this time. */
+        private const val GOAL_REPLAY_PICK_WINDOW_MS = 2L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
         private const val CURRENT_EPG_PARSER_VERSION = 2
         private const val BACKGROUND_SYNC_RUNNING_MESSAGE = "סנכרון כבר רץ ברקע. הנתונים יתעדכנו כשיסתיים."
@@ -275,7 +280,11 @@ class LuminaViewModel(
 
     private val _activeGoalAlert = MutableStateFlow<LiveGoalAlert?>(null)
     val activeGoalAlert: StateFlow<LiveGoalAlert?> = _activeGoalAlert.asStateFlow()
-    private var lastKnownFixtureScores: Map<String, Pair<Int, Int>> = emptyMap()
+    private var lastKnownFixtureScores: Map<String, com.example.data.football.GoalAlerts.Reading> = emptyMap()
+
+    /** "Watch the goal" pressed on a goal alert: the match and where its archive replay starts. */
+    private data class PendingGoalReplay(val eventId: String, val replayFromMs: Long, val atMs: Long)
+    @Volatile private var pendingGoalReplay: PendingGoalReplay? = null
 
     val displayModePref: StateFlow<DisplayModePreference> = prefsRepo.displayMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DisplayModePreference.AUTO)
@@ -1116,12 +1125,13 @@ class LuminaViewModel(
             }
         }
 
-        // Smart Live Goal Polling while watching Live TV (35s interval, only when global anti-spoiler is OFF)
+        // Goal polling while watching live TV, only when spoiler mode is off. Every 20 s: with the
+        // sources' own delay, a goal used to reach the viewer a minute or two late.
         safeScope.launch {
             _activePlayback.collect { req ->
                 if (req != null && req.contentType == MediaContentType.LIVE && !req.isCatchup) {
                     while (_activePlayback.value?.streamUrl == req.streamUrl) {
-                        delay(35_000L)
+                        delay(GOAL_POLL_INTERVAL_MS)
                         if (!antiSpoilerModePref.value && _footballDayOffset.value == 0) {
                             refreshFootballFixtures(0, silent = true)
                         }
@@ -2884,40 +2894,31 @@ class LuminaViewModel(
                 footballApiClient.fetchScoreboards(leagues, dayOffset, quota)
             }.getOrDefault(emptyList())
 
-            // Detect live goals on OTHER parallel matches (always silencing the currently-watched match!)
+            // Goals in OTHER live matches (never the one being watched). Each score reading keeps
+            // the time its data was fetched: a cached answer that only now shows a goal from minutes
+            // ago is old news, and a fresh goal can be replayed from just before it.
             if (dayOffset == 0 && list.isNotEmpty()) {
                 val prevScores = lastKnownFixtureScores
-                val newScores = list.filter { it.isLive }
-                    .associate { fx ->
-                        fx.eventId to ((fx.homeScore.toIntOrNull() ?: 0) to (fx.awayScore.toIntOrNull() ?: 0))
-                    }
+                val nowMs = System.currentTimeMillis()
+                val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
                 if (prevScores.isNotEmpty() &&
                     _activePlayback.value != null &&
                     !antiSpoilerModePref.value
                 ) {
-                    val goalFixture = list.firstOrNull { fx ->
-                        if (!fx.isLive) return@firstOrNull false
-                        val prev = prevScores[fx.eventId] ?: return@firstOrNull false
-                        val curHome = fx.homeScore.toIntOrNull() ?: 0
-                        val curAway = fx.awayScore.toIntOrNull() ?: 0
-                        val scored = curHome > prev.first || curAway > prev.second
-                        scored && !isFixtureCurrentlyWatched(fx)
+                    val goal = com.example.data.football.GoalAlerts.findGoal(list, prevScores, asOf, nowMs) {
+                        isFixtureCurrentlyWatched(it)
                     }
-                    if (goalFixture != null) {
-                        val prev = prevScores[goalFixture.eventId]
-                        val curHome = goalFixture.homeScore.toIntOrNull() ?: 0
-                        val scorer = when {
-                            prev != null && curHome > prev.first -> goalFixture.homeTeam
-                            else -> goalFixture.awayTeam
-                        }
+                    if (goal != null) {
+                        val fx = goal.fixture
                         _activeGoalAlert.value = LiveGoalAlert(
-                            fixture = goalFixture,
-                            scoringTeam = scorer,
-                            scoreText = "${goalFixture.homeScore} - ${goalFixture.awayScore}"
+                            fixture = fx,
+                            scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
+                            scoreText = "${fx.homeScore} - ${fx.awayScore}",
+                            replayFromMs = goal.replayFromMs
                         )
                     }
                 }
-                lastKnownFixtureScores = newScores
+                lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
             }
 
             _footballFixtures.value = list
@@ -3048,7 +3049,26 @@ class LuminaViewModel(
         safeScope.launch { prefsRepo.setPreferIsraeliStreams(enabled) }
     }
 
+    /**
+     * "Switch to the match" on a goal alert. By the time the alert shows, the goal is a minute or
+     * more in the past, so on a channel with an archive the match plays from just before the goal
+     * (the player's "back to live" button returns to the live broadcast). Otherwise it plays live.
+     */
+    fun watchGoalFromAlert(alert: LiveGoalAlert) {
+        dismissGoalAlert()
+        val replay = alert.replayFromMs.takeIf { it > 0L }?.let {
+            PendingGoalReplay(alert.fixture.eventId, it, System.currentTimeMillis())
+        }
+        startFixtureWatch(alert.fixture, replay)
+    }
+
     fun onFixtureWatchClicked(fixture: FootballFixture) {
+        startFixtureWatch(fixture, goalReplay = null)
+    }
+
+    private fun startFixtureWatch(fixture: FootballFixture, goalReplay: PendingGoalReplay?) {
+        // Set before the lookup starts: playFixtureOnChannel (now or from the picker) reads it.
+        pendingGoalReplay = goalReplay
         safeScope.launch {
             val allChannels = liveChannels.value
             if (allChannels.isEmpty()) {
@@ -3186,6 +3206,7 @@ class LuminaViewModel(
 
     fun dismissStreamPicker() {
         _pendingStreamPicker.value = null
+        pendingGoalReplay = null
     }
 
     fun playFixtureOnChannel(
@@ -3208,9 +3229,40 @@ class LuminaViewModel(
             // match the channel's guide actually shows.
             activeMatchAutoDetected = !MatchStreamMatcher.isConfirmedStream(resolution, channel)
             activeMatchChannelIds = (backupCandidates.map { it.streamId } + channel.streamId).toSet()
-            playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
+            val replay = takeGoalReplay(fixture, channel)
+            if (replay != null) {
+                playGoalReplay(fixture, channel, replay.replayFromMs)
+            } else {
+                playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
+            }
             loadMatchDetails(fixture, fromStatsScreen = false)
         }
+    }
+
+    /** The pending goal replay for [fixture], when [channel] can play it from the provider's archive. */
+    private fun takeGoalReplay(fixture: FootballFixture, channel: CachedChannelEntity): PendingGoalReplay? {
+        val pending = pendingGoalReplay ?: return null
+        pendingGoalReplay = null
+        val nowMs = System.currentTimeMillis()
+        if (pending.eventId != fixture.eventId) return null
+        // A picker left open for long: the goal is old, the viewer wants the match as it is now.
+        if (nowMs - pending.atMs > GOAL_REPLAY_PICK_WINDOW_MS) return null
+        if (!com.example.data.football.GoalAlerts.canReplay(pending.replayFromMs, nowMs)) return null
+        if (!channel.tvArchive || activePlaylist.value?.playlistType != PlaylistType.XTREAM) return null
+        return pending
+    }
+
+    private fun playGoalReplay(fixture: FootballFixture, channel: CachedChannelEntity, fromMs: Long) {
+        val program = CachedEpgEntity(
+            playlistId = channel.playlistId,
+            channelEpgId = channel.epgChannelId,
+            title = "${fixture.homeNameHe} - ${fixture.awayNameHe}",
+            description = "",
+            startTimeMs = fromMs,
+            endTimeMs = fromMs + com.example.ui.player.LivePause.TIMESHIFT_LENGTH_MIN * 60_000L
+        )
+        playCatchupProgram(channel, program)
+        _statusBanner.value = "מתחיל רגע לפני השער. לשידור החי: \"חזרה לשידור החי\" בנגן."
     }
 
     fun switchToBackupChannel(channel: CachedChannelEntity) {
