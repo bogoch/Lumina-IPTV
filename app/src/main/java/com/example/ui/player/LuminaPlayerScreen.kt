@@ -226,6 +226,10 @@ fun LuminaPlayerScreen(
     onStartOverCurrentProgram: () -> Unit = {},
     /** Phone: hand what is playing to the TV, at the current position. */
     onSendToTv: (Long) -> Unit = {},
+    /** Live paused for a while on an archive channel: continue from the pause point (catch-up). */
+    onResumeLiveFromPause: (Long) -> Unit = {},
+    /** In catch-up / paused live: jump back to the live broadcast. */
+    onReturnToLive: () -> Unit = {},
     preferredAudioLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     activeGoalAlert: LiveGoalAlert? = null,
@@ -245,6 +249,11 @@ fun LuminaPlayerScreen(
     val setAutoPip = LocalAutoPipSetter.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val isTrueLive = request.contentType == MediaContentType.LIVE && !request.isCatchup
+    // Read by the long-lived player listener: one holder, reset when the stream changes.
+    val livePausedAt = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(request.streamUrl) { livePausedAt.longValue = 0L }
+    val latestCanTimeshift by rememberUpdatedState(isTrueLive && supportsCatchup)
+    val latestOnResumeLiveFromPause by rememberUpdatedState(onResumeLiveFromPause)
     val isSeekable = !isTrueLive
     val latestRequest by rememberUpdatedState(request)
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
@@ -546,6 +555,20 @@ fun LuminaPlayerScreen(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+
+            // Live pause: remember when the viewer paused live; on resume after a while, continue
+            // from that moment through the provider's archive instead of jumping to live.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!latestCanTimeshift) return
+                val now = System.currentTimeMillis()
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    livePausedAt.longValue = now
+                } else if (playWhenReady && livePausedAt.longValue > 0L) {
+                    val pausedAt = livePausedAt.longValue
+                    livePausedAt.longValue = 0L
+                    if (LivePause.shouldTimeshift(pausedAt, now)) latestOnResumeLiveFromPause(pausedAt)
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -1967,6 +1990,36 @@ fun LuminaPlayerScreen(
                         .align(Alignment.BottomCenter),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (request.isCatchup && request.itemKey.startsWith("catchup_")) {
+                        Surface(
+                            color = ObsidianSurface.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .testTag("player_return_to_live")
+                                .luminaInteractive(
+                                    shape = RoundedCornerShape(999.dp),
+                                    tvScale = 1.06f,
+                                    unfocusedBorderColor = LiveCrimson.copy(alpha = 0.75f),
+                                    onClick = {
+                                        interactionCounter++
+                                        onReturnToLive()
+                                    }
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(LiveCrimson))
+                                Text(
+                                    text = "חזרה לשידור החי",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = PlatinumText
+                                )
+                            }
+                        }
+                    }
                     if (isTrueLive) {
                         val curProg = nowNext.current
                         val nextProg = nowNext.next

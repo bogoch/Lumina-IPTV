@@ -845,6 +845,8 @@ fun LuminaAuthenticatedRoot(
                     },
                     onStartOverCurrentProgram = luminaViewModel::playStartOverForActiveChannel,
                     onSendToTv = { pos -> luminaViewModel.sendToTv(playback, pos) },
+                    onResumeLiveFromPause = luminaViewModel::resumeLiveFromPause,
+                    onReturnToLive = luminaViewModel::returnToLive,
                     preferredAudioLang = preferredAudioLangPref,
                     preferredSubtitleLang = preferredSubtitleLangPref,
                     activeGoalAlert = activeGoalAlert,

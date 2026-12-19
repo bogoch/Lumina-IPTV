@@ -2246,6 +2246,33 @@ class LuminaViewModel(
         playCatchupProgram(channel, syntheticProg)
     }
 
+    /** Live paused for a while: continue from the pause point through the archive. */
+    fun resumeLiveFromPause(pausedAtMs: Long) {
+        val req = _activePlayback.value ?: return
+        if (req.contentType != MediaContentType.LIVE || req.isCatchup) return
+        val ch = liveChannels.value.firstOrNull { it.streamId == req.itemKey } ?: return
+        val start = pausedAtMs - com.example.ui.player.LivePause.REWIND_MS
+        val program = CachedEpgEntity(
+            playlistId = req.playlistId,
+            channelEpgId = ch.epgChannelId,
+            title = req.title,
+            description = "",
+            startTimeMs = start,
+            endTimeMs = start + com.example.ui.player.LivePause.TIMESHIFT_LENGTH_MIN * 60_000L
+        )
+        playCatchupProgram(ch, program)
+        _statusBanner.value = "ממשיך מהרגע שעצרת (" +
+            com.example.ui.player.LivePause.behindText(pausedAtMs, System.currentTimeMillis()) + ")"
+    }
+
+    /** From catch-up or a paused live stream back to the live broadcast of the same channel. */
+    fun returnToLive() {
+        val req = _activePlayback.value ?: return
+        val streamId = req.itemKey.removePrefix("catchup_").substringBeforeLast('_')
+        val ch = liveChannels.value.firstOrNull { it.streamId == streamId } ?: return
+        playLiveChannel(ch)
+    }
+
     fun playCatchupProgram(channel: CachedChannelEntity, program: CachedEpgEntity) {
         val pl = activePlaylist.value ?: return
         if (pl.playlistType != PlaylistType.XTREAM) {
