@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import com.example.ui.components.heCount
+import com.example.ui.components.Bidi
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -201,7 +205,7 @@ fun LiveTvScreen(
                     color = PlatinumText
                 )
                 Text(
-                    text = "${filteredChannels.size} ערוצים • ${activePlaylist.name}",
+                    text = "${heCount(filteredChannels.size, "ערוץ אחד", "ערוצים")} • ${Bidi.isolate(activePlaylist.name)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMutedText,
                     maxLines = 1,
@@ -223,7 +227,7 @@ fun LiveTvScreen(
                 LiveToolbarAction(
                     icon = Icons.Filled.SportsSoccer,
                     label = "מרכז כדורגל",
-                    tint = androidx.compose.ui.graphics.Color(0xFF10B981),
+                    tint = SlateMutedText,
                     testTag = "live_football_center_button",
                     onClick = onOpenFootballCenter
                 )
@@ -231,7 +235,7 @@ fun LiveTvScreen(
                     LiveToolbarAction(
                         icon = Icons.Filled.Splitscreen,
                         label = "מסך מפוצל",
-                        tint = ElectricSapphire,
+                        tint = SlateMutedText,
                         testTag = "live_multiview_button",
                         onClick = onOpenMultiView
                     )
@@ -301,9 +305,10 @@ fun LiveTvScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 LuminaFilterPill(
-                    label = if (isReorderingFavorites) "סיום סידור ✓" else "סדר מועדפים ↕",
+                    label = if (isReorderingFavorites) "סיום סידור" else "סדר מועדפים",
                     selected = isReorderingFavorites,
                     accentGold = true,
+                    icon = if (isReorderingFavorites) Icons.Filled.Check else Icons.Filled.SwapVert,
                     onClick = { isReorderingFavorites = !isReorderingFavorites },
                     testTag = "live_reorder_favorites_toggle"
                 )
@@ -460,7 +465,7 @@ private fun ChannelLogoGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .luminaInteractive(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 tvScale = 1.05f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onClick = onClick,
@@ -475,7 +480,7 @@ private fun ChannelLogoGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 10f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(ObsidianSurfaceElevated)
         ) {
             if (channel.logoUrl.isNotBlank()) {
@@ -508,12 +513,12 @@ private fun ChannelLogoGridCard(
             if (channel.tvArchive) {
                 Surface(
                     color = ObsidianSurface.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
                         .luminaInteractive(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(10.dp),
                             unfocusedBorderColor = CinemaGold.copy(alpha = 0.6f),
                             onClick = onOpenArchive
                         )
@@ -522,7 +527,7 @@ private fun ChannelLogoGridCard(
                     Row(
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             Icons.Filled.History,
@@ -666,7 +671,9 @@ private fun LiveToolbarAction(
         ) {
             Icon(imageVector = icon, contentDescription = label, tint = tint)
         }
-        androidx.compose.animation.AnimatedVisibility(visible = focused) {
+        // No width animation: it re-laid out the row every frame and slid the neighbouring
+        // buttons sideways while the remote moved focus across them.
+        if (focused) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,

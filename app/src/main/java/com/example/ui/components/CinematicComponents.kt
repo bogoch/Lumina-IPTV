@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import com.example.ui.theme.EaseOutStrong
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -79,6 +84,7 @@ import com.example.data.iptv.SyncProgress
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonStrong
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
@@ -128,10 +134,10 @@ fun LiveBadge(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(LiveCrimson)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .background(LiveCrimsonStrong)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(
             modifier = Modifier
@@ -140,7 +146,7 @@ fun LiveBadge(modifier: Modifier = Modifier) {
                 .background(PlatinumText)
         )
         Text(
-            text = "LIVE",
+            text = "חי",
             style = MaterialTheme.typography.labelSmall,
             color = PlatinumText
         )
@@ -184,7 +190,7 @@ fun SectionHeader(
             Box(
                 modifier = Modifier
                     .luminaInteractive(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         tvScale = 1.06f,
                         onClick = onActionClick
                     )
@@ -237,7 +243,7 @@ fun CategoryChipRow(
                 )
             }
         }
-        items(categories.distinct(), key = { "cat_name_$it" }) { category ->
+        items(categories.filter { it.isNotBlank() }.distinct(), key = { "cat_name_$it" }) { category ->
             LuminaFilterPill(
                 label = category,
                 selected = selectedCategory == category && !favoritesSelected,
@@ -253,7 +259,9 @@ fun LuminaFilterPill(
     selected: Boolean,
     accentGold: Boolean = false,
     onClick: () -> Unit,
-    testTag: String? = null
+    testTag: String? = null,
+    liveDot: Boolean = false,
+    icon: ImageVector? = null
 ) {
     val bg = when {
         selected && accentGold -> CinemaGold.copy(alpha = 0.22f)
@@ -262,7 +270,7 @@ fun LuminaFilterPill(
     }
     val fg = when {
         selected && accentGold -> CinemaGold
-        selected -> PlatinumText
+        selected -> MaterialTheme.colorScheme.onPrimary
         else -> SlateMutedText
     }
     val border = when {
@@ -286,9 +294,18 @@ fun LuminaFilterPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (accentGold) {
+        if (liveDot) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (selected && !accentGold) MaterialTheme.colorScheme.onPrimary else LiveCrimson)
+            )
+        }
+        val leading = icon ?: if (accentGold) Icons.Filled.Favorite else null
+        if (leading != null) {
             Icon(
-                imageVector = Icons.Filled.Favorite,
+                imageVector = leading,
                 contentDescription = null,
                 tint = fg,
                 modifier = Modifier.size(14.dp)
@@ -298,7 +315,10 @@ fun LuminaFilterPill(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             color = fg,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            // Provider categories can be 60+ characters: never wider than a phone screen.
+            modifier = Modifier.widthIn(max = if (LocalIsTvMode.current) 280.dp else 200.dp)
         )
     }
 }
@@ -327,19 +347,23 @@ fun HeroSpotlightBanner(
         modifier = modifier
             .fillMaxWidth()
             .height(bannerHeight)
-            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
             .background(ObsidianSurface)
     ) {
-        if (backdropUrl.isNotBlank()) {
+        val defaultBackdrop = painterResource(id = R.drawable.img_cinema_backdrop_1796849847517)
+        if (backdropUrl.isNotBlank() && !isLive) {
             AsyncImage(
                 model = backdropUrl,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
+                error = defaultBackdrop,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            // Live channels only have a small logo: blowing it up to the whole banner gave a
+            // blurry slice, so they get the default backdrop and the logo at its own size.
             Image(
-                painter = painterResource(id = R.drawable.img_cinema_backdrop_1796849847517),
+                painter = defaultBackdrop,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -369,6 +393,27 @@ fun HeroSpotlightBanner(
                 )
         )
 
+        // Live: the channel logo at its real size in the empty top corner (TV with side cards: before the title).
+        if (isLive && backdropUrl.isNotBlank() && (!isTv || sideContent == null)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(if (isTv) 24.dp else 20.dp)
+                    .size(if (isTv) 96.dp else 88.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
+                    .padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = backdropUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -391,26 +436,53 @@ fun HeroSpotlightBanner(
                     if (badgeText.isNotBlank()) {
                         Surface(
                             color = ObsidianSurfaceElevated.copy(alpha = 0.82f),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder)
                         ) {
                             Text(
                                 text = badgeText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = PlatinumText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .widthIn(max = if (isTv) 320.dp else 240.dp)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
 
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = PlatinumText,
-                    maxLines = if (isTv) 1 else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // TV with side cards: the logo can't go in the corner, so it sits before the name.
+                    if (isLive && isTv && sideContent != null && backdropUrl.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = backdropUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = PlatinumText,
+                        maxLines = if (isTv) 1 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 if (subtitle.isNotBlank()) {
                     Text(
@@ -437,7 +509,7 @@ fun HeroSpotlightBanner(
                                 onClick = onPlayClick
                             )
                             .background(MaterialTheme.colorScheme.primary)
-                            .padding(horizontal = 22.dp, vertical = 12.dp)
+                            .padding(horizontal = 24.dp, vertical = 12.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -445,13 +517,13 @@ fun HeroSpotlightBanner(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "צפה עכשיו",
-                                tint = PlatinumText
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary
                             )
                             Text(
                                 text = "צפה עכשיו",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = PlatinumText
+                                color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                     }
@@ -588,7 +660,7 @@ fun ChannelCard(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(5.dp)
+                        .padding(4.dp)
                 )
             } else {
                 Icon(
@@ -602,7 +674,7 @@ fun ChannelCard(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Line 1: number, name, small markers
             Row(
@@ -615,44 +687,54 @@ fun ChannelCard(
                     color = SlateMutedText,
                     modifier = Modifier.widthIn(min = 22.dp)
                 )
-                Text(
-                    text = channel.name,
-                    style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                    color = PlatinumText,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = if (isTv) 280.dp else 170.dp)
-                )
-                if (isFavorite) {
-                    Icon(
-                        imageVector = Icons.Filled.Favorite,
-                        contentDescription = "במועדפים",
-                        tint = CinemaGold,
-                        modifier = Modifier.size(14.dp)
+                // Name + markers get 60% of the row after the number, "next" at most 40%,
+                // so neither the name nor the markers are squeezed out by the other.
+                Row(
+                    modifier = Modifier.weight(3f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = channel.name,
+                        style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                        color = PlatinumText,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // Weighted: the markers beside it are measured first, so a long name
+                        // ellipsizes instead of pushing the heart, archive icon and quality chip out.
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isFavorite) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = "במועדפים",
+                            tint = CinemaGold,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    if (channel.tvArchive) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = "יש ארכיון",
+                            tint = SlateMutedText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    StreamQualityChip(channel)
                 }
-                if (channel.tvArchive) {
-                    Icon(
-                        imageVector = Icons.Filled.History,
-                        contentDescription = "יש ארכיון",
-                        tint = SlateMutedText,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                StreamQualityChip(channel)
                 // Up next, on the far side of the first line to keep rows two lines tall.
-                Text(
-                    text = if (nextProg != null && currentProg != null) {
-                        "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${nextProg.title}"
-                    } else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SlateMutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f)
-                )
+                if (nextProg != null && currentProg != null) {
+                    Text(
+                        text = "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${Bidi.isolate(nextProg.title)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(2f, fill = false)
+                    )
+                }
             }
 
             if (currentProg != null) {
@@ -760,7 +842,7 @@ fun ChannelCard(
                 )
             }
         } else {
-            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     contentDescription = if (isFavorite) "הסר ממועדפים" else "הוסף למועדפים",
@@ -787,7 +869,7 @@ fun CompactChannelTile(
         modifier = modifier
             .width(width)
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.07f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onFocused = onFocused,
@@ -817,7 +899,7 @@ fun CompactChannelTile(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(5.dp)
+                            .padding(4.dp)
                     )
                 } else {
                     Icon(
@@ -872,7 +954,7 @@ fun PosterCard(
     Column(
         modifier = resolvedModifier
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.07f,
                 unfocusedBorderColor = ObsidianGlassBorder.copy(alpha = 0.6f),
                 onFocused = onFocused,
@@ -904,16 +986,17 @@ fun PosterCard(
                 )
             }
 
-            if (rating.isNotBlank() && rating != "0") {
+            val ratingText = formatRating(rating)
+            if (ratingText != null) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(ObsidianCanvas.copy(alpha = 0.82f))
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Star,
@@ -922,7 +1005,7 @@ fun PosterCard(
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = rating,
+                        text = ratingText,
                         style = MaterialTheme.typography.labelSmall,
                         color = PlatinumText
                     )
@@ -946,23 +1029,23 @@ fun PosterCard(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(ObsidianCanvas.copy(alpha = 0.88f))
-                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = "נצפה",
-                        tint = Color(0xFF10B981),
+                        contentDescription = null,
+                        tint = PlatinumText,
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
                         text = "נצפה",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF10B981)
+                        color = PlatinumText
                     )
                 }
             }
@@ -1007,7 +1090,7 @@ fun ContinueWatchingCard(
         modifier = modifier
             .width(width)
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.07f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onFocused = onFocused,
@@ -1086,7 +1169,7 @@ fun ContinueWatchingCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFFB91C1C))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
@@ -1134,7 +1217,14 @@ fun SyncProgressBanner(
     syncProgress: SyncProgress,
     modifier: Modifier = Modifier
 ) {
-    AnimatedVisibility(visible = syncProgress.isSyncing, modifier = modifier) {
+    // Fade only: animating the height pushed the whole home screen down frame by frame
+    // exactly while the catalog parse was using the CPU.
+    AnimatedVisibility(
+        visible = syncProgress.isSyncing,
+        modifier = modifier,
+        enter = fadeIn(tween(150, easing = EaseOutStrong)),
+        exit = fadeOut(tween(150))
+    ) {
         Surface(
             color = ObsidianSurfaceElevated,
             shape = RoundedCornerShape(14.dp),
@@ -1168,7 +1258,7 @@ fun SyncProgressBanner(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                        .clip(RoundedCornerShape(2.dp)),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = ObsidianSurface
                 )
@@ -1191,9 +1281,9 @@ fun EmptyProviderHero(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(ObsidianSurface)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
                 .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1227,7 +1317,7 @@ fun EmptyProviderHero(
                 onClick = onAddProviderClick,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = PlatinumText
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -1276,7 +1366,7 @@ fun SimpleEmptyState(
         if (actionLabel != null && onAction != null) {
             OutlinedButton(
                 onClick = onAction,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Text(actionLabel)
             }

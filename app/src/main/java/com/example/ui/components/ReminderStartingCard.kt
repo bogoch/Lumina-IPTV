@@ -110,7 +110,7 @@ private fun ReminderStartingCard(
         latestWatch()
     }
     ReminderCard(
-        title = "מתחיל עכשיו: ${reminder.programTitle.ifBlank { reminder.channelName }}",
+        title = "מתחיל עכשיו: ${Bidi.isolate(reminder.programTitle.ifBlank { reminder.channelName })}",
         detail = buildString {
             if (reminder.channelName.isNotBlank()) append(reminder.channelName).append(" • ")
             append("עובר לשידור בעוד $secondsLeft שניות")
@@ -135,8 +135,8 @@ private fun ReminderCard(
     Column(
         modifier = modifier
             .widthIn(max = if (isTv) 560.dp else 420.dp)
-            .background(ObsidianSurface.copy(alpha = 0.96f), RoundedCornerShape(18.dp))
-            .border(1.dp, CinemaGold.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+            .background(ObsidianSurface.copy(alpha = 0.96f), RoundedCornerShape(20.dp))
+            .border(1.dp, CinemaGold.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -189,8 +189,8 @@ private fun CardButton(text: String, primary: Boolean, onClick: () -> Unit) {
         style = MaterialTheme.typography.labelLarge,
         color = if (primary) Color.Black else PlatinumText,
         modifier = Modifier
-            .luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onClick)
-            .background(if (primary) CinemaGold else ObsidianGlassBorder, RoundedCornerShape(12.dp))
+            .luminaInteractive(shape = RoundedCornerShape(14.dp), onClick = onClick)
+            .background(if (primary) CinemaGold else ObsidianGlassBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 16.dp, vertical = 8.dp)
     )
 }

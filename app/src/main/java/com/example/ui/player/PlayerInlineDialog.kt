@@ -1,5 +1,9 @@
 package com.example.ui.player
 
+import com.example.ui.theme.EaseOutStrong
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -42,6 +46,9 @@ internal fun PlayerInlineDialog(
 ) {
     BackHandler(onBack = onDismiss)
     val containerFocus = remember { FocusRequester() }
+    // Entrance only (160ms fade + 96%→100% scale), read in the draw phase; closing stays instant.
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, tween(160, easing = EaseOutStrong)) }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -57,6 +64,7 @@ internal fun PlayerInlineDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { alpha = appear.value }
             .background(Color.Black.copy(alpha = 0.6f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         contentAlignment = Alignment.Center
@@ -65,6 +73,11 @@ internal fun PlayerInlineDialog(
             modifier = Modifier
                 .padding(horizontal = 24.dp, vertical = 20.dp)
                 .widthIn(max = maxWidth)
+                .graphicsLayer {
+                    val sc = 0.96f + 0.04f * appear.value
+                    scaleX = sc
+                    scaleY = sc
+                }
                 // Taps inside the dialog must not reach the backdrop.
                 .pointerInput(Unit) { detectTapGestures { } }
                 .focusRequester(containerFocus)

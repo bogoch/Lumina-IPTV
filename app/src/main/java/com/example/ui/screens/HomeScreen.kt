@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import com.example.ui.components.formatRating
+import com.example.data.football.awayNameHe
+import com.example.data.football.homeNameHe
+import com.example.ui.components.heCount
+import com.example.ui.components.Bidi
 import com.example.data.cloud.RemoteCommands
 import com.example.ui.components.MatchdayCard
 import com.example.viewmodel.NowForYou
@@ -81,9 +86,11 @@ import com.example.ui.components.SyncProgressBanner
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.luminaInteractive
 import com.example.ui.components.sortChannelsByFavoriteOrder
+import com.example.ui.theme.PitchGreen
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
@@ -296,7 +303,7 @@ fun HomeScreen(
                 itemKey = firstVod.streamId,
                 title = firstVod.name,
                 subtitle = firstVod.categoryName,
-                badge = if (firstVod.rating.isNotBlank()) "★ ${firstVod.rating} • VOD" else "סרט מומלץ",
+                badge = formatRating(firstVod.rating)?.let { "★ $it · סרט" } ?: "סרט מומלץ",
                 isLive = false,
                 backdropUrl = firstVod.posterUrl,
                 onPlay = { onOpenMovie(firstVod) },
@@ -378,7 +385,6 @@ fun HomeScreen(
                 modifier = modifier.testTag("home_matchday_card")
             )
         } else {
-        val emerald = Color(0xFF10B981)
         val liveFixtures = remember(footballFixtures) { footballFixtures.filter { it.isLive } }
         val featuredFixture = remember(footballFixtures, followedTeams) {
             footballFixtures.firstOrNull { it.isLive && FootballDirectory.matchesFollowedTeam(it, followedTeams) }
@@ -389,36 +395,30 @@ fun HomeScreen(
         val firstLiveEpg = sportsHub.liveMatches.firstOrNull()
         val subtitleText = when {
             featuredFixture != null && featuredFixture.isLive -> {
-                val scorePart = if (antiSpoilerMode) "בשידור חי" else "${featuredFixture.homeScore}-${featuredFixture.awayScore} (${featuredFixture.statusDetail})"
-                "חי עכשיו (${liveFixtures.size}): ${featuredFixture.homeTeam} - ${featuredFixture.awayTeam} • $scorePart"
+                val scorePart = if (antiSpoilerMode) "בשידור חי"
+                else "${Bidi.pair(featuredFixture.homeScore, featuredFixture.awayScore)} (${Bidi.ltr(featuredFixture.statusDetail)})"
+                val more = (liveFixtures.size - 1).takeIf { it > 0 }?.let { " • ${heCount(it, "עוד משחק חי", "משחקים חיים נוספים")}" } ?: ""
+                "חי עכשיו: ${Bidi.pair(featuredFixture.homeNameHe, featuredFixture.awayNameHe)} • $scorePart$more"
             }
             featuredFixture != null -> {
-                "המשחק הבא: ${featuredFixture.homeTeam} נגד ${featuredFixture.awayTeam} (${featuredFixture.leagueNameHe})"
+                "המשחק הבא: ${Bidi.isolate(featuredFixture.homeNameHe)} נגד ${Bidi.isolate(featuredFixture.awayNameHe)} • ${featuredFixture.leagueNameHe}"
             }
             firstLiveEpg != null ->
-                "עכשיו בשידור: ${firstLiveEpg.program.title} (${firstLiveEpg.channel.name})"
+                "עכשיו בשידור: ${Bidi.isolate(firstLiveEpg.program.title)} • ${Bidi.isolate(firstLiveEpg.channel.name)}"
             else ->
-                "${sportsHub.sportsChannels.size} ערוצי ספורט • לוח משחקים, הרכבים וסטטיסטיקה בזמן אמת"
+                "${heCount(sportsHub.sportsChannels.size, "ערוץ ספורט אחד", "ערוצי ספורט")} • לוח משחקים, הרכבים וסטטיסטיקה בזמן אמת"
         }
 
         Column(
             modifier = modifier
                 .testTag("home_football_banner")
                 .luminaInteractive(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     tvScale = 1.03f,
-                    unfocusedBorderColor = emerald.copy(alpha = 0.45f),
+                    unfocusedBorderColor = PitchGreen.copy(alpha = 0.35f),
                     onClick = onOpenFootballCenter
                 )
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            emerald.copy(alpha = 0.22f),
-                            ElectricSapphire.copy(alpha = 0.14f),
-                            ObsidianSurface
-                        )
-                    )
-                )
+                .background(ObsidianSurfaceElevated)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -431,14 +431,14 @@ fun HomeScreen(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(emerald.copy(alpha = 0.2f))
-                        .border(1.dp, emerald.copy(alpha = 0.5f), CircleShape),
+                        .background(PitchGreen.copy(alpha = 0.2f))
+                        .border(1.dp, PitchGreen.copy(alpha = 0.5f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.SportsSoccer,
                         contentDescription = "מרכז כדורגל",
-                        tint = emerald,
+                        tint = PitchGreen,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -447,8 +447,7 @@ fun HomeScreen(
                     Text(
                         text = "מרכז כדורגל חי",
                         style = MaterialTheme.typography.titleMedium,
-                        color = PlatinumText,
-                        fontWeight = FontWeight.Bold
+                        color = PlatinumText
                     )
                     Text(
                         text = subtitleText,
@@ -462,12 +461,12 @@ fun HomeScreen(
                 if (sportsHub.sportsChannels.size >= 2) {
                     Surface(
                         color = ObsidianSurfaceElevated.copy(alpha = 0.9f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .testTag("home_sports_multiview_button")
                             .luminaInteractive(
-                                shape = RoundedCornerShape(12.dp),
-                                unfocusedBorderColor = emerald.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(14.dp),
+                                unfocusedBorderColor = ObsidianGlassBorder,
                                 onClick = onOpenSportsMultiView
                             )
                     ) {
@@ -479,7 +478,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Filled.Splitscreen,
                                 contentDescription = "2 משחקים במקביל",
-                                tint = emerald,
+                                tint = PitchGreen,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -501,7 +500,7 @@ fun HomeScreen(
             modifier = modifier
                 .testTag("home_my_reminders_banner")
                 .luminaInteractive(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     tvScale = 1.03f,
                     unfocusedBorderColor = CinemaGold.copy(alpha = 0.5f),
                     onClick = onOpenMyReminders
@@ -684,7 +683,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .width(if (isTv) 240.dp else 200.dp)
                                 .luminaInteractive(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     tvScale = 1.04f,
                                     unfocusedBorderColor = if (ready) LiveCrimson.copy(alpha = 0.45f) else ObsidianGlassBorder,
                                     onClick = { onPlayRecording(rec) },
@@ -699,7 +698,7 @@ fun HomeScreen(
                             Text(
                                 text = if (ready) "● מוכן לצפייה" else "יוקלט ב־" + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(rec.startMs)),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (ready) LiveCrimson else CinemaGold
+                                color = if (ready) LiveCrimsonText else CinemaGold
                             )
                         }
                     }
@@ -810,7 +809,7 @@ fun HomeScreen(
                                         itemKey = ch.streamId,
                                         title = ch.name,
                                         subtitle = nowTitle ?: ch.categoryName,
-                                        badge = "ערוץ אחרון • ${ch.categoryName}",
+                                        badge = "ערוץ אחרון • ${Bidi.isolate(ch.categoryName)}",
                                         isLive = true,
                                         backdropUrl = ch.logoUrl,
                                         onPlay = { onPlayChannel(ch) },
@@ -863,7 +862,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .width(if (isTv) 240.dp else 210.dp)
                                 .luminaInteractive(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     tvScale = 1.04f,
                                     unfocusedBorderColor = if (isLiveNow) LiveCrimson.copy(alpha = 0.5f) else ObsidianGlassBorder,
                                     onClick = {
@@ -921,7 +920,7 @@ fun HomeScreen(
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = when {
@@ -962,7 +961,7 @@ fun HomeScreen(
             item(key = "home_watchlist_strip") {
                 SectionHeader(
                     title = "לצפייה מאוחר יותר",
-                    subtitle = "${watchlistResolved.size} סרטים וסדרות שמורים בענן"
+                    subtitle = "${heCount(watchlistResolved.size, "פריט אחד", "סרטים וסדרות")} שמורים בענן"
                 )
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
@@ -1001,7 +1000,7 @@ fun HomeScreen(
             item(key = "home_live_strip") {
                 SectionHeader(
                     title = "שידור חי עכשיו",
-                    subtitle = "${channels.size} ערוצים זמינים",
+                    subtitle = "${heCount(channels.size, "ערוץ אחד", "ערוצים")} זמינים",
                     actionLabel = "לוח שידורים",
                     onActionClick = onNavigateToLive
                 )
@@ -1052,7 +1051,7 @@ fun HomeScreen(
             item(key = "home_movies_strip") {
                 SectionHeader(
                     title = "סרטים שנוספו לאחרונה",
-                    subtitle = "${vodMovies.size} סרטים בספרייה",
+                    subtitle = "${heCount(vodMovies.size, "סרט אחד", "סרטים")} בספרייה",
                     actionLabel = "לכל הסרטים",
                     onActionClick = onNavigateToMovies
                 )
@@ -1078,7 +1077,7 @@ fun HomeScreen(
                                         itemKey = movie.streamId,
                                         title = movie.name,
                                         subtitle = movie.categoryName,
-                                        badge = if (movie.rating.isNotBlank()) "★ ${movie.rating}" else "סרט",
+                                        badge = formatRating(movie.rating)?.let { "★ $it · סרט" } ?: "סרט",
                                         isLive = false,
                                         backdropUrl = movie.posterUrl,
                                         onPlay = { onOpenMovie(movie) },
@@ -1106,7 +1105,7 @@ fun HomeScreen(
             item(key = "home_series_strip") {
                 SectionHeader(
                     title = "סדרות נבחרות",
-                    subtitle = "${seriesList.size} סדרות בספרייה",
+                    subtitle = "${heCount(seriesList.size, "סדרה אחת", "סדרות")} בספרייה",
                     actionLabel = "לכל הסדרות",
                     onActionClick = onNavigateToSeries
                 )
@@ -1131,7 +1130,7 @@ fun HomeScreen(
                                         itemKey = show.seriesId,
                                         title = show.name,
                                         subtitle = show.plot.ifBlank { show.categoryName },
-                                        badge = if (show.rating.isNotBlank()) "★ ${show.rating} • סדרה" else "סדרה",
+                                        badge = formatRating(show.rating)?.let { "★ $it · סדרה" } ?: "סדרה",
                                         isLive = false,
                                         backdropUrl = show.backdropUrl.ifBlank { show.posterUrl },
                                         onPlay = { onOpenSeries(show) },
@@ -1171,7 +1170,7 @@ private fun NowForYouCard(
         modifier = Modifier
             .width(if (isTv) 240.dp else 200.dp)
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.04f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onClick = onClick,

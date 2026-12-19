@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -54,7 +58,7 @@ val LocalAutoPipSetter = compositionLocalOf<(Boolean) -> Unit> { {} }
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.luminaInteractive(
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(14.dp),
     tvScale: Float = 1.05f,
     unfocusedBorderColor: Color = Color.Transparent,
     unfocusedBorderWidth: Dp = 1.dp,
@@ -66,8 +70,13 @@ fun Modifier.luminaInteractive(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val keyPress = remember { DpadPressState() }
+    val touchPressed by interactionSource.collectIsPressedAsState()
+    // Press feedback the moment OK goes down (or a finger touches), not only when the screen
+    // changes on release: the item dips to 97% while held.
+    val pressed = keyPress.isDown || touchPressed
 
-    val targetScale = if (isFocused) (if (isTv) tvScale else 1.02f) else 1f
+    val focusScale = if (isFocused) (if (isTv) tvScale else 1.02f) else 1f
+    val targetScale = if (pressed) focusScale * 0.97f else focusScale
     // The zoom and ring colour are read only while drawing (graphicsLayer / draw lambdas), not
     // during composition: before, every frame of the focus animation recomposed the whole item
     // (texts, logo, everything inside it) for the item gaining focus and the one losing it, which
@@ -75,7 +84,11 @@ fun Modifier.luminaInteractive(
     val scale = animateFloatAsState(
         targetValue = targetScale,
         // No bounce: an overshooting zoom makes the ring wobble, and costs frames on weak sticks.
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+        // Fast going down, softer coming back.
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = if (pressed) 3000f else Spring.StiffnessMedium
+        ),
         label = "tvFocusScale"
     )
 
@@ -110,6 +123,9 @@ fun Modifier.luminaInteractive(
         .onFocusChanged { state ->
             if (state.isFocused) {
                 onFocused?.invoke()
+            } else {
+                // A long press can open a dialog that takes focus; its KeyUp never comes back here.
+                keyPress.reset()
             }
         }
         .onPreviewKeyEvent { event ->
@@ -170,15 +186,27 @@ internal class DpadPressState {
     private var down = false
     private var longFired = false
 
+    /** True while OK/Enter is held (observable, drives the press dip). */
+    var isDown by mutableStateOf(false)
+        private set
+
+    fun reset() {
+        down = false
+        isDown = false
+        longFired = false
+    }
+
     fun handle(event: androidx.compose.ui.input.key.KeyEvent, onClick: () -> Unit, onLongClick: (() -> Unit)?) {
         when (event.type) {
             KeyEventType.KeyDown -> {
                 val repeat = event.nativeKeyEvent.repeatCount
                 if (repeat == 0) {
                     down = true
+                    isDown = true
                     longFired = false
                 } else if (down && !longFired && onLongClick != null) {
                     longFired = true
+                    isDown = false
                     onLongClick()
                 }
             }
@@ -186,6 +214,7 @@ internal class DpadPressState {
                 val wasDown = down
                 val wasLong = longFired
                 down = false
+                isDown = false
                 longFired = false
                 if (wasDown && !wasLong) onClick()
             }
@@ -241,4 +270,13 @@ fun ProvideTvFocusIndication(isTv: Boolean, content: @androidx.compose.runtime.C
             content = content
         )
     }
+}
+
+/**
+ * Phone only: reserves a 48dp touch area around a smaller round button (36-40dp) so a finger
+ * can't miss it or hit its neighbour. The visible circle keeps its size; TV is unchanged.
+ * Put it before the button's own size.
+ */
+fun Modifier.phoneTouchTarget(): Modifier = composed {
+    if (LocalIsTvMode.current) this else this.minimumInteractiveComponentSize()
 }

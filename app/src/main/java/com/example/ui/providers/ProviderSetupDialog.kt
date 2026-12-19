@@ -1,5 +1,6 @@
 package com.example.ui.providers
 
+import com.example.ui.components.Bidi
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +57,7 @@ import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.PlaylistType
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
@@ -121,10 +123,10 @@ fun ProviderSetupDialog(
                 .padding(16.dp)
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(ObsidianSurface)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(24.dp))
-                .padding(22.dp)
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
+                .padding(24.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -278,7 +280,7 @@ fun ProviderSetupDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = if (pickedFileLabel.isNotBlank()) {
-                                    "קובץ נבחר: $pickedFileLabel"
+                                    "קובץ נבחר: ${Bidi.isolate(pickedFileLabel)}"
                                 } else {
                                     "בחר קובץ .m3u או .m3u8 מהמכשיר (ללא צורך בהרשאות אחסון)"
                                 },
@@ -296,7 +298,7 @@ fun ProviderSetupDialog(
                                         )
                                     )
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.testTag("pick_m3u_file_button")
                             ) {
                                 Icon(Icons.Filled.FolderOpen, contentDescription = null)
@@ -324,7 +326,7 @@ fun ProviderSetupDialog(
                 Text(
                     text = validationError!!,
                     style = MaterialTheme.typography.bodySmall,
-                    color = LiveCrimson
+                    color = LiveCrimsonText
                 )
             }
 
@@ -373,7 +375,7 @@ fun ProviderSetupDialog(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = PlatinumText
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

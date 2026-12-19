@@ -1,5 +1,7 @@
 package com.example.ui.player
 
+import com.example.ui.theme.ElectricSapphireBright
+import com.example.ui.components.Bidi
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -241,7 +243,7 @@ internal fun GestureHudOverlay(
                 Column(
                     modifier = Modifier
                         .width(176.dp)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -266,7 +268,7 @@ internal fun GestureHudOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
+                            .clip(RoundedCornerShape(2.dp)),
                         color = CinemaGold,
                         trackColor = ObsidianSurfaceElevated
                     )
@@ -277,7 +279,7 @@ internal fun GestureHudOverlay(
                 Column(
                     modifier = Modifier
                         .width(176.dp)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -302,7 +304,7 @@ internal fun GestureHudOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
+                            .clip(RoundedCornerShape(2.dp)),
                         color = ElectricSapphire,
                         trackColor = ObsidianSurfaceElevated
                     )
@@ -322,7 +324,7 @@ internal fun GestureHudOverlay(
                         modifier = Modifier.size(26.dp)
                     )
                     Text(
-                        text = if (forward) "+${state.deltaSeconds} שניות" else "${state.deltaSeconds} שניות",
+                        text = "${Bidi.signed(state.deltaSeconds)} שניות",
                         style = MaterialTheme.typography.titleMedium,
                         color = PlatinumText
                     )
@@ -503,7 +505,7 @@ internal fun SmartQuickZapDrawer(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = ElectricSapphire,
                     unfocusedBorderColor = ObsidianGlassBorder,
@@ -578,7 +580,7 @@ internal fun SmartQuickZapDrawer(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurface),
                             contentAlignment = Alignment.Center
                         ) {
@@ -638,9 +640,9 @@ internal fun SleepTimerDialog(
             modifier = Modifier
                 .widthIn(max = 380.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianSurface)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -733,7 +735,7 @@ internal fun NextEpisodeCountdownCard(
             }
 
             Text(
-                text = "עונה ${nextEpisode.episode.seasonNum} • פרק ${nextEpisode.episode.episodeNum} — ${nextEpisode.episode.title}",
+                text = "עונה ${nextEpisode.episode.seasonNum} • פרק ${nextEpisode.episode.episodeNum} — ${Bidi.isolate(nextEpisode.episode.title)}",
                 style = MaterialTheme.typography.titleSmall,
                 color = PlatinumText,
                 maxLines = 2,
@@ -756,10 +758,10 @@ internal fun NextEpisodeCountdownCard(
             ) {
                 Button(
                     onClick = onPlayNow,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ElectricSapphire,
-                        contentColor = PlatinumText
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -772,7 +774,7 @@ internal fun NextEpisodeCountdownCard(
                 }
                 OutlinedButton(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .height(46.dp)
                         .testTag("next_episode_dismiss")
@@ -799,9 +801,9 @@ internal fun TracksSelectionDialog(
             modifier = Modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianSurface)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -889,7 +891,7 @@ internal fun TrackOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .luminaInteractive(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.primary else ObsidianGlassBorder,
                 onClick = onClick
             )
@@ -898,9 +900,16 @@ internal fun TrackOptionRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = PlatinumText)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = PlatinumText,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
         if (selected) {
-            Text("פעיל", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text("פעיל", style = MaterialTheme.typography.labelSmall, color = ElectricSapphireBright)
         }
     }
 }
@@ -912,8 +921,8 @@ private fun extractTracks(tracks: Tracks, trackType: Int): List<SelectableTrack>
         if (group.type != trackType) continue
         for (i in 0 until group.length) {
             val fmt = group.getTrackFormat(i)
-            val lang = fmt.language?.let { Locale(it).displayLanguage }?.takeIf { it.isNotBlank() }
-            val name = listOfNotNull(fmt.label, lang)
+            val lang = trackLanguageHe(fmt.language)
+            val name = listOfNotNull(fmt.label?.takeIf { it.isNotBlank() }, lang)
                 .distinct()
                 .joinToString(" • ")
                 .ifBlank { "מסלול ${result.size + 1}" }
@@ -927,7 +936,34 @@ private fun extractTracks(tracks: Tracks, trackType: Int): List<SelectableTrack>
             )
         }
     }
-    return result
+    return disambiguateTrackLabels(result)
+}
+
+/** Language name in Hebrew ("אנגלית"); null for "und"/"mul"/unknown codes. */
+internal fun trackLanguageHe(code: String?): String? {
+    val c = code?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+    if (c == "und" || c == "mul" || c == "zxx" || c == "mis") return null
+    val name = Locale.forLanguageTag(c).getDisplayLanguage(Locale.forLanguageTag("he"))
+    return name.takeIf { it.isNotBlank() && !it.equals(c, ignoreCase = true) }
+}
+
+/** Two tracks both called "אנגלית" get their channel layout added: "אנגלית • 5.1". */
+@OptIn(UnstableApi::class)
+private fun disambiguateTrackLabels(list: List<SelectableTrack>): List<SelectableTrack> {
+    val dupes = list.groupingBy { it.label }.eachCount().filterValues { it > 1 }.keys
+    if (dupes.isEmpty()) return list
+    return list.map { t ->
+        if (t.label !in dupes) return@map t
+        val fmt = t.group.getTrackFormat(t.trackIndex)
+        val extra = when (fmt.channelCount) {
+            1 -> "מונו"
+            2 -> "סטריאו"
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> fmt.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT)
+        }
+        if (extra.isNullOrBlank()) t else t.copy(label = "${t.label} • ${Bidi.ltr(extra)}")
+    }
 }
 
 internal fun formatDurationMs(ms: Long): String {

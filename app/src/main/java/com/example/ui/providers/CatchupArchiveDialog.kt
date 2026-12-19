@@ -1,5 +1,6 @@
 package com.example.ui.providers
 
+import com.example.ui.components.Bidi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -92,9 +93,9 @@ fun CatchupArchiveDialog(
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 580.dp)
                 .fillMaxHeight(0.84f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(ObsidianCanvas)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -118,7 +119,7 @@ fun CatchupArchiveDialog(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(5.dp)
+                                .padding(4.dp)
                         )
                     } else {
                         Icon(Icons.Filled.LiveTv, contentDescription = null, tint = ElectricSapphire)
@@ -136,7 +137,7 @@ fun CatchupArchiveDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "ארכיון • ${channel.name}",
+                            text = "ארכיון • ${Bidi.isolate(channel.name)}",
                             style = MaterialTheme.typography.titleLarge,
                             color = PlatinumText,
                             maxLines = 1,
@@ -333,7 +334,7 @@ fun CatchupArchiveDialog(
 
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
                                             text = "${formatTimeHm(prog.startTimeMs)} – ${formatTimeHm(prog.endTimeMs)}",

@@ -80,7 +80,7 @@ private fun SectionTitle(title: String, trailing: @Composable () -> Unit = {}) {
 
 @Composable
 private fun LegendDot(color: Color, label: String, hollow: Boolean = false) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Canvas(Modifier.size(9.dp)) {
             if (hollow) drawCircle(color, radius = size.minDimension / 2 - 1f, style = Stroke(1.5.dp.toPx()))
             else drawCircle(color)
@@ -130,9 +130,9 @@ internal fun MomentumBlock(pressure: List<PressureEvent>, palette: TeamPalette) 
         Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp)) {
             marks.forEachIndexed { i, m ->
                 val next = marks.getOrNull(i + 1)?.toFloat() ?: span
-                Text(ltr("$m'"), style = NumberStyle, fontSize = 11.sp, color = SlateMutedText, modifier = Modifier.weight(next - m))
+                Text(ltr("$m'"), style = NumberStyle, fontSize = matchSp(11), color = SlateMutedText, modifier = Modifier.weight(next - m))
             }
-            Text(ltr("${span.toInt()}'"), style = NumberStyle, fontSize = 11.sp, color = SlateMutedText)
+            Text(ltr("${span.toInt()}'"), style = NumberStyle, fontSize = matchSp(11), color = SlateMutedText)
         }
     }
 }
@@ -163,7 +163,7 @@ internal fun ShotMapBlock(shots: List<MatchShot>, palette: TeamPalette, homeName
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.45f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(PitchDark)
         ) {
             Canvas(Modifier.fillMaxWidth().fillMaxHeight()) {
@@ -231,7 +231,7 @@ private fun FilterChip(label: String, selected: Boolean, dot: Color? = null, onC
             .background(if (selected) ObsidianSurfaceHighest else Color.Transparent)
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (dot != null) Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
         Text(
@@ -300,7 +300,7 @@ private fun HeadToHeadSummary(h2h: HeadToHead, fixture: FootballFixture, palette
             Modifier
                 .fillMaxWidth()
                 .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
+                .clip(RoundedCornerShape(2.dp))
         ) {
             if (h2h.homeWins > 0) Box(Modifier.fillMaxHeight().weight(h2h.homeWins.toFloat() / total).background(palette.home))
             if (h2h.draws > 0) Box(Modifier.fillMaxHeight().weight(h2h.draws.toFloat() / total).background(SlateMutedText.copy(alpha = 0.5f)))
@@ -343,7 +343,7 @@ private fun PastMatchRow(dateMs: Long, home: String, away: String, homeScore: St
                 Text(
                     java.text.SimpleDateFormat("dd.MM.yy", java.util.Locale.getDefault()).format(java.util.Date(dateMs)),
                     style = NumberStyle,
-                    fontSize = 11.sp,
+                    fontSize = matchSp(11),
                     color = SlateMutedText
                 )
             }
@@ -377,7 +377,7 @@ private fun StandingsRow(row: StandingRow, highlight: Color?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(highlight?.copy(alpha = 0.14f) ?: Color.Transparent)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -385,7 +385,7 @@ private fun StandingsRow(row: StandingRow, highlight: Color?) {
         Text(
             "${row.rank}",
             style = NumberStyle,
-            fontSize = 13.sp,
+            fontSize = matchSp(13),
             color = if (highlight != null) PlatinumText else SlateMutedText,
             textAlign = TextAlign.Center,
             modifier = Modifier.width(26.dp)
@@ -402,8 +402,8 @@ private fun StandingsRow(row: StandingRow, highlight: Color?) {
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Text("${row.played}", style = NumberStyle, fontSize = 13.sp, color = SlateMutedText, textAlign = TextAlign.Center, modifier = Modifier.width(32.dp))
-        Text(ltr(row.goalDiff), style = NumberStyle, fontSize = 13.sp, color = SlateMutedText, textAlign = TextAlign.Center, modifier = Modifier.width(40.dp))
+        Text("${row.played}", style = NumberStyle, fontSize = matchSp(13), color = SlateMutedText, textAlign = TextAlign.Center, modifier = Modifier.width(32.dp))
+        Text(ltr(row.goalDiff), style = NumberStyle, fontSize = matchSp(13), color = SlateMutedText, textAlign = TextAlign.Center, modifier = Modifier.width(40.dp))
         Text("${row.points}", style = NumberStyle, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PlatinumText, textAlign = TextAlign.Center, modifier = Modifier.width(34.dp))
     }
 }

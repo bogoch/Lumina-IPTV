@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.phoneTouchTarget
+import com.example.ui.components.heCount
+import com.example.ui.components.Bidi
 import androidx.compose.foundation.BorderStroke
 import com.example.ui.player.paletteFor
 import com.example.ui.player.ltr
@@ -88,9 +91,11 @@ import com.example.ui.components.LiveBadge
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.PitchGreen
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
@@ -99,7 +104,6 @@ import com.example.ui.theme.ObsidianSurfaceHighest
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 
-private val PitchEmerald = Color(0xFF10B981)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -153,23 +157,15 @@ fun FootballCenterDialog(
                     .fillMaxWidth()
                     .widthIn(max = 780.dp)
                     .fillMaxHeight(0.92f)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(28.dp))
                     .background(ObsidianSurface)
-                    .border(1.dp, PitchEmerald.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
             ) {
                 // Header
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    PitchEmerald.copy(alpha = 0.22f),
-                                    ElectricSapphire.copy(alpha = 0.14f),
-                                    ObsidianSurfaceElevated
-                                )
-                            )
-                        )
+                        .background(ObsidianSurfaceElevated)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -182,14 +178,14 @@ fun FootballCenterDialog(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(PitchEmerald.copy(alpha = 0.2f))
-                                    .border(1.dp, PitchEmerald.copy(alpha = 0.5f), CircleShape),
+                                    .background(PitchGreen.copy(alpha = 0.2f))
+                                    .border(1.dp, PitchGreen.copy(alpha = 0.5f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.SportsSoccer,
                                     contentDescription = null,
-                                    tint = PitchEmerald,
+                                    tint = PitchGreen,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -204,7 +200,7 @@ fun FootballCenterDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "$liveCount בשידור חי • ${fixtures.size} משחקים • ${followedLeagues.size} ליגות",
+                                    text = "$liveCount בשידור חי • ${heCount(fixtures.size, "משחק אחד", "משחקים")} • ${heCount(followedLeagues.size, "ליגה אחת", "ליגות")}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateMutedText,
                                     maxLines = 1,
@@ -216,6 +212,7 @@ fun FootballCenterDialog(
                                 color = ObsidianSurfaceHighest,
                                 shape = CircleShape,
                                 modifier = Modifier
+                                    .phoneTouchTarget()
                                     .size(40.dp)
                                     .testTag("football_center_refresh")
                                     .luminaInteractive(shape = CircleShape, onClick = onRefreshFixtures)
@@ -225,13 +222,13 @@ fun FootballCenterDialog(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
-                                            color = PitchEmerald
+                                            color = PitchGreen
                                         )
                                     } else {
                                         Icon(
                                             imageVector = Icons.Filled.Refresh,
                                             contentDescription = "רענן תוצאות ומשחקים",
-                                            tint = PitchEmerald,
+                                            tint = PitchGreen,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -242,6 +239,7 @@ fun FootballCenterDialog(
                                 color = ObsidianSurfaceHighest,
                                 shape = CircleShape,
                                 modifier = Modifier
+                                    .phoneTouchTarget()
                                     .size(40.dp)
                                     .testTag("football_center_close")
                                     .luminaInteractive(shape = CircleShape, onClick = onDismiss)
@@ -311,9 +309,9 @@ fun FootballCenterDialog(
 
                                 if (sportsHub.sportsChannels.size >= 2) {
                                     Surface(
-                                        color = PitchEmerald.copy(alpha = 0.18f),
+                                        color = PitchGreen.copy(alpha = 0.18f),
                                         shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.55f)),
+                                        border = BorderStroke(1.dp, PitchGreen.copy(alpha = 0.55f)),
                                         modifier = Modifier
                                             .testTag("football_split_screen_button")
                                             .luminaInteractive(
@@ -327,12 +325,12 @@ fun FootballCenterDialog(
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Splitscreen,
                                                 contentDescription = "2 משחקים במקביל",
-                                                tint = PitchEmerald,
+                                                tint = PitchGreen,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
@@ -370,7 +368,7 @@ fun FootballCenterDialog(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            CircularProgressIndicator(color = PitchEmerald)
+                                            CircularProgressIndicator(color = PitchGreen)
                                             Text(
                                                 text = "טוען לוח משחקים ותוצאות בזמן אמת...",
                                                 style = MaterialTheme.typography.bodyMedium,
@@ -418,10 +416,10 @@ fun FootballCenterDialog(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(ObsidianSurfaceElevated)
-                                            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
-                                            .padding(18.dp),
+                                            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
+                                            .padding(16.dp),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text(
@@ -438,10 +436,10 @@ fun FootballCenterDialog(
                                         Button(
                                             onClick = { selectedTab = 2 },
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = PitchEmerald,
+                                                containerColor = PitchGreen,
                                                 contentColor = Color(0xFF04140D)
                                             ),
-                                            shape = RoundedCornerShape(12.dp)
+                                            shape = RoundedCornerShape(14.dp)
                                         ) {
                                             Text("בחר ליגות וקבוצות", fontWeight = FontWeight.Bold)
                                         }
@@ -479,14 +477,14 @@ fun FootballCenterDialog(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(ObsidianSurfaceElevated)
-                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().luminaInteractive(shape = RoundedCornerShape(12.dp), tvScale = 1f, onClick = { onSetAntiSpoilerMode(!antiSpoilerMode) }),
+                                        modifier = Modifier.fillMaxWidth().luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onSetAntiSpoilerMode(!antiSpoilerMode) }),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -508,13 +506,13 @@ fun FootballCenterDialog(
                                             onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = PlatinumText,
-                                                checkedTrackColor = PitchEmerald
+                                                checkedTrackColor = PitchGreen
                                             )
                                         )
                                     }
 
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().luminaInteractive(shape = RoundedCornerShape(12.dp), tvScale = 1f, onClick = { onSetPreferIsraeliStreams(!preferIsraeliStreams) }),
+                                        modifier = Modifier.fillMaxWidth().luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onSetPreferIsraeliStreams(!preferIsraeliStreams) }),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -547,9 +545,9 @@ fun FootballCenterDialog(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(ObsidianSurfaceElevated)
-                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -568,7 +566,7 @@ fun FootballCenterDialog(
                                             SelectableFollowChip(
                                                 label = "${league.nameHe} (${league.countryTag})",
                                                 selected = selected,
-                                                accentColor = PitchEmerald,
+                                                accentColor = PitchGreen,
                                                 onClick = { onToggleLeague(league.slug) }
                                             )
                                         }
@@ -580,9 +578,9 @@ fun FootballCenterDialog(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(ObsidianSurfaceElevated)
-                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -671,7 +669,6 @@ private fun FixtureMatchCard(
             .fillMaxWidth()
             .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onWatch)
             .background(ObsidianSurfaceElevated)
-            .let { if (fixture.isLive) it.border(1.dp, LiveCrimson.copy(alpha = 0.35f), shape) else it }
             .testTag("fixture_watch_${fixture.eventId}")
             .padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -726,7 +723,7 @@ private fun FixtureMatchCard(
             if (!broadcasterLabel.isNullOrBlank()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.LiveTv,
@@ -769,13 +766,13 @@ private fun FixtureMatchCard(
             modifier = Modifier
                 .size(if (isTv) 38.dp else 34.dp)
                 .clip(CircleShape)
-                .background(if (fixture.isLive) PitchEmerald else ObsidianSurfaceHighest),
+                .background(if (fixture.isLive) PlatinumText else ObsidianSurfaceHighest),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
                 contentDescription = if (fixture.isLive) "צפה בשידור חי" else "מצא שידור למשחק",
-                tint = if (fixture.isLive) Color(0xFF04140D) else PlatinumText,
+                tint = if (fixture.isLive) ObsidianCanvas else PlatinumText,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -787,19 +784,22 @@ private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, mod
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         when {
             fixture.isLive -> {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(LiveCrimson))
+                    val minute = fixture.statusDetail.ifBlank { "חי" }
                     Text(
-                        text = ltr(fixture.statusDetail.ifBlank { "חי" }),
+                        text = ltr(minute),
                         style = NumberStyle,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = LiveCrimson,
-                        maxLines = 1
+                        // Stoppage time in extra time ("120'+3'") is too wide for the 60dp column at 14sp.
+                        fontSize = if (minute.length > 4) 12.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LiveCrimsonText,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -885,7 +885,10 @@ private fun FixtureTeamLine(
             fontWeight = FontWeight.Bold,
             color = PlatinumText,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(if (isTv) 28.dp else 24.dp)
+            maxLines = 1,
+            softWrap = false,
+            // Min width keeps the column aligned; "10" at a large font may grow it instead of wrapping.
+            modifier = Modifier.widthIn(min = if (isTv) 28.dp else 24.dp)
         )
     }
 }
@@ -894,6 +897,7 @@ private fun FixtureTeamLine(
 private fun RowAction(icon: ImageVector, description: String, tint: Color, onClick: () -> Unit) {
     Box(
         modifier = Modifier
+            .phoneTouchTarget()
             .size(36.dp)
             .luminaInteractive(shape = CircleShape, onClick = onClick)
             .background(ObsidianSurfaceHighest),
@@ -928,7 +932,7 @@ private fun TeamBadgeColumn(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(5.dp)
+                        .padding(4.dp)
                 )
             } else {
                 Icon(
@@ -995,8 +999,8 @@ private fun DayOffsetChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = PlatinumText,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else PlatinumText,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
@@ -1011,14 +1015,14 @@ private fun SelectableFollowChip(
 ) {
     Surface(
         color = if (selected) accentColor.copy(alpha = 0.22f) else ObsidianCanvas,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, if (selected) accentColor else ObsidianGlassBorder),
-        modifier = Modifier.luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onClick)
+        modifier = Modifier.luminaInteractive(shape = RoundedCornerShape(14.dp), onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (selected) {
                 Icon(
@@ -1065,9 +1069,9 @@ fun MatchStreamPickerDialog(
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
                     .fillMaxHeight(0.8f)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(ObsidianSurface)
-                    .border(1.dp, PitchEmerald.copy(alpha = 0.4f), RoundedCornerShape(22.dp))
+                    .border(1.dp, PitchGreen.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
             ) {
                 Row(
                     modifier = Modifier
@@ -1080,12 +1084,12 @@ fun MatchStreamPickerDialog(
                     Icon(
                         imageVector = Icons.Filled.SportsSoccer,
                         contentDescription = null,
-                        tint = PitchEmerald,
+                        tint = PitchGreen,
                         modifier = Modifier.size(24.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${resolution.fixture.homeTeam} נגד ${resolution.fixture.awayTeam}",
+                            text = "${Bidi.isolate(resolution.fixture.homeNameHe)} נגד ${Bidi.isolate(resolution.fixture.awayNameHe)}",
                             style = MaterialTheme.typography.titleMedium,
                             color = PlatinumText,
                             fontWeight = FontWeight.Bold,
@@ -1094,12 +1098,12 @@ fun MatchStreamPickerDialog(
                         )
                         Text(
                             text = if (resolution.exactBroadcasterLabelHe.isNotBlank()) {
-                                "📺 זוהה בלוח השידורים: ${resolution.exactBroadcasterLabelHe} • שאר המקורות כגיבוי"
+                                "זוהה בלוח השידורים: ${Bidi.isolate(resolution.exactBroadcasterLabelHe)} • שאר המקורות כגיבוי"
                             } else {
                                 "בחר ערוץ לשידור • שאר הערוצים ייטענו כגיבוי בנגן"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (resolution.exactBroadcasterLabelHe.isNotBlank()) PitchEmerald else SlateMutedText,
+                            color = if (resolution.exactBroadcasterLabelHe.isNotBlank()) PitchGreen else SlateMutedText,
                             maxLines = 2
                         )
                     }
@@ -1158,7 +1162,7 @@ private fun RankedCandidateRow(
             .fillMaxWidth()
             .luminaInteractive(
                 shape = RoundedCornerShape(14.dp),
-                unfocusedBorderColor = if (candidate.isExactEpgMatch) PitchEmerald.copy(alpha = 0.6f) else ObsidianGlassBorder,
+                unfocusedBorderColor = if (candidate.isExactEpgMatch) PitchGreen.copy(alpha = 0.6f) else ObsidianGlassBorder,
                 onClick = onClick
             )
             .background(ObsidianSurfaceElevated)
@@ -1186,13 +1190,13 @@ private fun RankedCandidateRow(
                 Icon(
                     imageVector = Icons.Filled.SportsSoccer,
                     contentDescription = null,
-                    tint = PitchEmerald,
+                    tint = PitchGreen,
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = candidate.channel.name,
                 style = MaterialTheme.typography.titleSmall,
@@ -1208,7 +1212,7 @@ private fun RankedCandidateRow(
                 Text(
                     text = candidate.matchReasonHe,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (candidate.isExactEpgMatch) PitchEmerald else SlateMutedText,
+                    color = if (candidate.isExactEpgMatch) PitchGreen else SlateMutedText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1228,7 +1232,7 @@ private fun RankedCandidateRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricSapphire,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
                 }
@@ -1236,7 +1240,7 @@ private fun RankedCandidateRow(
         }
 
         Surface(
-            color = if (candidate.isExactEpgMatch) PitchEmerald else ElectricSapphire,
+            color = if (candidate.isExactEpgMatch) PitchGreen else ElectricSapphire,
             shape = CircleShape,
             modifier = Modifier.size(36.dp)
         ) {
@@ -1286,7 +1290,7 @@ private fun SportsChannelQuickRow(
                 Icon(
                     imageVector = Icons.Filled.SportsSoccer,
                     contentDescription = null,
-                    tint = PitchEmerald,
+                    tint = PitchGreen,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -1323,9 +1327,9 @@ private fun FootballEmptyHint(title: String, subtitle: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(ObsidianSurfaceElevated)
-            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.Bidi
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableLongStateOf
@@ -548,7 +549,7 @@ private fun MultiViewPane(
         }
     }
 
-    val shape = RoundedCornerShape(if (isCompact) 12.dp else 16.dp)
+    val shape = RoundedCornerShape(if (isCompact) 10.dp else 14.dp)
     Box(
         modifier = modifier
             .clip(shape)
@@ -592,7 +593,7 @@ private fun MultiViewPane(
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 Text(
-                    text = "שגיאה בטעינת ${channel.name}",
+                    text = "שגיאה בטעינת ${Bidi.isolate(channel.name)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = PlatinumText,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -692,10 +693,10 @@ private fun MultiViewChannelPickerDialog(
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 500.dp)
                 .fillMaxHeight(0.8f)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianCanvas)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
-                .padding(18.dp),
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -715,7 +716,7 @@ private fun MultiViewChannelPickerDialog(
                 placeholder = { Text("חפש ערוץ...", color = SlateMutedText) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = SlateMutedText) },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = ElectricSapphire,
                     unfocusedBorderColor = ObsidianGlassBorder,
@@ -750,7 +751,7 @@ private fun MultiViewChannelPickerDialog(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurface),
                             contentAlignment = Alignment.Center
                         ) {

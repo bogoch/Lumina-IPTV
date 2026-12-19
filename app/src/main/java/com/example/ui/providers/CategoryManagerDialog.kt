@@ -51,6 +51,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
@@ -111,9 +112,9 @@ fun CategoryManagerDialog(
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 580.dp)
                 .fillMaxHeight(0.84f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(ObsidianCanvas)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -259,7 +260,7 @@ fun CategoryManagerDialog(
                                     Text(
                                         text = if (isPinned) "מוצמדת לראש הרשימה" else "מוסתרת מהאפליקציה",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isPinned) ElectricSapphire else LiveCrimson
+                                        color = if (isPinned) ElectricSapphire else LiveCrimsonText
                                     )
                                 }
                             }
@@ -302,7 +303,7 @@ fun CategoryManagerDialog(
                 if (pinnedCategories.isNotEmpty() || hiddenCategories.isNotEmpty()) {
                     OutlinedButton(
                         onClick = onResetAll,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -315,7 +316,7 @@ fun CategoryManagerDialog(
                 }
                 Button(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)

@@ -1,5 +1,17 @@
 package com.example.ui.player
 
+import com.example.ui.theme.EaseDrawer
+import com.example.ui.theme.EaseOutStrong
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.EnterTransition
+import com.example.data.football.awayNameHe
+import com.example.data.football.homeNameHe
+import com.example.ui.components.Bidi
 import android.os.SystemClock
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -164,6 +176,8 @@ import com.example.ui.components.formatTimeHm
 import com.example.ui.components.formatTimeRangeHm
 import com.example.ui.components.luminaInteractive
 import com.example.ui.screens.ChannelScheduleDialog
+import com.example.ui.theme.ElectricSapphireBright
+import com.example.ui.theme.PitchGreen
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
@@ -650,7 +664,7 @@ fun LuminaPlayerScreen(
                     if (backup != null) {
                         failoverTried.add(backup.streamId)
                         autoFailoverTarget = backup.streamId
-                        failoverNotice = "המקור לא עובד. עברתי אל ${backup.name}"
+                        failoverNotice = "המקור לא עובד. עברתי אל ${Bidi.isolate(backup.name)}"
                         isReconnecting = false
                         isBuffering = true
                         errorText = null
@@ -1209,8 +1223,8 @@ fun LuminaPlayerScreen(
         // Subtle Auto-Reconnect Glass Pill
         AnimatedVisibility(
             visible = isReconnecting && errorText == null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
@@ -1218,7 +1232,7 @@ fun LuminaPlayerScreen(
         ) {
             Surface(
                 color = ObsidianSurface.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(50),
                 border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.65f))
             ) {
                 Row(
@@ -1244,7 +1258,7 @@ fun LuminaPlayerScreen(
         if (zapPreview != null && !isInPipMode) {
             Surface(
                 color = ObsidianSurface.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -1252,7 +1266,7 @@ fun LuminaPlayerScreen(
                     .padding(24.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1283,8 +1297,8 @@ fun LuminaPlayerScreen(
         }
         AnimatedVisibility(
             visible = failoverNotice != null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
@@ -1292,7 +1306,7 @@ fun LuminaPlayerScreen(
         ) {
             Surface(
                 color = ObsidianSurface.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(50),
                 border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.65f))
             ) {
                 Text(
@@ -1322,9 +1336,9 @@ fun LuminaPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
-                        .clip(RoundedCornerShape(26.dp))
+                        .clip(RoundedCornerShape(28.dp))
                         .background(ObsidianSurfaceElevated.copy(alpha = 0.92f))
-                        .border(1.dp, ElectricSapphire.copy(alpha = 0.45f), RoundedCornerShape(26.dp))
+                        .border(1.dp, ElectricSapphire.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
                         .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1343,7 +1357,7 @@ fun LuminaPlayerScreen(
                                 contentDescription = request.title,
                                 modifier = Modifier
                                     .size(64.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                             )
                         } else {
                             Icon(
@@ -1358,7 +1372,7 @@ fun LuminaPlayerScreen(
                     Text(
                         text = "מצב האזנה ברקע (מסך כבוי)",
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFF10B981)
+                        color = ElectricSapphireBright
                     )
                     Text(
                         text = request.title,
@@ -1431,7 +1445,7 @@ fun LuminaPlayerScreen(
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ElectricSapphire,
-                                contentColor = PlatinumText
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -1463,8 +1477,8 @@ fun LuminaPlayerScreen(
         // TV Numeric Channel Keypad OSD (e.g. "12" + channel name preview)
         AnimatedVisibility(
             visible = channelDigitBuffer.isNotEmpty() && isTrueLive && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = EnterTransition.None,
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .safeDrawingPadding()
@@ -1472,7 +1486,7 @@ fun LuminaPlayerScreen(
         ) {
             Surface(
                 color = ObsidianSurface.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 border = androidx.compose.foundation.BorderStroke(1.5.dp, ElectricSapphire)
             ) {
                 Column(
@@ -1499,19 +1513,18 @@ fun LuminaPlayerScreen(
         // Smart Live Goal Alert Banner (only for OTHER parallel matches; active match is auto-silenced!)
         AnimatedVisibility(
             visible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
-                .padding(top = 18.dp, start = 16.dp, end = 16.dp)
+                .padding(top = 16.dp, start = 16.dp, end = 16.dp)
         ) {
             activeGoalAlert?.let { alert ->
-                val emerald = Color(0xFF10B981)
                 Surface(
                     color = ObsidianSurface.copy(alpha = 0.95f),
-                    shape = RoundedCornerShape(18.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.5.dp, emerald),
+                    shape = RoundedCornerShape(20.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, PitchGreen),
                     modifier = Modifier
                         .widthIn(max = 520.dp)
                         .testTag("player_live_goal_banner")
@@ -1527,33 +1540,39 @@ fun LuminaPlayerScreen(
                             Icon(
                                 imageVector = Icons.Filled.SportsSoccer,
                                 contentDescription = "שער",
-                                tint = emerald,
+                                tint = PitchGreen,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "שער! ${alert.scoringTeam} (${alert.scoreText})",
+                                    text = "שער! ${Bidi.isolate(alert.scoringTeam)} (${alert.scoreText})",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = CinemaGold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${alert.fixture.homeTeam} - ${alert.fixture.awayTeam} • ${alert.fixture.leagueNameHe}",
+                                    text = "${Bidi.pair(alert.fixture.homeNameHe, alert.fixture.awayNameHe)} • ${alert.fixture.leagueNameHe}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = PlatinumText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Surface(
-                                color = ObsidianSurfaceElevated,
-                                shape = CircleShape,
+                            // 48dp tap area around the small 30dp circle.
+                            Box(
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .luminaInteractive(shape = CircleShape, onClick = onDismissGoalAlert)
+                                    .size(48.dp)
+                                    .luminaInteractive(shape = CircleShape, onClick = onDismissGoalAlert),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(ObsidianSurfaceElevated),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Icon(Icons.Filled.Close, contentDescription = "סגור", tint = SlateMutedText, modifier = Modifier.size(16.dp))
                                 }
                             }
@@ -1564,13 +1583,13 @@ fun LuminaPlayerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                color = emerald.copy(alpha = 0.24f),
+                                color = PitchGreen.copy(alpha = 0.24f),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .testTag("goal_banner_switch_button")
                                     .luminaInteractive(
                                         shape = RoundedCornerShape(10.dp),
-                                        unfocusedBorderColor = emerald.copy(alpha = 0.6f),
+                                        unfocusedBorderColor = PitchGreen.copy(alpha = 0.6f),
                                         onClick = {
                                             onDismissGoalAlert()
                                             onOpenParallelFixture(alert.fixture)
@@ -1640,7 +1659,7 @@ fun LuminaPlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "לא מצליח לנגן את ${request.title.ifBlank { "השידור" }}",
+                    text = "לא מצליח לנגן את ${Bidi.isolate(request.title.ifBlank { "השידור" })}",
                     style = MaterialTheme.typography.titleLarge,
                     color = PlatinumText,
                     textAlign = TextAlign.Center,
@@ -1677,9 +1696,9 @@ fun LuminaPlayerScreen(
                         onClick = ::retryPlayback,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = PlatinumText
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -1691,7 +1710,7 @@ fun LuminaPlayerScreen(
                             containerColor = ObsidianSurfaceElevated,
                             contentColor = PlatinumText
                         ),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -1704,8 +1723,8 @@ fun LuminaPlayerScreen(
         // Screen Lock Floating Unlock Pill
         AnimatedVisibility(
             visible = isLocked && showUnlockButton && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
@@ -1713,12 +1732,12 @@ fun LuminaPlayerScreen(
         ) {
             Surface(
                 color = ObsidianSurface.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(50),
                 border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .testTag("player_unlock_button")
                     .luminaInteractive(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(50),
                         onClick = {
                             isLocked = false
                             showUnlockButton = false
@@ -1728,7 +1747,7 @@ fun LuminaPlayerScreen(
                     )
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1750,8 +1769,8 @@ fun LuminaPlayerScreen(
         // Auto-Hiding Cinema Glass HUD (completely hidden in PiP or Audio-Only Mode)
         AnimatedVisibility(
             visible = isHudVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(140, easing = EaseOutStrong)),
+            exit = fadeOut(tween(220, easing = EaseOutStrong)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -2009,11 +2028,11 @@ fun LuminaPlayerScreen(
                     if (request.isCatchup && request.itemKey.startsWith("catchup_")) {
                         Surface(
                             color = ObsidianSurface.copy(alpha = 0.88f),
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .testTag("player_return_to_live")
                                 .luminaInteractive(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(50),
                                     tvScale = 1.06f,
                                     unfocusedBorderColor = LiveCrimson.copy(alpha = 0.75f),
                                     onClick = {
@@ -2052,11 +2071,11 @@ fun LuminaPlayerScreen(
                                 if (showPrevPill && previousChannel != null) {
                                     Surface(
                                         color = ObsidianSurface.copy(alpha = 0.88f),
-                                        shape = RoundedCornerShape(999.dp),
+                                        shape = RoundedCornerShape(50),
                                         modifier = Modifier
                                             .testTag("player_previous_channel_recall")
                                             .luminaInteractive(
-                                                shape = RoundedCornerShape(999.dp),
+                                                shape = RoundedCornerShape(50),
                                                 tvScale = 1.06f,
                                                 unfocusedBorderColor = CinemaGold.copy(alpha = 0.7f),
                                                 onClick = {
@@ -2077,7 +2096,7 @@ fun LuminaPlayerScreen(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
-                                                text = "חזור אל ${previousChannel.name}",
+                                                text = "חזור אל ${Bidi.isolate(previousChannel.name)}",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = PlatinumText,
                                                 maxLines = 1,
@@ -2089,11 +2108,11 @@ fun LuminaPlayerScreen(
                                 if (showStartOverPill) {
                                     Surface(
                                         color = ObsidianSurface.copy(alpha = 0.88f),
-                                        shape = RoundedCornerShape(999.dp),
+                                        shape = RoundedCornerShape(50),
                                         modifier = Modifier
                                             .testTag("player_start_over_pill")
                                             .luminaInteractive(
-                                                shape = RoundedCornerShape(999.dp),
+                                                shape = RoundedCornerShape(50),
                                                 tvScale = 1.06f,
                                                 unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.75f),
                                                 onClick = {
@@ -2127,13 +2146,13 @@ fun LuminaPlayerScreen(
                         // Tapping the Live EPG card opens the Full 24h Schedule right over the stream!
                         Surface(
                             color = ObsidianSurface.copy(alpha = 0.84f),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("player_epg_schedule_card")
                                 .focusRequester(scheduleCardFocusRequester)
                                 .luminaInteractive(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     tvScale = 1.02f,
                                     unfocusedBorderColor = ObsidianGlassBorder,
                                     onClick = {
@@ -2155,7 +2174,7 @@ fun LuminaPlayerScreen(
                                 ) {
                                     Text(
                                         text = if (curProg != null) {
-                                            "משודר כעת: ${curProg.title}"
+                                            "משודר כעת: ${Bidi.isolate(curProg.title)}"
                                         } else {
                                             "שידור חי פעיל • ${aspectRatioMode.labelHe}"
                                         },
@@ -2174,7 +2193,7 @@ fun LuminaPlayerScreen(
                                     }
                                     Surface(
                                         color = ElectricSapphire.copy(alpha = 0.2f),
-                                        shape = RoundedCornerShape(8.dp)
+                                        shape = RoundedCornerShape(10.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -2219,7 +2238,7 @@ fun LuminaPlayerScreen(
                                 }
                                 if (nextProg != null) {
                                     Text(
-                                        text = "הבא בתור (${formatTimeHm(nextProg.startTimeMs)}): ${nextProg.title}",
+                                        text = "הבא בתור (${Bidi.ltr(formatTimeHm(nextProg.startTimeMs))}): ${Bidi.isolate(nextProg.title)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateMutedText,
                                         maxLines = 1,
@@ -2340,14 +2359,17 @@ fun LuminaPlayerScreen(
         }
 
         // NEXT-EPISODE AUTO-PLAY OVERLAY CARD
+        val nextCardLift = animateDpAsState(if (showControls) 88.dp else 0.dp, tween(200, easing = EaseOutStrong), label = "nextCardLift")
         AnimatedVisibility(
             visible = showNextEpisodeCard && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)),
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .safeDrawingPadding()
-                .padding(end = 20.dp, bottom = if (showControls) 112.dp else 24.dp)
+                .padding(end = 20.dp, bottom = 24.dp)
+                // Lift above the controls smoothly instead of snapping 88dp; read at placement only.
+                .offset { IntOffset(0, -nextCardLift.value.roundToPx()) }
         ) {
             request.nextEpisode?.let { nextInfo ->
                 NextEpisodeCountdownCard(
@@ -2362,8 +2384,8 @@ fun LuminaPlayerScreen(
         // SMART QUICK-ZAP CHANNEL DRAWER OVERLAY
         AnimatedVisibility(
             visible = showChannelDrawer && isTrueLive && !isLocked && !isInPipMode,
-            enter = slideInHorizontally(initialOffsetX = { if (isRtl) -it else it }) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { if (isRtl) -it else it }) + fadeOut(),
+            enter = slideInHorizontally(tween(260, easing = EaseDrawer)) { if (isRtl) -it else it } + fadeIn(tween(160)),
+            exit = slideOutHorizontally(tween(200, easing = EaseOutStrong)) { if (isRtl) -it else it } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
             SmartQuickZapDrawer(
@@ -2386,8 +2408,8 @@ fun LuminaPlayerScreen(
         // LIVE MATCH STATS, EVENTS, LINEUPS & PARALLEL MATCHES DRAWER
         AnimatedVisibility(
             visible = showMatchStatsDrawer && isTrueLive && !isLocked && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = if (isPortraitLayout) slideInVertically(tween(260, easing = EaseDrawer)) { it } + fadeIn(tween(160)) else slideInHorizontally(tween(260, easing = EaseDrawer)) { if (isRtl) -it else it } + fadeIn(tween(160)),
+            exit = if (isPortraitLayout) slideOutVertically(tween(200, easing = EaseOutStrong)) { it } + fadeOut(tween(160)) else slideOutHorizontally(tween(200, easing = EaseOutStrong)) { if (isRtl) -it else it } + fadeOut(tween(160)),
             modifier = Modifier.align(if (isPortraitLayout) Alignment.BottomCenter else Alignment.CenterEnd)
         ) {
             PlayerMatchStatsDrawer(

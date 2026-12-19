@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.phoneTouchTarget
+import com.example.ui.components.heCount
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -50,9 +52,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.ScheduledReminderRecord
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.PitchGreen
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
@@ -97,10 +101,10 @@ fun MyRemindersDialog(
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
                     .heightIn(max = 640.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(28.dp))
                     .background(ObsidianSurface)
-                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(24.dp))
-                    .padding(18.dp),
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -138,7 +142,7 @@ fun MyRemindersDialog(
                                 text = if (reminders.isEmpty()) {
                                     "אין תזכורות פעילות כרגע"
                                 } else {
-                                    "${reminders.size} תזכורות מתוזמנות (התראה 5 דק׳ לפני)"
+                                    "${heCount(reminders.size, "תזכורת אחת מתוזמנת", "תזכורות מתוזמנות")} (התראה 5 דק׳ לפני)"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SlateMutedText
@@ -150,6 +154,7 @@ fun MyRemindersDialog(
                         color = ObsidianSurfaceHighest,
                         shape = CircleShape,
                         modifier = Modifier
+                            .phoneTouchTarget()
                             .size(40.dp)
                             .testTag("my_reminders_close_button")
                             .luminaInteractive(shape = CircleShape, onClick = onDismiss)
@@ -169,7 +174,7 @@ fun MyRemindersDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(ObsidianSurfaceElevated)
                             .padding(horizontal = 20.dp, vertical = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -226,7 +231,7 @@ private fun ReminderItemCard(
     val diffMs = record.startTimeMs - nowMs
     val isLiveNow = diffMs <= 0L
     val countdownText = when {
-        isLiveNow -> "משודר עכשיו!"
+        isLiveNow -> "משודר עכשיו"
         diffMs < 60 * 60_000L -> {
             val mins = ((diffMs / 60_000L).coerceAtLeast(1L))
             "מתחיל בעוד $mins דקות"
@@ -244,16 +249,16 @@ private fun ReminderItemCard(
 
     val accentColor = when {
         isLiveNow -> LiveCrimson
-        record.isFootballFixture -> Color(0xFF10B981)
+        record.isFootballFixture -> PitchGreen
         else -> ElectricSapphire
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(ObsidianSurfaceElevated)
-            .border(1.dp, accentColor.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .border(1.dp, accentColor.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -261,7 +266,7 @@ private fun ReminderItemCard(
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(accentColor.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center
         ) {
@@ -275,7 +280,7 @@ private fun ReminderItemCard(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = record.programTitle,
@@ -295,7 +300,7 @@ private fun ReminderItemCard(
             Text(
                 text = countdownText,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isLiveNow) LiveCrimson else CinemaGold,
+                color = if (isLiveNow) LiveCrimsonText else CinemaGold,
                 fontWeight = FontWeight.Medium
             )
         }

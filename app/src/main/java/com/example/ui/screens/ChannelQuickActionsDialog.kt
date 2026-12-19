@@ -82,17 +82,17 @@ fun ChannelQuickActionsDialog(
     ) {
         Surface(
             color = ObsidianCanvas,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             modifier = Modifier
                 .fillMaxWidth(if (isTv) 0.56f else 0.92f)
                 .widthIn(max = 520.dp)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 .testTag("channel_quick_actions_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Header: Channel logo + name + currently airing show
@@ -130,7 +130,7 @@ fun ChannelQuickActionsDialog(
 
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
                             text = channel.name,
@@ -239,7 +239,7 @@ fun ChannelQuickActionsDialog(
                         icon = Icons.Filled.Splitscreen,
                         title = "פתח במסך מפוצל (Multi-View)",
                         subtitle = "צפה ב-2 ערוצים במקביל על אותו מסך",
-                        accentColor = Color(0xFF10B981),
+                        accentColor = ElectricSapphire,
                         highlightFill = false,
                         testTag = "quick_action_multiview",
                         onClick = {

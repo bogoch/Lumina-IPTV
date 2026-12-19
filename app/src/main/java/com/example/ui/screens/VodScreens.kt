@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import com.example.ui.components.heCount
+import com.example.ui.theme.ElectricSapphireBright
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.TextStyle
+import com.example.ui.components.Bidi
+import com.example.ui.components.formatRating
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -79,6 +85,7 @@ import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SimpleEmptyState
 import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.ObsidianSurfaceHighest
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
@@ -169,7 +176,7 @@ fun MoviesScreen(
                     color = PlatinumText
                 )
                 Text(
-                    text = "${filtered.size} סרטים זמינים",
+                    text = "${heCount(filtered.size, "סרט אחד", "סרטים")} זמינים",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMutedText
                 )
@@ -332,7 +339,7 @@ fun SeriesScreen(
                     color = PlatinumText
                 )
                 Text(
-                    text = "${filtered.size} סדרות זמינות",
+                    text = "${heCount(filtered.size, "סדרה אחת", "סדרות")} זמינות",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMutedText
                 )
@@ -656,18 +663,17 @@ private fun MovieDetailContent(
                         }
                     }
 
-                    val watchedEmerald = Color(0xFF10B981)
                     Box(
                         modifier = Modifier
                             .testTag("movie_detail_watched_button")
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
                                 tvScale = 1.06f,
-                                unfocusedBorderColor = if (isWatched) watchedEmerald else ObsidianGlassBorder,
+                                unfocusedBorderColor = ObsidianGlassBorder,
                                 onClick = onToggleWatched
                             )
                             .background(
-                                if (isWatched) watchedEmerald.copy(alpha = 0.16f) else ObsidianSurfaceElevated
+                                if (isWatched) ObsidianSurfaceHighest else ObsidianSurfaceElevated
                             )
                             .padding(horizontal = 14.dp, vertical = 13.dp)
                     ) {
@@ -678,20 +684,20 @@ private fun MovieDetailContent(
                             Icon(
                                 imageVector = if (isWatched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
                                 contentDescription = if (isWatched) "נצפה" else "סמן כנצפה",
-                                tint = if (isWatched) watchedEmerald else PlatinumText,
+                                tint = PlatinumText,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = if (isWatched) "נצפה" else "סמן כנצפה",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (isWatched) watchedEmerald else PlatinumText
+                                color = PlatinumText
                             )
                         }
                     }
                 }
 
                 if (details.plot.isNotBlank()) {
-                    Text(
+                    ExpandablePlot(
                         text = details.plot,
                         style = MaterialTheme.typography.bodyLarge,
                         color = PlatinumText.copy(alpha = 0.9f)
@@ -702,7 +708,9 @@ private fun MovieDetailContent(
                     Text(
                         text = "בימוי: ${details.director}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SlateMutedText
+                        color = SlateMutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -710,7 +718,9 @@ private fun MovieDetailContent(
                     Text(
                         text = "שחקנים: ${details.cast}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SlateMutedText
+                        color = SlateMutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -752,7 +762,7 @@ private fun SeriesDetailContent(
                 title = details.title,
                 metaLine = listOfNotNull(
                     details.releaseDate.take(4).takeIf { it.isNotBlank() },
-                    "${seasonNumbers.size} עונות".takeIf { seasonNumbers.isNotEmpty() },
+                    heCount(seasonNumbers.size, "עונה אחת", "עונות").takeIf { seasonNumbers.isNotEmpty() },
                     details.genre.takeIf { it.isNotBlank() }
                 ).joinToString(" • "),
                 rating = details.rating,
@@ -848,7 +858,7 @@ private fun SeriesDetailContent(
                 }
 
                 if (details.plot.isNotBlank()) {
-                    Text(
+                    ExpandablePlot(
                         text = details.plot,
                         style = MaterialTheme.typography.bodyMedium,
                         color = SlateMutedText
@@ -914,7 +924,7 @@ private fun EpisodeCardRow(
         modifier = modifier
             .fillMaxWidth()
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.03f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onClick = onClick
@@ -972,7 +982,7 @@ private fun EpisodeCardRow(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = "פרק ${episode.episodeNum} • ${episode.title}",
+                text = "פרק ${episode.episodeNum} • ${Bidi.isolate(episode.title)}",
                 style = MaterialTheme.typography.titleSmall,
                 color = PlatinumText,
                 maxLines = 2,
@@ -996,7 +1006,6 @@ private fun EpisodeCardRow(
             }
         }
 
-        val watchedEmerald = Color(0xFF10B981)
         IconButton(
             onClick = onToggleWatched,
             modifier = Modifier
@@ -1006,7 +1015,7 @@ private fun EpisodeCardRow(
             Icon(
                 imageVector = if (isWatched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
                 contentDescription = if (isWatched) "נצפה — לחץ לביטול" else "סמן פרק כנצפה",
-                tint = if (isWatched) watchedEmerald else SlateMutedText,
+                tint = if (isWatched) PlatinumText else SlateMutedText,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -1078,10 +1087,11 @@ private fun DetailHeroBackdrop(
                 .padding(horizontal = if (isTv) 40.dp else 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (rating.isNotBlank() && rating != "0") {
+            val ratingText = formatRating(rating)
+            if (ratingText != null) {
                 Surface(
                     color = ObsidianSurfaceElevated.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1095,7 +1105,7 @@ private fun DetailHeroBackdrop(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = rating,
+                            text = ratingText,
                             style = MaterialTheme.typography.labelMedium,
                             color = PlatinumText
                         )
@@ -1113,7 +1123,9 @@ private fun DetailHeroBackdrop(
                 Text(
                     text = metaLine,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SlateMutedText
+                    color = SlateMutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -1127,3 +1139,34 @@ private fun DetailHeroBackdrop(
 internal fun posterGridMinSize(isTv: Boolean): Dp = if (isTv) 108.dp else 100.dp
 
 internal fun posterGridSpacing(isTv: Boolean): Dp = if (isTv) 12.dp else 10.dp
+
+
+/**
+ * Long provider plots (up to ~2000 characters) are cut to four lines with a focusable
+ * "עוד" / "פחות" toggle, so the remote can still reach the episodes below.
+ */
+@Composable
+private fun ExpandablePlot(text: String, style: TextStyle, color: Color) {
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
+    var overflows by remember(text) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = text,
+            style = style,
+            color = color,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow }
+        )
+        if (overflows || expanded) {
+            Text(
+                text = if (expanded) "פחות" else "עוד",
+                style = MaterialTheme.typography.labelLarge,
+                color = ElectricSapphireBright,
+                modifier = Modifier
+                    .luminaInteractive(shape = RoundedCornerShape(10.dp), onClick = { expanded = !expanded })
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+    }
+}

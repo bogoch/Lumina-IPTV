@@ -1,5 +1,11 @@
 package com.example.ui.player
 
+import androidx.compose.ui.unit.TextUnit
+import com.example.ui.components.phoneTouchTarget
+import com.example.ui.theme.EaseOutStrong
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,6 +109,7 @@ import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.FocusGlowRing
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
@@ -122,6 +129,10 @@ private val SubIn = Color(0xFF34D399)
 
 /** Tabular figures so scores and minutes don't jump around as they change. */
 internal val NumberStyle = TextStyle(fontFamily = OutfitFontFamily, fontFeatureSettings = "tnum")
+
+/** Small fixed sizes in the match centre, +2sp on TV like the theme's own TV text bump. */
+@Composable
+internal fun matchSp(base: Int): TextUnit = if (LocalIsTvMode.current) (base + 2).sp else base.sp
 
 /** The two clubs' colours, made readable on the dark panel and kept apart from each other. */
 internal data class TeamPalette(val home: Color, val away: Color)
@@ -251,15 +262,38 @@ fun PlayerMatchStatsDrawer(
     val paneFocusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    // Quick presses add up: each press adds a step to what is still left to scroll, instead of
+    // cancelling the running animation and losing the rest of its distance.
+    val pendingScroll = remember { floatArrayOf(0f) }
+    val scrollJob = remember { arrayOfNulls<Job>(1) }
     fun scrollPane(down: Boolean): Boolean {
         val canScroll = if (down) listState.canScrollForward else listState.canScrollBackward
         if (!canScroll) return false
         val step = listState.layoutInfo.viewportSize.height * 0.6f
-        scope.launch { listState.animateScrollBy(if (down) step else -step) }
+        pendingScroll[0] += if (down) step else -step
+        scrollJob[0]?.cancel()
+        val job = scope.launch {
+            try {
+                listState.scroll {
+                    val total = pendingScroll[0]
+                    var prev = 0f
+                    animate(0f, total, animationSpec = tween(180, easing = EaseOutStrong)) { v, _ ->
+                        val consumed = scrollBy(v - prev)
+                        pendingScroll[0] -= consumed
+                        prev = v
+                    }
+                }
+            } finally {
+                // Finished, or stopped by anything other than our own next press (a finger drag,
+                // a bring-into-view scroll): drop the leftover so it never adds to a later step.
+                if (scrollJob[0] === coroutineContext[Job]) pendingScroll[0] = 0f
+            }
+        }
+        scrollJob[0] = job
         return true
     }
 
-    val shape = if (isPortrait) RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    val shape = if (isPortrait) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     else RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
     val panelModifier = if (isPortrait) {
         Modifier.fillMaxWidth().fillMaxHeight(0.64f)
@@ -323,7 +357,7 @@ fun PlayerMatchStatsDrawer(
                             .border(
                                 width = 2.dp,
                                 color = if (paneFocused) FocusGlowRing.copy(alpha = 0.55f) else Color.Transparent,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(14.dp)
                             )
                             .onKeyEvent { ev ->
                                 if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -484,7 +518,7 @@ private fun ScoreBug(
     onReveal: () -> Unit
 ) {
     val isTv = LocalIsTvMode.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -505,7 +539,7 @@ private fun ScoreBug(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .widthIn(min = 112.dp)
-                    .let { if (spoilerGuard && !fixture.isUpcoming) it.luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onReveal) else it }
+                    .let { if (spoilerGuard && !fixture.isUpcoming) it.luminaInteractive(shape = RoundedCornerShape(14.dp), onClick = onReveal) else it }
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 if (fixture.isUpcoming) {
@@ -672,7 +706,7 @@ private fun StatusPill(fixture: FootballFixture) {
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -682,8 +716,8 @@ private fun StatusPill(fixture: FootballFixture) {
         Text(
             text = ltr(label),
             style = NumberStyle,
-            fontSize = 13.sp,
-            color = if (fixture.isLive) LiveCrimson else SlateMutedText,
+            fontSize = matchSp(13),
+            color = if (fixture.isLive) LiveCrimsonText else SlateMutedText,
             fontWeight = FontWeight.SemiBold
         )
     }
@@ -709,7 +743,7 @@ private fun DrawerTabs(
                                 Modifier.focusRequester(selectedFocusRequester)
                             } else Modifier
                         )
-                        .luminaInteractive(shape = RoundedCornerShape(8.dp), tvScale = 1.02f, onClick = { onSelect(index) })
+                        .luminaInteractive(shape = RoundedCornerShape(10.dp), tvScale = 1.02f, onClick = { onSelect(index) })
                         .padding(top = if (isTv) 8.dp else 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -779,7 +813,7 @@ private fun PossessionBlock(row: MatchStatRow, palette: TeamPalette) {
                 style = MaterialTheme.typography.labelLarge,
                 color = SlateMutedText,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f).padding(bottom = 3.dp)
+                modifier = Modifier.weight(1f).padding(bottom = 4.dp)
             )
             Text(row.awayValue, style = NumberStyle, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = palette.away)
         }
@@ -787,7 +821,7 @@ private fun PossessionBlock(row: MatchStatRow, palette: TeamPalette) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(10.dp)
-                .clip(RoundedCornerShape(5.dp))
+                .clip(RoundedCornerShape(6.dp))
         ) {
             Box(Modifier.fillMaxHeight().weight(row.homeFraction.coerceIn(0.02f, 0.98f)).background(palette.home))
             Spacer(Modifier.width(3.dp))
@@ -803,7 +837,7 @@ private fun StatRow(row: MatchStatRow, palette: TeamPalette) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
+            .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -830,7 +864,7 @@ private fun StatValue(value: String, color: Color, leads: Boolean) {
     Box(
         modifier = Modifier
             .widthIn(min = 40.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (leads) color else Color.Transparent)
             .padding(horizontal = 7.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
@@ -854,7 +888,7 @@ private fun HalfBar(fraction: Float, color: Color, leads: Boolean, growsTowardEn
     Box(
         modifier = modifier
             .height(5.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(2.dp))
             .background(ObsidianSurfaceHighest),
         contentAlignment = if (growsTowardEnd) Alignment.CenterStart else Alignment.CenterEnd
     ) {
@@ -862,7 +896,7 @@ private fun HalfBar(fraction: Float, color: Color, leads: Boolean, growsTowardEn
             Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .clip(RoundedCornerShape(3.dp))
+                .clip(RoundedCornerShape(2.dp))
                 .background(if (leads) color else color.copy(alpha = 0.45f))
         )
     }
@@ -934,7 +968,7 @@ private fun EventRow(ev: MatchTimelineEvent, scoreAfter: String?, palette: TeamP
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (isGoal) teamColor.copy(alpha = 0.10f) else Color.Transparent)
             .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -945,13 +979,13 @@ private fun EventRow(ev: MatchTimelineEvent, scoreAfter: String?, palette: TeamP
         Column(
             modifier = Modifier.width(64.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             EventIcon(ev)
             Text(
                 text = ltr(ev.minute.ifBlank { "—" }),
                 style = NumberStyle,
-                fontSize = 13.sp,
+                fontSize = matchSp(13),
                 fontWeight = FontWeight.SemiBold,
                 color = SlateMutedText
             )
@@ -959,7 +993,7 @@ private fun EventRow(ev: MatchTimelineEvent, scoreAfter: String?, palette: TeamP
                 Text(
                     text = "⁦$scoreAfter⁩",
                     style = NumberStyle,
-                    fontSize = 13.sp,
+                    fontSize = matchSp(13),
                     fontWeight = FontWeight.Bold,
                     color = PlatinumText
                 )
@@ -1117,10 +1151,10 @@ private fun TeamSwitch(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(ObsidianCanvas)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         listOf(true, false).forEach { isHome ->
             val selected = isHome == homeSelected
@@ -1128,7 +1162,7 @@ private fun TeamSwitch(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .luminaInteractive(shape = RoundedCornerShape(9.dp), tvScale = 1.02f, onClick = { onSelect(isHome) })
+                    .luminaInteractive(shape = RoundedCornerShape(10.dp), tvScale = 1.02f, onClick = { onSelect(isHome) })
                     .background(if (selected) ObsidianSurfaceHighest else Color.Transparent)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1149,7 +1183,7 @@ private fun TeamSwitch(
                     Text(
                         text = "⁦$formation⁩",
                         style = NumberStyle,
-                        fontSize = 12.sp,
+                        fontSize = matchSp(12),
                         color = SlateMutedText
                     )
                 }
@@ -1236,7 +1270,7 @@ private fun PlayerMarker(player: LineupPlayer, color: Color, revealed: Boolean) 
                 Text(
                     text = player.jersey.ifBlank { "•" },
                     style = NumberStyle,
-                    fontSize = 13.sp,
+                    fontSize = matchSp(13),
                     fontWeight = FontWeight.Bold,
                     color = onColor(color)
                 )
@@ -1283,7 +1317,7 @@ private fun PlayerMarker(player: LineupPlayer, color: Color, revealed: Boolean) 
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(Color.Black.copy(alpha = 0.35f))
                 .padding(horizontal = 4.dp, vertical = 1.dp)
         )
@@ -1295,7 +1329,7 @@ private fun BenchRow(player: LineupPlayer, color: Color, revealed: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 5.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1325,7 +1359,7 @@ private fun BenchRow(player: LineupPlayer, color: Color, revealed: Boolean) {
         if (revealed && player.subbedIn) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Icon(Icons.Filled.ArrowUpward, contentDescription = "נכנס", tint = SubIn, modifier = Modifier.size(13.dp))
-                Text(ltr(player.subMinute), style = NumberStyle, fontSize = 12.sp, color = SubIn)
+                Text(ltr(player.subMinute), style = NumberStyle, fontSize = matchSp(12), color = SubIn)
             }
         }
     }
@@ -1367,7 +1401,7 @@ private fun LazyListScope.matchPicker(
     onPick: (FootballFixture) -> Unit
 ) {
     item(key = "picker_head") {
-        Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = if (detected) "בחר משחק אחר" else "באיזה משחק אתה צופה?",
                 style = MaterialTheme.typography.titleMedium,
@@ -1430,7 +1464,7 @@ private fun FixtureRow(
     trailing: @Composable () -> Unit
 ) {
     val palette = remember(fixture.eventId) { paletteFor(fixture) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1448,9 +1482,9 @@ private fun FixtureRow(
             Text(
                 text = ltr(statusLabel(fixture)),
                 style = NumberStyle,
-                fontSize = 13.sp,
+                fontSize = matchSp(13),
                 fontWeight = FontWeight.SemiBold,
-                color = if (fixture.isLive) LiveCrimson else SlateMutedText
+                color = if (fixture.isLive) LiveCrimsonText else SlateMutedText
             )
             Text(
                 text = fixture.leagueNameHe,
@@ -1486,7 +1520,7 @@ private fun TeamLine(name: String, score: String, color: Color) {
 
 @Composable
 private fun WatchMatchButton(channelLabel: String, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1521,6 +1555,7 @@ private fun WatchMatchButton(channelLabel: String, onClick: () -> Unit) {
 private fun SmallAction(icon: ImageVector, description: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
+            .phoneTouchTarget()
             .size(36.dp)
             .luminaInteractive(shape = CircleShape, onClick = onClick)
             .background(ObsidianSurfaceHighest),
@@ -1538,7 +1573,7 @@ internal fun HintBlock(title: String, subtitle: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 22.dp),
+            .padding(horizontal = 8.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

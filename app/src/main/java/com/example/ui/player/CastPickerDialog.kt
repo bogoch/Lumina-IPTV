@@ -1,5 +1,7 @@
 package com.example.ui.player
 
+import com.example.ui.theme.LiveCrimsonText
+import com.example.ui.components.Bidi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -98,7 +100,7 @@ internal fun CastPickerDialog(
                         .background(ObsidianSurfaceElevated)
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Text("עצור את השידור ב־$connectedTo", style = MaterialTheme.typography.titleSmall, color = LiveCrimson)
+                    Text("עצור את השידור ב־${Bidi.isolate(connectedTo.orEmpty())}", style = MaterialTheme.typography.titleSmall, color = LiveCrimsonText)
                 }
             }
             Text(
