@@ -254,6 +254,9 @@ fun LuminaPlayerScreen(
     val isTrueLive = request.contentType == MediaContentType.LIVE && !request.isCatchup
     // Read by the long-lived player listener: one holder, reset when the stream changes.
     val livePausedAt = remember { mutableLongStateOf(0L) }
+    // Set right before a pause the viewer didn't ask for (cast, sleep timer, external player),
+    // so it doesn't count as a live pause.
+    val skipLivePause = remember { booleanArrayOf(false) }
     LaunchedEffect(request.streamUrl) { livePausedAt.longValue = 0L }
     val latestCanTimeshift by rememberUpdatedState(isTrueLive && supportsCatchup)
     val latestOnResumeLiveFromPause by rememberUpdatedState(onResumeLiveFromPause)
@@ -567,8 +570,14 @@ fun LuminaPlayerScreen(
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!latestCanTimeshift) return
                 val now = System.currentTimeMillis()
-                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
-                    livePausedAt.longValue = now
+                if (!playWhenReady) {
+                    val skip = skipLivePause[0]
+                    skipLivePause[0] = false
+                    // Only a pause from the controls, the remote or a media key while the player is
+                    // on screen. Leaving the app (ON_STOP: state already below STARTED) rejoins live.
+                    if (!skip && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    ) livePausedAt.longValue = now
                 } else if (playWhenReady && livePausedAt.longValue > 0L) {
                     val pausedAt = livePausedAt.longValue
                     livePausedAt.longValue = 0L
@@ -755,6 +764,7 @@ fun LuminaPlayerScreen(
             val rem = sleepTimerRemainingSec ?: break
             if (rem <= 1) {
                 sleepTimerRemainingSec = null
+                skipLivePause[0] = exoPlayer.playWhenReady
                 exoPlayer.pause()
                 latestOnSaveProgress(
                     latestRequest,
@@ -1151,6 +1161,7 @@ fun LuminaPlayerScreen(
         }
 
         fun openInExternalPlayer() {
+            skipLivePause[0] = exoPlayer.playWhenReady
             exoPlayer.pause()
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -2447,7 +2458,7 @@ fun LuminaPlayerScreen(
                         isLive = isTrueLive,
                         positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     ),
-                    onCastStarted = { exoPlayer.pause() },
+                    onCastStarted = { skipLivePause[0] = exoPlayer.playWhenReady; exoPlayer.pause() },
                     onDismiss = { showCastPicker = false }
                 )
             }

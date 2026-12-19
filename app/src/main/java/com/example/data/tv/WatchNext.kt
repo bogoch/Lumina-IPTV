@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import com.example.data.iptv.MatchReminderReceiver
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.tvprovider.media.tv.TvContractCompat
@@ -40,6 +41,7 @@ interface WatchNextPublisher {
 object WatchNextEvents {
     const val ACTION_RESUME = "com.example.action.RESUME_WATCH_NEXT"
     const val EXTRA_ITEM_KEY = "watch_next_item_key"
+    const val EXTRA_LAUNCH_TOKEN = "watch_next_launch_token"
 
     private val _resumeKey = MutableStateFlow<String?>(null)
     val resumeKey: StateFlow<String?> = _resumeKey.asStateFlow()
@@ -47,9 +49,12 @@ object WatchNextEvents {
     fun post(itemKey: String) { _resumeKey.value = itemKey }
     fun consume() { _resumeKey.value = null }
 
-    /** The item key of a launcher card's intent, or null for any other intent. */
-    fun itemKeyFrom(intent: Intent?): String? =
-        intent?.takeIf { it.action == ACTION_RESUME }
+    /**
+     * The item key of a launcher card's intent, or null for any other intent. MainActivity is
+     * exported, so the card carries the app's private launch token and nothing else is accepted.
+     */
+    fun itemKeyFrom(intent: Intent?, expectedToken: String): String? =
+        intent?.takeIf { it.action == ACTION_RESUME && it.getStringExtra(EXTRA_LAUNCH_TOKEN) == expectedToken }
             ?.getStringExtra(EXTRA_ITEM_KEY)
             ?.takeIf { it.isNotBlank() && it.length <= 200 }
 }
@@ -74,6 +79,9 @@ class AndroidWatchNextPublisher private constructor(private val context: Context
             val intent = Intent(context, MainActivity::class.java)
                 .setAction(WatchNextEvents.ACTION_RESUME)
                 .putExtra(WatchNextEvents.EXTRA_ITEM_KEY, item.itemKey)
+                .putExtra(WatchNextEvents.EXTRA_LAUNCH_TOKEN, MatchReminderReceiver.launchToken(context))
+                // Reuse the open app instead of stacking a second copy of it.
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val builder = WatchNextProgram.Builder()
                 .setType(
                     if (item.isEpisode) TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE

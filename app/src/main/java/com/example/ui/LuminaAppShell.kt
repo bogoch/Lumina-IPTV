@@ -384,8 +384,9 @@ fun LuminaAuthenticatedRoot(
     }
 
     // The TV plays what the phone sends ("שלח לטלוויזיה").
-    LaunchedEffect(effectiveTvMode) {
-        if (effectiveTvMode) luminaViewModel.startCastReceiver()
+    // Real TV hardware only: a phone switched to the TV layout must not take the commands.
+    LaunchedEffect(isHardwareTv) {
+        if (isHardwareTv) luminaViewModel.startCastReceiver()
     }
     CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode) {
     ProvideTvFocusIndication(effectiveTvMode) {

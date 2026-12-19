@@ -1340,7 +1340,7 @@ class LuminaViewModel(
                 subtitle = request.subtitle,
                 posterUrl = request.posterUrl,
                 streamUrl = request.streamUrl,
-                positionMs = if (type == "LIVE") 0L else positionMs.coerceAtLeast(0L),
+                positionMs = if (type == "LIVE" && !request.isCatchup) 0L else positionMs.coerceAtLeast(0L),
                 durationMs = 0L,
                 seriesId = request.seriesId,
                 seasonNumber = request.seasonNumber.toLong(),
@@ -1432,6 +1432,8 @@ class LuminaViewModel(
         if (rawCloudFavorites.value.none { it.itemKey == item.itemKey }) {
             cloudRepo.toggleFavorite(currentUserId, item, null)
         }
+        // Shared now: if another device cancels it, the sync below may cancel it here too.
+        prefsRepo.addSyncedReminderKey(MatchReminderManager.reminderKey(streamId, startMs))
     }
 
     private suspend fun unpublishReminder(reminderKey: String) {
@@ -1483,7 +1485,8 @@ class LuminaViewModel(
                         }
                     }
                     // Cancelled on another device: its shared entry was here and is gone now.
-                    for (key in synced + scheduled) {
+                    // Only shared reminders; auto reminders and other local ones are never touched.
+                    for (key in synced) {
                         if (key in seenInCloud && key !in cloudKeys) {
                             seenInCloud -= key
                             reminderAlarms.cancel(key)
