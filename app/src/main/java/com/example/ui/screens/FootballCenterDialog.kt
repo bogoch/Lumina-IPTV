@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.SportsSoccer
@@ -76,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.data.iptv.MatchReminderManager
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.MatchStreamResolution
@@ -118,6 +120,7 @@ fun FootballCenterDialog(
     onSetAntiSpoilerMode: (Boolean) -> Unit,
     onSetPreferIsraeliStreams: (Boolean) -> Unit,
     onWatchFixture: (FootballFixture) -> Unit,
+    onWatchFromKickoff: (FootballFixture) -> Unit = {},
     onToggleFixtureReminder: (FootballFixture) -> Unit,
     onPlayChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
     onOpenSportsMultiView: () -> Unit,
@@ -390,7 +393,7 @@ fun FootballCenterDialog(
                                         LeagueHeader(leagueTitle, leagueMatches.size, leagueMatches.count { it.isLive })
                                     }
                                     items(leagueMatches, key = { "fix_${it.eventId}" }) { fx ->
-                                        val remKey = "fixture_${fx.eventId}_${fx.kickoffMs}"
+                                        val remKey = MatchReminderManager.reminderKey("fix_${fx.eventId}", fx.kickoffMs)
                                         val isReminded = remKey in scheduledReminderKeys
                                         val hideScore = antiSpoilerMode && fx.eventId !in revealedScoreIds
                                         FixtureMatchCard(
@@ -401,6 +404,7 @@ fun FootballCenterDialog(
                                             broadcasterLabel = fixtureBroadcasters[fx.eventId],
                                             onRevealScore = { revealedScoreIds = revealedScoreIds + fx.eventId },
                                             onWatch = { onWatchFixture(fx) },
+                                            onWatchFromStart = { onWatchFromKickoff(fx) },
                                             onToggleReminder = { onToggleFixtureReminder(fx) }
                                         )
                                     }
@@ -452,7 +456,7 @@ fun FootballCenterDialog(
                                 }
                             } else {
                                 items(myTeamFixtures, key = { "my_${it.eventId}" }) { fx ->
-                                    val remKey = "fixture_${fx.eventId}_${fx.kickoffMs}"
+                                    val remKey = MatchReminderManager.reminderKey("fix_${fx.eventId}", fx.kickoffMs)
                                     val isReminded = remKey in scheduledReminderKeys
                                     val hideScore = antiSpoilerMode && fx.eventId !in revealedScoreIds
                                     FixtureMatchCard(
@@ -463,6 +467,7 @@ fun FootballCenterDialog(
                                         broadcasterLabel = fixtureBroadcasters[fx.eventId],
                                         onRevealScore = { revealedScoreIds = revealedScoreIds + fx.eventId },
                                         onWatch = { onWatchFixture(fx) },
+                                        onWatchFromStart = { onWatchFromKickoff(fx) },
                                         onToggleReminder = { onToggleFixtureReminder(fx) }
                                     )
                                 }
@@ -646,7 +651,8 @@ private fun FixtureMatchCard(
     broadcasterLabel: String? = null,
     onRevealScore: () -> Unit,
     onWatch: () -> Unit,
-    onToggleReminder: () -> Unit
+    onToggleReminder: () -> Unit,
+    onWatchFromStart: () -> Unit = {}
 ) {
     val isTv = LocalIsTvMode.current
     val palette = remember(fixture.eventId, fixture.homeColor, fixture.awayColor) { paletteFor(fixture) }
@@ -737,6 +743,16 @@ private fun FixtureMatchCard(
                     )
                 }
             }
+        }
+
+        // Live or just played: replay it from kickoff from the archive, scores hidden.
+        if (!fixture.isUpcoming && fixture.kickoffMs > 0L) {
+            RowAction(
+                icon = Icons.Filled.Replay,
+                description = "צפה מההתחלה בלי תוצאה",
+                tint = PlatinumText,
+                onClick = onWatchFromStart
+            )
         }
 
         if (canRemind) {

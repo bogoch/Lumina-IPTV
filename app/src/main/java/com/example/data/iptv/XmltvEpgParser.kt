@@ -22,6 +22,15 @@ class XmltvEpgParser(
     private val budget: MemoryBudget = MemoryBudget.NORMAL
 ) {
     companion object {
+        fun isIsraeliEpgUrl(url: String): Boolean {
+            val low = url.lowercase(Locale.ROOT)
+            return low.contains("il1.xml") ||
+                low.contains("/il.xml") ||
+                low.contains("epg_il") ||
+                low.contains("epg-il") ||
+                low.contains("israel")
+        }
+
         private const val TAG = "LuminaEPG"
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -86,14 +95,7 @@ class XmltvEpgParser(
         }
     }
 
-    private fun isIsraeliEpgUrl(url: String): Boolean {
-        val low = url.lowercase(Locale.ROOT)
-        return low.contains("il1.xml") ||
-            low.contains("/il.xml") ||
-            low.contains("epg_il") ||
-            low.contains("epg-il") ||
-            low.contains("israel")
-    }
+    private fun isIsraeliEpgUrl(url: String): Boolean = Companion.isIsraeliEpgUrl(url)
 
     /**
      * Parses XMLTV streams with strict per-channel `streamId` isolation:

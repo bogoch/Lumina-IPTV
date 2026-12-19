@@ -56,6 +56,7 @@ object CatalogSync {
         try {
             // Parsing, matching and trimming tens of thousands of channels and programmes is heavy
             // CPU work: keep it off the main thread when the sync is started from the screen.
+            val offsetUsed = prefsRepo.epgTimeOffsetMinutes.first()
             val result = withContext(Dispatchers.Default) {
                 catalogRepo.syncPlaylist(
                     profile = profile,
@@ -63,11 +64,13 @@ object CatalogSync {
                     extraEpgUrl = prefsRepo.extraEpgUrl.first(),
                     includeIsraeliEpg = prefsRepo.autoIsraeliEpg.first(),
                     liveOnly = prefsRepo.liveOnlyMode.first(),
+                    providerEpgOffsetMinutes = offsetUsed,
                     onProgress = onProgress
                 )
             }
             return if (result.isSuccess) {
                 prefsRepo.setLastLocalSyncMs(System.currentTimeMillis())
+                prefsRepo.setEpgAppliedOffset(profile.id, offsetUsed)
                 cloudRepo.markPlaylistSynced(userId, profile.id)
                 result.getOrNull()?.serverTimezone?.takeIf { it.isNotBlank() }?.let {
                     prefsRepo.setServerTimezone(profile.id, it)

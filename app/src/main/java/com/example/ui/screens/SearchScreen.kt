@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -105,6 +106,7 @@ fun SearchScreen(
                 color = PlatinumText
             )
             Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -138,9 +140,11 @@ fun SearchScreen(
                 ),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .weight(1f)
                     .testTag("global_search_input")
             )
+            VoiceSearchButton(onResult = onQueryChange)
+            }
         }
 
         if (query.trim().length < 2) {
@@ -452,5 +456,45 @@ private fun EpgSearchHitCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * Mic button: free Google speech recognition (Hebrew first), the text goes into the search box.
+ * A separate button rather than an icon inside the field, so the TV remote can reach it. Hidden
+ * when the device has no speech recognizer.
+ */
+@Composable
+private fun VoiceSearchButton(onResult: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val intent = remember {
+        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
+            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "מה לחפש?")
+            putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+    }
+    val available = remember { intent.resolveActivity(context.packageManager) != null }
+    if (!available) return
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val text = result.data
+            ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.trim()
+        if (!text.isNullOrEmpty()) onResult(text)
+    }
+    Spacer(Modifier.width(8.dp))
+    IconButton(
+        onClick = { runCatching { launcher.launch(intent) } },
+        modifier = Modifier.size(52.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Mic,
+            contentDescription = "חיפוש קולי",
+            tint = MaterialTheme.colorScheme.primary
+        )
     }
 }

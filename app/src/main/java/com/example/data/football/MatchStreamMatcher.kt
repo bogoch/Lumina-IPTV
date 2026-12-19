@@ -52,6 +52,14 @@ object MatchStreamMatcher {
         "fra.1" to listOf("ספורט 5", "sport 5", "5plus", "5live", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "bein", "dazn", "canal+")
     )
 
+    /** Cheap pre-check: a channel [resolveStreamsForFixture] could pick for [fixture] at all. */
+    fun couldCarry(fixture: FootballFixture, ch: CachedChannelEntity): Boolean {
+        if (SportsMatchDetector.isSportsChannel(ch)) return true
+        val hay = "${ch.name} ${ch.categoryName}".lowercase(Locale.ROOT)
+        return leagueChannelHints[fixture.leagueSlug].orEmpty().any { hay.contains(it) } ||
+            fixture.broadcasts.any { bc -> bc.length >= 3 && hay.contains(bc.lowercase(Locale.ROOT)) }
+    }
+
     fun resolveStreamsForFixture(
         fixture: FootballFixture,
         channels: List<CachedChannelEntity>,

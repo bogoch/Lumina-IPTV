@@ -410,6 +410,70 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[keyEpgTimeOffsetMin] = offsetMin.coerceIn(-1440, 1440) }
     }
 
+    /**
+     * The guide-time offset the provider guide stored for [playlistId] was downloaded with. 0 for
+     * guides from versions that shifted on screen instead (stored unshifted).
+     */
+    fun epgAppliedOffset(playlistId: String): Flow<Int> = context.luminaDataStore.data.map { prefs ->
+        prefs[intPreferencesKey("epg_applied_offset_$playlistId")] ?: 0
+    }
+
+    suspend fun setEpgAppliedOffset(playlistId: String, offsetMin: Int) {
+        context.luminaDataStore.edit { it[intPreferencesKey("epg_applied_offset_$playlistId")] = offsetMin }
+    }
+
+    /** Spoiler mode is on only for a "from kickoff" replay (turned off again afterwards). */
+    suspend fun isAntiSpoilerTemporary(): Boolean =
+        context.luminaDataStore.data.first()[booleanPreferencesKey("anti_spoiler_temporary")] == true
+
+    suspend fun setAntiSpoilerTemporary(value: Boolean) {
+        context.luminaDataStore.edit { it[booleanPreferencesKey("anti_spoiler_temporary")] = value }
+    }
+
+    /** Auto reminders for the followed teams' matches (on by default). */
+    val autoRemindFollowedTeams: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[booleanPreferencesKey("auto_remind_followed_teams")] ?: true
+    }
+
+    suspend fun setAutoRemindFollowedTeams(enabled: Boolean) {
+        context.luminaDataStore.edit { it[booleanPreferencesKey("auto_remind_followed_teams")] = enabled }
+    }
+
+    /** Guide keywords ("ביתר, דרבי"): a programme whose title has one gets a reminder. */
+    val epgKeywords: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[stringPreferencesKey("epg_keywords")] ?: ""
+    }
+
+    suspend fun setEpgKeywords(raw: String) {
+        context.luminaDataStore.edit { it[stringPreferencesKey("epg_keywords")] = raw.trim() }
+    }
+
+    /**
+     * Reminder keys the app already set by itself. Never set again, so a reminder the viewer
+     * cancelled stays cancelled. Old entries (by start time in the key) are dropped.
+     */
+    suspend fun autoReminderSeen(): Set<String> =
+        context.luminaDataStore.data.first()[stringSetPreferencesKey("auto_reminder_seen")] ?: emptySet()
+
+    suspend fun addAutoReminderSeen(keys: Collection<String>, nowMs: Long) {
+        context.luminaDataStore.edit { prefs ->
+            val k = stringSetPreferencesKey("auto_reminder_seen")
+            val kept = (prefs[k] ?: emptySet()).filter { key ->
+                val start = key.substringAfterLast("::").toLongOrNull() ?: 0L
+                start > nowMs - 2 * 24 * 3_600_000L
+            }
+            prefs[k] = (kept + keys).toSet()
+        }
+    }
+
+    /** One-time markers (data migrations and the like). */
+    suspend fun isOneTimeDone(name: String): Boolean =
+        context.luminaDataStore.data.first()[booleanPreferencesKey("once_$name")] == true
+
+    suspend fun markOneTimeDone(name: String) {
+        context.luminaDataStore.edit { it[booleanPreferencesKey("once_$name")] = true }
+    }
+
     /** The provider server's time zone (Xtream server_info.timezone), for archive links. */
     suspend fun serverTimezone(playlistId: String): String =
         context.luminaDataStore.data.first()[stringPreferencesKey("server_tz_$playlistId")] ?: ""

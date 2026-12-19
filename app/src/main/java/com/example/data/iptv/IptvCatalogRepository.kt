@@ -61,6 +61,20 @@ class IptvCatalogRepository(
     fun observeSeriesCategories(playlistId: String): Flow<List<String>> =
         dao.observeSeriesCategories(playlistId)
 
+    /**
+     * Guide programmes of [channelKeys] (stream or guide ids) between [startMs] and [endMs], e.g.
+     * around a past kickoff. Asked in chunks: SQLite takes at most 999 values in one query.
+     */
+    suspend fun epgForChannelsInRange(
+        playlistId: String,
+        channelKeys: Collection<String>,
+        startMs: Long,
+        endMs: Long
+    ): List<CachedEpgEntity> =
+        channelKeys.filter { it.isNotBlank() }.distinct().chunked(500).flatMap { chunk ->
+            dao.epgForChannelsInRange(playlistId, chunk, startMs, endMs)
+        }
+
     fun observeEpgWindow(
         playlistId: String,
         timeOffsetMinutes: Int = 0
@@ -105,6 +119,8 @@ class IptvCatalogRepository(
         includeIsraeliEpg: Boolean = true,
         /** "Live TV only": skip movies and series, and clear any that are cached. */
         liveOnly: Boolean = false,
+        /** The viewer's guide-time correction; applies to the provider's own XMLTV only. */
+        providerEpgOffsetMinutes: Int = 0,
         onProgress: (SyncProgress) -> Unit
     ): Result<XtreamAccountInfo?> {
         return try {
@@ -162,7 +178,7 @@ class IptvCatalogRepository(
                             profile.password
                         )
                     }
-                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), liveChannels, includeIsraeliEpg, onProgress)
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), liveChannels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes)
                     onProgress(SyncProgress(false, "", 1f))
                     Result.success(accountInfo)
                 }
@@ -170,11 +186,15 @@ class IptvCatalogRepository(
                 PlaylistType.M3U_URL -> {
                     onProgress(SyncProgress(true, "מוריד ומנתח רשימת M3U...", 0.35f))
                     val parsed = m3uParser.parseFromUrl(profile.id, profile.serverUrl, liveOnly)
+                    // An expired account or an error page parses to nothing: keep the cached catalog.
+                    if (parsed.channels.isEmpty() && parsed.vod.isEmpty() && parsed.series.isEmpty() && hasCachedCatalog(profile.id)) {
+                        throw IOException("הרשימה מהספק הגיעה ריקה. הקטלוג הקיים נשמר.")
+                    }
                     onProgress(SyncProgress(true, "שומר ${parsed.channels.size} ערוצים במטמון...", 0.75f))
                     dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
 
                     val epgTarget = profile.epgUrl.ifBlank { parsed.discoveredEpgUrl }
-                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress)
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes)
                     onProgress(SyncProgress(false, "", 1f))
                     Result.success(null)
                 }
@@ -184,11 +204,14 @@ class IptvCatalogRepository(
                         ?: return Result.failure(IllegalArgumentException("יש לבחור קובץ M3U מהמכשיר."))
                     onProgress(SyncProgress(true, "מנתח קובץ M3U מקומי...", 0.40f))
                     val parsed = m3uParser.parseFromContentUri(context, profile.id, uri, liveOnly)
+                    if (parsed.channels.isEmpty() && parsed.vod.isEmpty() && parsed.series.isEmpty() && hasCachedCatalog(profile.id)) {
+                        throw IOException("הקובץ לא הכיל ערוצים. הקטלוג הקיים נשמר.")
+                    }
                     onProgress(SyncProgress(true, "שומר ${parsed.channels.size} ערוצים...", 0.78f))
                     dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
 
                     val epgTarget = profile.epgUrl.ifBlank { parsed.discoveredEpgUrl }
-                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress)
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes)
                     onProgress(SyncProgress(false, "", 1f))
                     Result.success(null)
                 }
@@ -214,6 +237,7 @@ class IptvCatalogRepository(
         channels: List<CachedChannelEntity>,
         extraEpgUrl: String = "",
         includeIsraeliEpg: Boolean = true,
+        providerEpgOffsetMinutes: Int = 0,
         onProgress: (SyncProgress) -> Unit
     ): Result<EpgRefreshSummary> {
         val primaryTarget = when {
@@ -231,7 +255,7 @@ class IptvCatalogRepository(
             return Result.failure(IllegalStateException("לא הוגדרה כתובת EPG לספק זה."))
         }
         return try {
-            val summary = syncEpgBestEffort(profile.id, urls, channels, includeIsraeliEpg, onProgress)
+            val summary = syncEpgBestEffort(profile.id, urls, channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes)
             onProgress(SyncProgress(false, "", 1f))
             Result.success(summary)
         } catch (e: Exception) {
@@ -352,7 +376,8 @@ class IptvCatalogRepository(
         epgUrls: List<String>,
         channels: List<CachedChannelEntity>,
         includeIsraeliEpg: Boolean,
-        onProgress: (SyncProgress) -> Unit
+        onProgress: (SyncProgress) -> Unit,
+        providerEpgOffsetMinutes: Int = 0
     ): EpgRefreshSummary {
         val validUrls = epgUrls
             .flatMap { it.split('\n', ',') }
@@ -429,7 +454,12 @@ class IptvCatalogRepository(
             )
             val parsed = runCatching {
                 epgParser.fetchAndParse(playlistId, url, remainingChannels)
-            }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList()).let { list ->
+                // The "guide time offset" setting fixes a provider feed that is hours off. It is
+                // applied here, to that feed only: the Israeli public guides and the Xtream short
+                // guide already carry correct times.
+                EpgOffset.applyToFeed(list, url, providerEpgOffsetMinutes)
+            }
             acceptSourceBatch(if (idx == 0) "ספק" else "חיצוני", parsed)
         }
 

@@ -60,6 +60,14 @@ import com.example.data.sync.BackgroundSyncScheduler
 import com.example.data.sync.CatalogSync
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.example.data.iptv.AutoReminders
+import com.example.data.iptv.M3uParser
+import com.example.data.iptv.M3uKeyMigration
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -163,12 +171,14 @@ sealed interface CatchupDialogState {
     ) : CatchupDialogState
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class LuminaViewModel(
     private val currentUserId: String,
     private val cloudRepo: CloudSyncRepository,
     val catalogRepo: IptvCatalogRepository,
     private val prefsRepo: PreferencesRepository,
+    /** Sets and cancels alarms for auto reminders. */
+    private val reminderAlarms: AutoReminders.Alarms = AutoReminders.Alarms.None,
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -203,7 +213,16 @@ class LuminaViewModel(
             val localDb = LuminaDatabase.getInstance(appCtx)
             val catalogRepo = IptvCatalogRepository(appCtx, localDb.iptvDao())
             val prefsRepo = PreferencesRepository(appCtx)
-            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo) { interval, wifiOnly, lastSyncMs ->
+            val alarms = object : AutoReminders.Alarms {
+                override fun canNotify(): Boolean =
+                    androidx.core.app.NotificationManagerCompat.from(appCtx).areNotificationsEnabled()
+                override fun schedule(candidate: AutoReminders.Candidate): Boolean =
+                    MatchReminderManager.scheduleReminder(
+                        appCtx, candidate.channelName, candidate.title, candidate.streamId, candidate.startMs
+                    )
+                override fun cancel(key: String) = MatchReminderManager.cancelReminder(appCtx, key)
+            }
+            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
         }
@@ -691,9 +710,11 @@ class LuminaViewModel(
     // reorder and every stream-quality sync (seconds after a channel starts), and each change used
     // to re-read the whole guide and regroup it while the player was starting.
     val epgPrograms: StateFlow<List<CachedEpgEntity>> =
-        combine(activePlaylistId, epgTimeOffsetMinutesPref, epgWindowTicker) { id, offsetMin, _ -> id to offsetMin }
-            .flatMapLatest { (id, offsetMin) ->
-                if (id == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(id, offsetMin)
+        // The guide-time offset is applied when the provider's feed is downloaded (EpgOffset), so
+        // stored times are already correct and nothing is shifted here.
+        combine(activePlaylistId, epgWindowTicker) { id, _ -> id }
+            .flatMapLatest { id ->
+                if (id == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(id, 0)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -702,9 +723,7 @@ class LuminaViewModel(
      * itself or the time offset changes, not when one channel's short guide arrives.
      */
     private val baseEpgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
-        combine(epgPrograms, epgTimeOffsetMinutesPref) { programs, offsetMin ->
-            EpgMaps.group(programs, offsetMin * 60_000L)
-        }
+        epgPrograms.map { programs -> EpgMaps.group(programs, 0L) }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
@@ -715,8 +734,9 @@ class LuminaViewModel(
      * starting. Now a short guide only adds its own channel, and nothing changes when it adds nothing.
      */
     val epgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
-        combine(baseEpgByChannelId, _shortEpgByKey, epgTimeOffsetMinutesPref) { base, shortEpg, offsetMin ->
-            EpgMaps.withShortGuides(base, shortEpg, offsetMin * 60_000L)
+        combine(baseEpgByChannelId, _shortEpgByKey) { base, shortEpg ->
+            // Short guides carry absolute times: never shifted.
+            EpgMaps.withShortGuides(base, shortEpg, 0L)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
@@ -912,8 +932,15 @@ class LuminaViewModel(
     private var hasTriggeredAutoPlay: Boolean = false
 
     init {
+        // Update from a version that shifted the guide on screen: the stored provider guide is
+        // unshifted, so fetch it once with the offset applied at download.
+        startEpgOffsetReconciler()
+        startM3uKeyMigration()
+        // Closed during a "from kickoff" replay: its temporary spoiler mode ends now.
+        safeScope.launch { if (_activePlayback.value == null) endTemporaryAntiSpoiler() }
         startHighlightlyKeySync()
         startStreamQualitySync()
+        startAutoReminders()
 
         // Stagger football fixtures load so cold launch stays instantaneous and responsive
         safeScope.launch {
@@ -1195,7 +1222,87 @@ class LuminaViewModel(
     }
 
     fun setEpgTimeOffsetMinutes(offsetMin: Int) {
+        // The offset is applied while the provider's guide downloads; the reconciler below fetches
+        // it again once the presses settle.
         safeScope.launch { prefsRepo.setEpgTimeOffsetMinutes(offsetMin) }
+    }
+
+    /**
+     * Keeps the stored guide downloaded with the offset the setting shows: after several quick
+     * presses, a press during a running sync, or an update from the version that shifted on
+     * screen. One try per (setting, stored) pair, so a failing download is not retried in a loop.
+     */
+    /**
+     * M3U favourites and history saved with the old position-based keys ("m3u_12") are moved to
+     * the new stable keys, found by their link. Runs whenever such keys show up; moved keys are
+     * remembered so a slow cloud echo does not move them twice.
+     */
+    private fun startM3uKeyMigration() {
+        val moved = HashSet<String>()
+        safeScope.launch {
+            combine(activePlaylist, rawLiveChannels, rawVodMovies, rawCloudFavorites, watchHistory) { pl, chs, vods, favs, hist ->
+                if (pl == null || pl.playlistType == PlaylistType.XTREAM || chs.isEmpty()) null
+                else listOf(pl, chs, vods, favs, hist)
+            }
+                .debounce(4_000L)
+                .filterNotNull()
+                .collect { parts ->
+                    @Suppress("UNCHECKED_CAST")
+                    val pl = parts[0] as PlaylistProfile
+                    val favs = (parts[3] as List<FavoriteItem>).filter {
+                        it.playlistId == pl.id && it.id !in moved && M3uParser.LEGACY_KEY.matches(it.itemKey)
+                    }
+                    val hist = (parts[4] as List<WatchProgress>).filter {
+                        it.playlistId == pl.id && it.id !in moved && M3uParser.LEGACY_KEY.matches(it.itemKey)
+                    }
+                    if (favs.isEmpty() && hist.isEmpty()) return@collect
+                    val byUrl = withContext(Dispatchers.Default) {
+                        val m = HashMap<String, String>()
+                        (parts[1] as List<CachedChannelEntity>).forEach { m[it.streamUrl.trim()] = it.streamId }
+                        (parts[2] as List<CachedVodEntity>).forEach { m[it.streamUrl.trim()] = it.streamId }
+                        m
+                    }
+                    for (f in favs) {
+                        val newKey = M3uKeyMigration.plan(listOf(f.itemKey to f.streamUrl), byUrl)[f.itemKey] ?: continue
+                        moved += f.id
+                        val created = cloudRepo.toggleFavorite(currentUserId, f.copy(id = "", itemKey = newKey), null)
+                        if (created.isSuccess) cloudRepo.toggleFavorite(currentUserId, f, f.id)
+                    }
+                    for (h in hist) {
+                        val newKey = M3uKeyMigration.plan(listOf(h.itemKey to h.streamUrl), byUrl)[h.itemKey] ?: continue
+                        moved += h.id
+                        val created = cloudRepo.upsertWatchProgress(currentUserId, h.copy(id = "", itemKey = newKey), null)
+                        if (created.isSuccess) cloudRepo.deleteWatchHistoryItem(currentUserId, h.id)
+                    }
+                }
+        }
+    }
+
+    private fun startEpgOffsetReconciler() {
+        safeScope.launch {
+            var lastTried: Triple<String, Int, Int>? = null
+            activePlaylistId
+                .flatMapLatest { id ->
+                    if (id == null) flowOf(null)
+                    else combine(
+                        prefsRepo.epgTimeOffsetMinutes,
+                        prefsRepo.epgAppliedOffset(id),
+                        _syncProgress.map { it.isSyncing }.distinctUntilChanged(),
+                        rawLiveChannels.map { it.isNotEmpty() }.distinctUntilChanged()
+                    ) { wanted, applied, syncing, hasChannels ->
+                        if (syncing || !hasChannels) null else Triple(id, wanted, applied)
+                    }
+                }
+                .debounce(3_000L)
+                .filterNotNull()
+                .collect { state ->
+                    val (_, wanted, applied) = state
+                    if (wanted != applied && state != lastTried && !CatalogSync.isRunning) {
+                        lastTried = state
+                        refreshEpg()
+                    }
+                }
+        }
     }
 
     fun setExtraEpgUrlAndRefresh(url: String) {
@@ -1566,13 +1673,15 @@ class LuminaViewModel(
             val backupEpgUrl = prefsRepo.extraEpgUrl.first()
             val includeIsraeli = prefsRepo.autoIsraeliEpg.first()
             val channelsForEpg = rawLiveChannels.value.ifEmpty { liveChannels.value }
+            val offsetUsed = prefsRepo.epgTimeOffsetMinutes.first()
             val res = CatalogSync.tryExclusive {
                 withContext(Dispatchers.Default) {
                     catalogRepo.refreshEpgOnly(
                         profile = target,
                         channels = channelsForEpg,
                         extraEpgUrl = backupEpgUrl,
-                        includeIsraeliEpg = includeIsraeli
+                        includeIsraeliEpg = includeIsraeli,
+                        providerEpgOffsetMinutes = offsetUsed
                     ) { progress ->
                         _syncProgress.value = progress
                     }
@@ -1581,6 +1690,7 @@ class LuminaViewModel(
             if (res == null) {
                 _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
             } else if (res.isSuccess) {
+                prefsRepo.setEpgAppliedOffset(target.id, offsetUsed)
                 val summary = res.getOrNull()
                 val count = summary?.totalPrograms ?: 0
                 val charltonPart = if (summary != null && summary.charltonBucketsTotal > 0) {
@@ -2265,6 +2375,7 @@ class LuminaViewModel(
     }
 
     fun closePlayer() {
+        safeScope.launch { endTemporaryAntiSpoiler() }
         zapJob?.cancel()
         _zapPreview.value = null
         _activePlayback.value = null
@@ -2414,8 +2525,106 @@ class LuminaViewModel(
 
             _footballFixtures.value = list
             if (!silent) _footballLoading.value = false
+            if (dayOffset == 0 || dayOffset == 1) scheduleFixtureAutoReminders(list)
         }
     }
+
+    /** Followed teams' matches today/tomorrow, and guide keyword hits, get reminders by themselves. */
+    private fun startAutoReminders() {
+        // Tomorrow's fixtures once per app start, from free sources only (Highlightly cache only).
+        safeScope.launch {
+            delay(20_000L)
+            if (!prefsRepo.autoRemindFollowedTeams.first()) return@launch
+            val leagues = prefsRepo.followedLeagues.first()
+            val tomorrow = runCatching {
+                footballApiClient.fetchScoreboards(leagues, 1, QuotaUse.CACHE_ONLY)
+            }.getOrDefault(emptyList())
+            scheduleFixtureAutoReminders(tomorrow)
+        }
+        // Guide keywords: rescanned when the guide, the channels or the words change.
+        safeScope.launch {
+            prefsRepo.epgKeywords
+                .map { AutoReminders.parseKeywords(it) }
+                .distinctUntilChanged()
+                .flatMapLatest { words ->
+                    if (words.isEmpty()) flowOf(null)
+                    else combine(baseEpgByChannelId, liveChannels, favorites) { epg, chs, favs ->
+                        Triple(words, epg to chs, favs)
+                    }.debounce(5_000L)
+                }
+                .filterNotNull()
+                .collectLatest { (words, data, favs) ->
+                    val (epg, chs) = data
+                    if (epg.isEmpty() || chs.isEmpty()) return@collectLatest
+                    val favIds = favs.filter { it.contentType == MediaContentType.LIVE.name }
+                        .map { it.itemKey }.toSet()
+                    val candidates = withContext(Dispatchers.Default) {
+                        AutoReminders.keywordCandidates(epg, chs, words, System.currentTimeMillis(), favIds)
+                    }
+                    scheduleAutoReminders(candidates)
+                }
+        }
+    }
+
+    private suspend fun scheduleFixtureAutoReminders(fixtures: List<FootballFixture>) {
+        if (fixtures.isEmpty() || !prefsRepo.autoRemindFollowedTeams.first()) return
+        val candidates = AutoReminders.fixtureCandidates(
+            fixtures, prefsRepo.followedTeams.first(), System.currentTimeMillis()
+        )
+        scheduleAutoReminders(candidates)
+    }
+
+    private val autoReminderMutex = Mutex()
+
+    private suspend fun scheduleAutoReminders(candidates: List<AutoReminders.Candidate>) {
+        if (candidates.isEmpty()) return
+        // Without notification permission the alarm would ring silently: set nothing and keep the
+        // candidates unseen, so they are set once permission is given.
+        if (!reminderAlarms.canNotify()) return
+        autoReminderMutex.withLock {
+            val seen = prefsRepo.autoReminderSeen()
+            // A moved kickoff or programme: drop the alarm at the old time first.
+            AutoReminders.superseded(candidates, prefsRepo.scheduledReminderRecords.first(), seen).forEach { key ->
+                reminderAlarms.cancel(key)
+                prefsRepo.removeScheduledReminderKey(key)
+            }
+            val fresh = AutoReminders.newOnly(candidates, seen, prefsRepo.scheduledReminderKeys.first())
+            if (fresh.isEmpty()) return
+            val set = fresh.filter { c ->
+                reminderAlarms.schedule(c).also { ok ->
+                    if (ok) prefsRepo.addScheduledReminder(
+                        ScheduledReminderRecord(c.key, c.streamId, c.channelName, c.title, c.startMs)
+                    )
+                }
+            }
+            if (set.isNotEmpty()) prefsRepo.addAutoReminderSeen(set.map { it.key }, System.currentTimeMillis())
+            if (set.isNotEmpty()) {
+                _statusBanner.value = if (set.size == 1) "נקבעה תזכורת אוטומטית: ${set.first().title}"
+                else "נקבעו ${set.size} תזכורות אוטומטיות. אפשר לבטל במסך התזכורות."
+            }
+        }
+    }
+
+    fun setAutoRemindFollowedTeams(enabled: Boolean) {
+        safeScope.launch {
+            prefsRepo.setAutoRemindFollowedTeams(enabled)
+            if (enabled) scheduleFixtureAutoReminders(_footballFixtures.value)
+        }
+    }
+
+    fun setEpgKeywords(raw: String) {
+        safeScope.launch {
+            prefsRepo.setEpgKeywords(raw)
+            val words = AutoReminders.parseKeywords(raw)
+            _statusBanner.value = if (words.isEmpty()) "התראות לפי מילים כבויות."
+            else "נשמר. תקבל תזכורת לתוכניות עם: ${words.joinToString(", ")}"
+        }
+    }
+
+    val autoRemindFollowedTeams: StateFlow<Boolean> = prefsRepo.autoRemindFollowedTeams
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val epgKeywordsPref: StateFlow<String> = prefsRepo.epgKeywords
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     fun toggleFollowedLeague(slug: String) {
         safeScope.launch {
@@ -2429,7 +2638,11 @@ class LuminaViewModel(
     }
 
     fun setAntiSpoilerMode(enabled: Boolean) {
-        safeScope.launch { prefsRepo.setAntiSpoilerMode(enabled) }
+        safeScope.launch {
+            // The viewer chose it themselves: no longer "only for this replay".
+            prefsRepo.setAntiSpoilerTemporary(false)
+            prefsRepo.setAntiSpoilerMode(enabled)
+        }
     }
 
     fun setPreferIsraeliStreams(enabled: Boolean) {
@@ -2472,6 +2685,77 @@ class LuminaViewModel(
             } else {
                 _statusBanner.value = "לא נמצא ערוץ ספורט תואם בקטלוג הפעיל."
             }
+        }
+    }
+
+    /**
+     * Spoiler mode turned on only for a "from kickoff" replay goes off when the player closes, or
+     * at the next start if the app was closed during the replay. Saved, so it survives that.
+     */
+    private suspend fun endTemporaryAntiSpoiler() {
+        if (prefsRepo.isAntiSpoilerTemporary()) {
+            prefsRepo.setAntiSpoilerTemporary(false)
+            prefsRepo.setAntiSpoilerMode(false)
+        }
+    }
+
+    /**
+     * "Missed the match?": plays it from the provider's archive, from just before kickoff, with
+     * scores hidden until the player closes. Looks for a channel with an archive whose guide shows
+     * the match at kickoff (read from the stored guide, which keeps past programmes).
+     */
+    fun watchFixtureFromKickoff(fixture: FootballFixture) {
+        val pl = activePlaylist.value ?: return
+        val nowMs = System.currentTimeMillis()
+        if (pl.playlistType != PlaylistType.XTREAM) {
+            _statusBanner.value = "צפייה מההתחלה זמינה רק בספקי Xtream Codes."
+            return
+        }
+        if (fixture.kickoffMs <= 0L || fixture.kickoffMs > nowMs) {
+            _statusBanner.value = "המשחק עוד לא התחיל."
+            return
+        }
+        safeScope.launch {
+            val archived = withContext(Dispatchers.Default) {
+                liveChannels.value.filter { it.tvArchive && MatchStreamMatcher.couldCarry(fixture, it) }
+            }
+            if (archived.isEmpty()) {
+                _statusBanner.value = "אצל הספק אין ערוצי ספורט עם ארכיון."
+                return@launch
+            }
+            _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
+            val pick = withContext(Dispatchers.Default) {
+                val programs = catalogRepo.epgForChannelsInRange(
+                    pl.id,
+                    archived.flatMap { listOf(it.streamId, it.epgChannelId) },
+                    fixture.kickoffMs - 2 * 3_600_000L,
+                    fixture.kickoffMs + 2 * 3_600_000L
+                )
+                val epgMap = EpgMaps.group(programs, 0L)
+                val resolution = MatchStreamMatcher.resolveStreamsForFixture(
+                    fixture = fixture,
+                    channels = archived,
+                    epgByChannelId = epgMap,
+                    favoriteKeys = favoriteKeys.value,
+                    preferIsraeliStreams = preferIsraeliStreamsPref.value,
+                    nowMs = fixture.kickoffMs
+                )
+                FixtureReplay.pickArchiveChannel(resolution, fixture.kickoffMs, nowMs)
+            }
+            if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+            if (pick == null) {
+                _statusBanner.value = "לא מצאתי ערוץ עם ארכיון שהמדריך שלו מראה את המשחק."
+                return@launch
+            }
+            if (!prefsRepo.antiSpoilerMode.first()) {
+                prefsRepo.setAntiSpoilerTemporary(true)
+                prefsRepo.setAntiSpoilerMode(true)
+            }
+            _activeMatchFixture.value = fixture
+            activeMatchAutoDetected = false
+            val program = FixtureReplay.replayProgram(pl.id, pick, fixture)
+            playCatchupProgram(pick, program)
+            _statusBanner.value = "מתחיל מהשריקה. התוצאות מוסתרות עד שתצא מהנגן."
         }
     }
 

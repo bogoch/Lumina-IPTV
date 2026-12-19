@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -163,6 +164,10 @@ fun SettingsScreen(
     highlightlyKey: String = "",
     highlightlyUsage: HighlightlyUsage = HighlightlyUsage(),
     onSaveHighlightlyKey: (String) -> Unit = {},
+    autoRemindFollowedTeams: Boolean = true,
+    onToggleAutoRemindFollowedTeams: (Boolean) -> Unit = {},
+    epgKeywords: String = "",
+    onSaveEpgKeywords: (String) -> Unit = {},
     hebrewChannelNames: Boolean = true,
     autoIsraeliEpg: Boolean = true,
     lastEpgSources: String = "",
@@ -355,6 +360,41 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("toggle_prefer_israeli")
                             )
                         }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleAutoRemindFollowedTeams(!autoRemindFollowedTeams) })
+                                .background(ObsidianSurfaceElevated)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Notifications,
+                                contentDescription = null,
+                                tint = CinemaGold
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "תזכורת אוטומטית למשחקי הקבוצות שלי",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = PlatinumText
+                                )
+                                Text(
+                                    text = "כל משחק של קבוצה במעקב מקבל תזכורת 5 דקות לפני. תזכורת שביטלת לא תחזור.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMutedText
+                                )
+                            }
+                            Switch(
+                                checked = autoRemindFollowedTeams,
+                                onCheckedChange = null, // the whole row toggles
+                                modifier = Modifier.testTag("toggle_auto_remind_teams")
+                            )
+                        }
+
+                        EpgKeywordsSection(savedKeywords = epgKeywords, onSave = onSaveEpgKeywords)
 
                         HighlightlyKeySection(
                             savedKey = highlightlyKey,
@@ -1443,6 +1483,52 @@ private fun HighlightlyKeySection(
                 modifier = Modifier.testTag("save_highlightly_key_button")
             ) {
                 Text(if (input.isBlank() && savedKey.isNotBlank()) "מחק" else "שמור")
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpgKeywordsSection(savedKeywords: String, onSave: (String) -> Unit) {
+    var input by remember(savedKeywords) { mutableStateOf(savedKeywords) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(ObsidianSurfaceElevated)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "התראה לפי מילים במדריך",
+            style = MaterialTheme.typography.titleSmall,
+            color = PlatinumText
+        )
+        Text(
+            text = "תוכנית שהשם שלה כולל אחת המילים תקבל תזכורת לבד (עד 10 ביום, ערוצים מועדפים קודם). מפרידים בפסיק.",
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMutedText
+        )
+        OutlinedTextField(
+            value = input,
+            onValueChange = { input = it.take(300) },
+            label = { Text("לדוגמה: ביתר, דרבי, גמר") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("epg_keywords_input")
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            OutlinedButton(
+                onClick = { onSave(input) },
+                enabled = input.trim() != savedKeywords,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("save_epg_keywords_button")
+            ) {
+                Text(if (input.isBlank() && savedKeywords.isNotBlank()) "כבה" else "שמור")
             }
         }
     }
