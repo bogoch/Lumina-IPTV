@@ -65,6 +65,7 @@ class M3uParser(
         var pendingTvgId = ""
         var pendingExtInf = false
         var index = 0
+        val usedKeys = HashSet<String>()
 
         reader.forEachLine { rawLine ->
             val line = rawLine.trim()
@@ -116,7 +117,9 @@ class M3uParser(
                     lowerGroup.contains("series") ||
                     lowerGroup.contains("סדרות")
 
-                val itemKey = "m3u_$index"
+                // Stable across list changes: the provider's stream id from the link when there is
+                // one, else a hash of the link without its login (see stableItemKey).
+                val itemKey = stableItemKey(line, pendingTvgId, pendingName, usedKeys)
                 when {
                     liveOnly && (isSeries || isMovie) -> Unit
                     isSeries -> {
@@ -188,5 +191,33 @@ class M3uParser(
             result[match.groupValues[1].lowercase()] = match.groupValues[2]
         }
         return result
+    }
+
+    companion object {
+        private val XTREAM_PATH = Regex("""/(?:live|movie|series)/[^/]+/[^/]+/(\d+)(?:\.[a-z0-9]+)?$""", RegexOption.IGNORE_CASE)
+        private val TRAILING_ID = Regex("""/(\d{2,})(?:\.[a-z0-9]+)?$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * A key that stays the same when the provider adds, removes or reorders entries, so
+         * favourites, reminders and remembered quality keep pointing at the same channel:
+         * - the stream id inside an Xtream-style link ("/live/user/pass/1234.ts" -> "m3u_s1234");
+         * - else a hash of the link with its user name and password removed, plus the guide id and
+         *   name (so the same link listed twice still gets two keys).
+         */
+        fun stableItemKey(url: String, tvgId: String, name: String, used: MutableSet<String>): String {
+            val path = url.substringBefore('?')
+            val base = XTREAM_PATH.find(path)?.groupValues?.get(1)?.let { "m3u_s$it" }
+                ?: run {
+                    val noLogin = path
+                        .replace(Regex("""^([a-z]+://)[^/@]*@""", RegexOption.IGNORE_CASE), "$1")
+                        .replace(Regex("""/(live|movie|series)/[^/]+/[^/]+/""", RegexOption.IGNORE_CASE), "/$1/")
+                    val id = TRAILING_ID.find(noLogin)?.groupValues?.get(1)
+                    if (id != null) "m3u_s$id" else "m3u_h" + Integer.toHexString("$noLogin|$tvgId|$name".hashCode())
+                }
+            var key = base
+            var n = 2
+            while (!used.add(key)) key = "${base}_${n++}"
+            return key
+        }
     }
 }

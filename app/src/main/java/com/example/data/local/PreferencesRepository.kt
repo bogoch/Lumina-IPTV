@@ -410,6 +410,14 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[keyEpgTimeOffsetMin] = offsetMin.coerceIn(-1440, 1440) }
     }
 
+    /** One-time markers (data migrations and the like). */
+    suspend fun isOneTimeDone(name: String): Boolean =
+        context.luminaDataStore.data.first()[booleanPreferencesKey("once_$name")] == true
+
+    suspend fun markOneTimeDone(name: String) {
+        context.luminaDataStore.edit { it[booleanPreferencesKey("once_$name")] = true }
+    }
+
     /** The provider server's time zone (Xtream server_info.timezone), for archive links. */
     suspend fun serverTimezone(playlistId: String): String =
         context.luminaDataStore.data.first()[stringPreferencesKey("server_tz_$playlistId")] ?: ""

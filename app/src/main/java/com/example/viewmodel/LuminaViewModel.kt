@@ -189,6 +189,7 @@ class LuminaViewModel(
         private const val STOP_TIMEOUT_MS = 5000L
         private const val CATALOG_WAIT_MS = 30_000L
         private const val ZAP_SETTLE_MS = 400L
+        private const val EPG_OFFSET_AT_DOWNLOAD = "epg_offset_at_download"
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
         private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
@@ -691,9 +692,11 @@ class LuminaViewModel(
     // reorder and every stream-quality sync (seconds after a channel starts), and each change used
     // to re-read the whole guide and regroup it while the player was starting.
     val epgPrograms: StateFlow<List<CachedEpgEntity>> =
-        combine(activePlaylistId, epgTimeOffsetMinutesPref, epgWindowTicker) { id, offsetMin, _ -> id to offsetMin }
-            .flatMapLatest { (id, offsetMin) ->
-                if (id == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(id, offsetMin)
+        // The guide-time offset is applied when the provider's feed is downloaded (EpgOffset), so
+        // stored times are already correct and nothing is shifted here.
+        combine(activePlaylistId, epgWindowTicker) { id, _ -> id }
+            .flatMapLatest { id ->
+                if (id == null) flowOf(emptyList()) else catalogRepo.observeEpgWindow(id, 0)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -702,9 +705,7 @@ class LuminaViewModel(
      * itself or the time offset changes, not when one channel's short guide arrives.
      */
     private val baseEpgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
-        combine(epgPrograms, epgTimeOffsetMinutesPref) { programs, offsetMin ->
-            EpgMaps.group(programs, offsetMin * 60_000L)
-        }
+        epgPrograms.map { programs -> EpgMaps.group(programs, 0L) }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
@@ -715,8 +716,9 @@ class LuminaViewModel(
      * starting. Now a short guide only adds its own channel, and nothing changes when it adds nothing.
      */
     val epgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
-        combine(baseEpgByChannelId, _shortEpgByKey, epgTimeOffsetMinutesPref) { base, shortEpg, offsetMin ->
-            EpgMaps.withShortGuides(base, shortEpg, offsetMin * 60_000L)
+        combine(baseEpgByChannelId, _shortEpgByKey) { base, shortEpg ->
+            // Short guides carry absolute times: never shifted.
+            EpgMaps.withShortGuides(base, shortEpg, 0L)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
@@ -912,6 +914,18 @@ class LuminaViewModel(
     private var hasTriggeredAutoPlay: Boolean = false
 
     init {
+        // Update from a version that shifted the guide on screen: the stored provider guide is
+        // unshifted, so fetch it once with the offset applied at download.
+        safeScope.launch {
+            if (!prefsRepo.isOneTimeDone(EPG_OFFSET_AT_DOWNLOAD)) {
+                if (prefsRepo.epgTimeOffsetMinutes.first() != 0) {
+                    withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }
+                    delay(5_000L)
+                    refreshEpg()
+                }
+                prefsRepo.markOneTimeDone(EPG_OFFSET_AT_DOWNLOAD)
+            }
+        }
         startHighlightlyKeySync()
         startStreamQualitySync()
 
@@ -1195,7 +1209,11 @@ class LuminaViewModel(
     }
 
     fun setEpgTimeOffsetMinutes(offsetMin: Int) {
-        safeScope.launch { prefsRepo.setEpgTimeOffsetMinutes(offsetMin) }
+        safeScope.launch {
+            prefsRepo.setEpgTimeOffsetMinutes(offsetMin)
+            // The offset is applied while the provider's guide downloads: fetch it again now.
+            refreshEpg()
+        }
     }
 
     fun setExtraEpgUrlAndRefresh(url: String) {
@@ -1572,7 +1590,8 @@ class LuminaViewModel(
                         profile = target,
                         channels = channelsForEpg,
                         extraEpgUrl = backupEpgUrl,
-                        includeIsraeliEpg = includeIsraeli
+                        includeIsraeliEpg = includeIsraeli,
+                        providerEpgOffsetMinutes = prefsRepo.epgTimeOffsetMinutes.first()
                     ) { progress ->
                         _syncProgress.value = progress
                     }

@@ -34,9 +34,30 @@ class M3uParserLiveOnlyTest {
         val result = parse(liveOnly = true)
         assertEquals(listOf("Sport 5", "Channel 12"), result.channels.map { it.name })
         // Same ids as in full mode, so favourites and history keep matching after switching.
-        assertEquals(listOf("m3u_1", "m3u_4"), result.channels.map { it.streamId })
+        assertEquals(listOf("m3u_s1", "m3u_s4"), result.channels.map { it.streamId })
         assertEquals(0, result.vod.size)
         assertEquals(0, result.series.size)
         assertEquals("http://epg.example/guide.xml", result.discoveredEpgUrl)
+    }
+
+    @Test
+    fun `ids stay the same when the provider adds an entry at the top`() {
+        val before = parse(liveOnly = false).channels.associate { it.name to it.streamId }
+        val withNewTop = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",New Channel\nhttp://host.example/live/u/p/99.m3u8\n" +
+            playlist.substringAfter("\n")
+        val after = M3uParser().parseInputStream("pl", withNewTop.byteInputStream(), false)
+            .channels.associate { it.name to it.streamId }
+        assertEquals(before["Sport 5"], after["Sport 5"])
+        assertEquals(before["Channel 12"], after["Channel 12"])
+    }
+
+    @Test
+    fun `plain links get a login-free hash and duplicates get distinct keys`() {
+        val used = HashSet<String>()
+        val a = M3uParser.stableItemKey("http://u:p@cdn.example/hls/sport.m3u8", "s", "Sport", used)
+        val b = M3uParser.stableItemKey("http://u:p@cdn.example/hls/sport.m3u8", "s", "Sport", used)
+        val c = M3uParser.stableItemKey("http://other:pw@cdn.example/hls/sport.m3u8", "s", "Sport", HashSet())
+        assertEquals(a, c)
+        assertEquals("${a}_2", b)
     }
 }

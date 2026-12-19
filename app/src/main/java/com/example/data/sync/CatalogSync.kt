@@ -63,6 +63,7 @@ object CatalogSync {
                     extraEpgUrl = prefsRepo.extraEpgUrl.first(),
                     includeIsraeliEpg = prefsRepo.autoIsraeliEpg.first(),
                     liveOnly = prefsRepo.liveOnlyMode.first(),
+                    providerEpgOffsetMinutes = prefsRepo.epgTimeOffsetMinutes.first(),
                     onProgress = onProgress
                 )
             }
