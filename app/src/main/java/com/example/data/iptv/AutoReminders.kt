@@ -4,6 +4,7 @@ import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
+import com.example.data.local.ScheduledReminderRecord
 import java.util.Locale
 
 /**
@@ -101,6 +102,38 @@ object AutoReminders {
             .take(max)
             .map { it.first }
             .sortedBy { it.startMs }
+    }
+
+    /** Sets and cancels the alarms; the ViewModel gets the real one, tests a fake. */
+    interface Alarms {
+        fun canNotify(): Boolean
+        fun schedule(candidate: Candidate): Boolean
+        fun cancel(key: String)
+
+        object None : Alarms {
+            override fun canNotify() = false
+            override fun schedule(candidate: Candidate) = false
+            override fun cancel(key: String) = Unit
+        }
+    }
+
+    /**
+     * Auto reminders whose programme or match moved (kickoff changed, guide offset changed): same
+     * stream and title, another start time. Their old alarm must go, or it rings at the old time.
+     */
+    fun superseded(
+        candidates: List<Candidate>,
+        existing: List<ScheduledReminderRecord>,
+        autoSet: Set<String>
+    ): List<String> {
+        val byStreamAndTitle = candidates.groupBy { it.streamId to it.title }
+        return existing
+            .filter { it.key in autoSet }
+            .filter { r ->
+                val moved = byStreamAndTitle[r.streamId to r.programTitle] ?: return@filter false
+                moved.none { it.startMs == r.startTimeMs }
+            }
+            .map { it.key }
     }
 
     /** Candidates not set before by the app and not already scheduled by the viewer. */

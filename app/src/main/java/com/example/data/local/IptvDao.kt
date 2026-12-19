@@ -68,16 +68,21 @@ interface IptvDao {
         rowLimit: Int
     ): Flow<List<CachedEpgEntity>>
 
-    /** One-off read of the guide around a past moment (a match's kickoff), outside the live window. */
+    /** One-off read of some channels' guide around a past moment (a match's kickoff). */
     @Query(
         """
         SELECT * FROM cached_epg
-        WHERE playlistId = :playlistId AND endTimeMs >= :startMs AND startTimeMs <= :endMs
+        WHERE playlistId = :playlistId AND channelEpgId IN (:channelKeys)
+          AND endTimeMs >= :startMs AND startTimeMs <= :endMs
         ORDER BY startTimeMs ASC
-        LIMIT :rowLimit
         """
     )
-    suspend fun epgInRange(playlistId: String, startMs: Long, endMs: Long, rowLimit: Int): List<CachedEpgEntity>
+    suspend fun epgForChannelsInRange(
+        playlistId: String,
+        channelKeys: List<String>,
+        startMs: Long,
+        endMs: Long
+    ): List<CachedEpgEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEpgPrograms(programs: List<CachedEpgEntity>)

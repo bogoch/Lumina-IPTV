@@ -61,9 +61,19 @@ class IptvCatalogRepository(
     fun observeSeriesCategories(playlistId: String): Flow<List<String>> =
         dao.observeSeriesCategories(playlistId)
 
-    /** Guide programmes between [startMs] and [endMs] (e.g. around a past kickoff). */
-    suspend fun epgInRange(playlistId: String, startMs: Long, endMs: Long): List<CachedEpgEntity> =
-        dao.epgInRange(playlistId, startMs, endMs, memoryBudget.epgWindowRowLimit)
+    /**
+     * Guide programmes of [channelKeys] (stream or guide ids) between [startMs] and [endMs], e.g.
+     * around a past kickoff. Asked in chunks: SQLite takes at most 999 values in one query.
+     */
+    suspend fun epgForChannelsInRange(
+        playlistId: String,
+        channelKeys: Collection<String>,
+        startMs: Long,
+        endMs: Long
+    ): List<CachedEpgEntity> =
+        channelKeys.filter { it.isNotBlank() }.distinct().chunked(500).flatMap { chunk ->
+            dao.epgForChannelsInRange(playlistId, chunk, startMs, endMs)
+        }
 
     fun observeEpgWindow(
         playlistId: String,

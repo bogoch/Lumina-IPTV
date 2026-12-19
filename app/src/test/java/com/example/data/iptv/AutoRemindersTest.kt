@@ -60,6 +60,16 @@ class AutoRemindersTest {
     }
 
     @Test
+    fun supersededFindsAutoReminderWhoseStartMoved() {
+        val old = com.example.data.local.ScheduledReminderRecord("fix_1::${now + hour}", "fix_1", "ליגה", "A - B", now + hour)
+        val manual = com.example.data.local.ScheduledReminderRecord("fix_2::${now + hour}", "fix_2", "ליגה", "C - D", now + hour)
+        val moved = AutoReminders.Candidate("fix_1", "ליגה", "A - B", now + 2 * hour)
+        val manualMoved = AutoReminders.Candidate("fix_2", "ליגה", "C - D", now + 2 * hour)
+        val result = AutoReminders.superseded(listOf(moved, manualMoved), listOf(old, manual), autoSet = setOf(old.key))
+        assertEquals(listOf(old.key), result)
+    }
+
+    @Test
     fun newOnlySkipsSeenAndScheduled() {
         val a = AutoReminders.Candidate("x", "c", "t", now + hour)
         val b = AutoReminders.Candidate("y", "c", "t", now + hour)
@@ -67,5 +77,16 @@ class AutoRemindersTest {
         val result = AutoReminders.newOnly(listOf(a, b, c), seen = setOf(a.key), scheduled = setOf(b.key))
         assertEquals(listOf(c), result)
         assertTrue(c.key.endsWith("::${now + hour}"))
+    }
+}
+
+class M3uKeyMigrationTest {
+    @Test
+    fun mapsOnlyLegacyKeysWhoseLinkIsStillListed() {
+        val plan = M3uKeyMigration.plan(
+            saved = listOf("m3u_3" to "http://h/live/u/p/9.ts", "m3u_4" to "http://gone", "m3u_s9" to "http://h/live/u/p/9.ts"),
+            newKeyByUrl = mapOf("http://h/live/u/p/9.ts" to "m3u_s9")
+        )
+        assertEquals(mapOf("m3u_3" to "m3u_s9"), plan)
     }
 }

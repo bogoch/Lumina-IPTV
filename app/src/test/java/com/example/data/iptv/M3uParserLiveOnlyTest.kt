@@ -60,4 +60,17 @@ class M3uParserLiveOnlyTest {
         assertEquals(a, c)
         assertEquals("${a}_2", b)
     }
+
+    @Test
+    fun `live and movie with the same id and generic trailing numbers get different keys`() {
+        val used = HashSet<String>()
+        val live = M3uParser.stableItemKey("http://h/live/u/p/500.ts", "", "A", used)
+        val movie = M3uParser.stableItemKey("http://h/movie/u/p/500.mp4", "", "B", used)
+        val ch5 = M3uParser.stableItemKey("http://cdn/ch5/1080.m3u8", "", "C", used)
+        val ch6 = M3uParser.stableItemKey("http://cdn/ch6/1080.m3u8", "", "D", used)
+        assertEquals("m3u_s500", live)
+        assertEquals("m3u_v500", movie)
+        assertEquals(false, ch5 == ch6)
+        assertEquals(false, ch5.endsWith("_2") || ch6.endsWith("_2"))
+    }
 }

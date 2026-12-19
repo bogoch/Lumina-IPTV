@@ -410,6 +410,26 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[keyEpgTimeOffsetMin] = offsetMin.coerceIn(-1440, 1440) }
     }
 
+    /**
+     * The guide-time offset the provider guide stored for [playlistId] was downloaded with. 0 for
+     * guides from versions that shifted on screen instead (stored unshifted).
+     */
+    fun epgAppliedOffset(playlistId: String): Flow<Int> = context.luminaDataStore.data.map { prefs ->
+        prefs[intPreferencesKey("epg_applied_offset_$playlistId")] ?: 0
+    }
+
+    suspend fun setEpgAppliedOffset(playlistId: String, offsetMin: Int) {
+        context.luminaDataStore.edit { it[intPreferencesKey("epg_applied_offset_$playlistId")] = offsetMin }
+    }
+
+    /** Spoiler mode is on only for a "from kickoff" replay (turned off again afterwards). */
+    suspend fun isAntiSpoilerTemporary(): Boolean =
+        context.luminaDataStore.data.first()[booleanPreferencesKey("anti_spoiler_temporary")] == true
+
+    suspend fun setAntiSpoilerTemporary(value: Boolean) {
+        context.luminaDataStore.edit { it[booleanPreferencesKey("anti_spoiler_temporary")] = value }
+    }
+
     /** Auto reminders for the followed teams' matches (on by default). */
     val autoRemindFollowedTeams: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
         prefs[booleanPreferencesKey("auto_remind_followed_teams")] ?: true

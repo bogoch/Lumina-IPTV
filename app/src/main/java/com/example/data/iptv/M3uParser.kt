@@ -194,26 +194,35 @@ class M3uParser(
     }
 
     companion object {
-        private val XTREAM_PATH = Regex("""/(?:live|movie|series)/[^/]+/[^/]+/(\d+)(?:\.[a-z0-9]+)?$""", RegexOption.IGNORE_CASE)
-        private val TRAILING_ID = Regex("""/(\d{2,})(?:\.[a-z0-9]+)?$""", RegexOption.IGNORE_CASE)
+        private val XTREAM_PATH = Regex("""/(live|movie|series)/[^/]+/[^/]+/(\d+)(?:\.[a-z0-9]+)?$""", RegexOption.IGNORE_CASE)
+
+        /** Keys from before stable keys ("m3u_<position in list>"), moved over once (M3uKeyMigration). */
+        val LEGACY_KEY = Regex("""^m3u_\d+$""")
 
         /**
          * A key that stays the same when the provider adds, removes or reorders entries, so
          * favourites, reminders and remembered quality keep pointing at the same channel:
-         * - the stream id inside an Xtream-style link ("/live/user/pass/1234.ts" -> "m3u_s1234");
-         * - else a hash of the link with its user name and password removed, plus the guide id and
-         *   name (so the same link listed twice still gets two keys).
+         * - the stream id inside an Xtream-style link, with its type, since a live channel and a
+         *   movie can share an id ("/live/user/pass/1234.ts" -> "m3u_s1234", movie "m3u_v1234",
+         *   series "m3u_r1234");
+         * - else a hash of the whole link with its user name and password removed (a bare number at
+         *   the end, like "/ch5/1080.m3u8", is not an id). The same link listed twice gets "_2".
          */
         fun stableItemKey(url: String, tvgId: String, name: String, used: MutableSet<String>): String {
             val path = url.substringBefore('?')
-            val base = XTREAM_PATH.find(path)?.groupValues?.get(1)?.let { "m3u_s$it" }
-                ?: run {
-                    val noLogin = path
-                        .replace(Regex("""^([a-z]+://)[^/@]*@""", RegexOption.IGNORE_CASE), "$1")
-                        .replace(Regex("""/(live|movie|series)/[^/]+/[^/]+/""", RegexOption.IGNORE_CASE), "/$1/")
-                    val id = TRAILING_ID.find(noLogin)?.groupValues?.get(1)
-                    if (id != null) "m3u_s$id" else "m3u_h" + Integer.toHexString("$noLogin|$tvgId|$name".hashCode())
+            val base = XTREAM_PATH.find(path)?.let { m ->
+                val prefix = when (m.groupValues[1].lowercase()) {
+                    "movie" -> "m3u_v"
+                    "series" -> "m3u_r"
+                    else -> "m3u_s"
                 }
+                prefix + m.groupValues[2]
+            } ?: run {
+                val noLogin = path
+                    .replace(Regex("""^([a-z]+://)[^/@]*@""", RegexOption.IGNORE_CASE), "$1")
+                    .replace(Regex("""/(live|movie|series)/[^/]+/[^/]+/""", RegexOption.IGNORE_CASE), "/$1/")
+                "m3u_h" + Integer.toHexString(noLogin.hashCode())
+            }
             var key = base
             var n = 2
             while (!used.add(key)) key = "${base}_${n++}"
