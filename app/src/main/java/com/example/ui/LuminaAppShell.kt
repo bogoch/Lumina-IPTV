@@ -873,6 +873,12 @@ fun LuminaAuthenticatedRoot(
 
             // Reminders: a notification tap opens its channel; an alarm while the app is open shows
             // a card, and at the start time switches to the channel after a short countdown.
+            val watchNextKey by com.example.data.tv.WatchNextEvents.resumeKey.collectAsStateWithLifecycle()
+            LaunchedEffect(watchNextKey) {
+                val key = watchNextKey ?: return@LaunchedEffect
+                com.example.data.tv.WatchNextEvents.consume()
+                luminaViewModel.resumeHistoryItemByKey(key)
+            }
             val reminderLaunchTarget by ReminderEvents.launchTarget.collectAsStateWithLifecycle()
             LaunchedEffect(reminderLaunchTarget) {
                 if (reminderLaunchTarget != null) {

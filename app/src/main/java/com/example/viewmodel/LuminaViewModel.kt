@@ -13,6 +13,9 @@ import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.PlaylistType
 import com.example.data.cloud.WatchProgress
 import com.example.data.cloud.RemoteCommands
+import com.example.data.tv.AndroidWatchNextPublisher
+import com.example.data.tv.WatchNextItem
+import com.example.data.tv.WatchNextPublisher
 import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
@@ -180,6 +183,8 @@ class LuminaViewModel(
     private val prefsRepo: PreferencesRepository,
     /** Sets and cancels alarms for auto reminders. */
     private val reminderAlarms: AutoReminders.Alarms = AutoReminders.Alarms.None,
+    /** Android TV home screen "continue watching" row. */
+    private val watchNext: WatchNextPublisher = WatchNextPublisher.None,
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -223,7 +228,8 @@ class LuminaViewModel(
                     )
                 override fun cancel(key: String) = MatchReminderManager.cancelReminder(appCtx, key)
             }
-            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms) { interval, wifiOnly, lastSyncMs ->
+            val watchNext = AndroidWatchNextPublisher.createIfTv(appCtx)
+            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
         }
@@ -2581,12 +2587,46 @@ class LuminaViewModel(
                 episodeNumber = request.episodeNumber.toLong()
             )
             cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+            if (request.contentType != MediaContentType.LIVE) {
+                withContext(Dispatchers.IO) {
+                    if (ContinueWatching.isShown(progress)) {
+                        watchNext.publish(
+                            WatchNextItem(
+                                itemKey = progress.itemKey,
+                                isEpisode = request.contentType == MediaContentType.EPISODE,
+                                title = progress.title,
+                                subtitle = progress.subtitle,
+                                posterUrl = progress.posterUrl,
+                                positionMs = progress.positionMs,
+                                durationMs = progress.durationMs
+                            )
+                        )
+                    } else {
+                        watchNext.remove(progress.itemKey)
+                    }
+                }
+            }
         }
     }
 
     fun removeFromWatchHistory(item: WatchProgress) {
         safeScope.launch {
             cloudRepo.deleteWatchHistoryItem(currentUserId, item.id)
+            withContext(Dispatchers.IO) { watchNext.remove(item.itemKey) }
+        }
+    }
+
+    /** A TV launcher card: resume that movie or episode once the history has loaded. */
+    fun resumeHistoryItemByKey(itemKey: String) {
+        safeScope.launch {
+            val item = withTimeoutOrNull(CATALOG_WAIT_MS) {
+                watchHistory.first { list -> list.any { it.itemKey == itemKey } }
+            }?.firstOrNull { it.itemKey == itemKey }
+            if (item == null) {
+                _statusBanner.value = "הפריט כבר לא נמצא בהמשך צפייה."
+                return@launch
+            }
+            resumeWatchProgress(item)
         }
     }
 

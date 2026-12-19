@@ -95,6 +95,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleReminderIntent(intent: Intent?) {
+        // A card in the TV launcher's "continue watching" row (Watch Next).
+        com.example.data.tv.WatchNextEvents.itemKeyFrom(intent)?.let { key ->
+            com.example.data.tv.WatchNextEvents.post(key)
+            intent?.action = Intent.ACTION_MAIN
+            return
+        }
         val reminder = MatchReminderReceiver.reminderFromLaunchIntent(
             intent,
             MatchReminderReceiver.launchToken(this)
