@@ -127,6 +127,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
@@ -271,6 +272,8 @@ fun LuminaPlayerScreen(
     var showTracksDialog by remember { mutableStateOf(false) }
     var showAudioSyncDialog by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var showCastPicker by remember { mutableStateOf(false) }
+    val castAvailable by com.example.data.cast.Chromecast.available.collectAsStateWithLifecycle()
     var isAudioOnlyMode by remember { mutableStateOf(false) }
     var audioDelayMs by remember { mutableIntStateOf(0) }
     var channelDigitBuffer by remember { mutableStateOf("") }
@@ -2429,6 +2432,23 @@ fun LuminaPlayerScreen(
             }
         }
 
+        if (showCastPicker) {
+            run {
+                CastPickerDialog(
+                    media = com.example.data.cast.CastMedia(
+                        url = request.streamUrl,
+                        title = request.title,
+                        subtitle = request.subtitle,
+                        posterUrl = request.posterUrl,
+                        isLive = isTrueLive,
+                        positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    ),
+                    onCastStarted = { exoPlayer.pause() },
+                    onDismiss = { showCastPicker = false }
+                )
+            }
+        }
+
         // PLAYER MORE OPTIONS SHEET (Portrait-safe clean menu)
         if (showMoreMenu) {
             PlayerMoreOptionsDialog(
@@ -2456,6 +2476,12 @@ fun LuminaPlayerScreen(
                 onCycleAspectRatio = { onChangeAspectRatio(aspectRatioMode.next()) },
                 onStartOver = onStartOverCurrentProgram,
                 onSendToTv = { onSendToTv(exoPlayer.currentPosition.coerceAtLeast(0L)) },
+                onCast = if (castAvailable) ({
+                    if (com.example.data.cast.CastLinks.isCastable(request.streamUrl)) showCastPicker = true
+                    else android.widget.Toast.makeText(
+                        context, "את השידור הזה אי אפשר להעביר ל־Chromecast.", android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }) else null,
                 onOpenCatchup = onOpenCatchupArchive,
                 onOpenMultiView = onOpenMultiView,
                 onOpenBackupStreams = { showBackupDialog = true },

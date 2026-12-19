@@ -23,3 +23,6 @@
 
 # Google ID token credential is created reflectively from the sign-in response bundle.
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# Chromecast: the options provider is created by name from the manifest.
+-keep class com.example.data.cast.CastOptionsProvider { *; }

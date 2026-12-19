@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
@@ -137,6 +138,7 @@ fun PlayerMoreOptionsDialog(
     onEnterPiP: () -> Unit,
     onOpenExternalPlayer: () -> Unit,
     onSendToTv: (() -> Unit)? = null,
+    onCast: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     PlayerInlineDialog(onDismiss = onDismiss, maxWidth = 520.dp) {
@@ -286,6 +288,14 @@ fun PlayerMoreOptionsDialog(
                             label = "נעילת מסך",
                             modifier = tileMod,
                             onClick = { onDismiss(); onLockScreen() }
+                        )
+                    }
+                    if (!isTv && onCast != null) {
+                        MoreOptionTile(
+                            icon = Icons.Filled.Cast,
+                            label = "Chromecast",
+                            modifier = tileMod,
+                            onClick = { onDismiss(); onCast() }
                         )
                     }
                     if (!isTv && onSendToTv != null) {

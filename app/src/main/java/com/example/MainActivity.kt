@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
 
         val isHardwareTv = detectAndroidTv(this)
         isHardwareTvDevice = isHardwareTv
+        // Chromecast from the phone (not on a TV, and only where Google Play services exist).
+        if (!isHardwareTv) com.example.data.cast.Chromecast.init(this)
 
         setContent {
             LuminaTheme {
