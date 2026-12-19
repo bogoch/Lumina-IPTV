@@ -20,6 +20,8 @@ import com.example.data.tv.WatchNextPublisher
 import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
+import com.example.data.football.awayNameHe
+import com.example.data.football.homeNameHe
 import com.example.data.football.FootballMatchDetails
 import com.example.data.football.HighlightlyUsage
 import com.example.data.cloud.HighlightlyKeySync
