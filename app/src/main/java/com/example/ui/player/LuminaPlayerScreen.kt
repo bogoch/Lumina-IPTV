@@ -1,5 +1,14 @@
 package com.example.ui.player
 
+import com.example.ui.theme.EaseDrawer
+import com.example.ui.theme.EaseOutStrong
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.EnterTransition
 import com.example.data.football.awayNameHe
 import com.example.data.football.homeNameHe
 import com.example.ui.components.Bidi
@@ -1214,8 +1223,8 @@ fun LuminaPlayerScreen(
         // Subtle Auto-Reconnect Glass Pill
         AnimatedVisibility(
             visible = isReconnecting && errorText == null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
@@ -1288,8 +1297,8 @@ fun LuminaPlayerScreen(
         }
         AnimatedVisibility(
             visible = failoverNotice != null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
@@ -1468,8 +1477,8 @@ fun LuminaPlayerScreen(
         // TV Numeric Channel Keypad OSD (e.g. "12" + channel name preview)
         AnimatedVisibility(
             visible = channelDigitBuffer.isNotEmpty() && isTrueLive && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = EnterTransition.None,
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .safeDrawingPadding()
@@ -1504,8 +1513,8 @@ fun LuminaPlayerScreen(
         // Smart Live Goal Alert Banner (only for OTHER parallel matches; active match is auto-silenced!)
         AnimatedVisibility(
             visible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
@@ -1714,8 +1723,8 @@ fun LuminaPlayerScreen(
         // Screen Lock Floating Unlock Pill
         AnimatedVisibility(
             visible = isLocked && showUnlockButton && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .safeDrawingPadding()
@@ -1760,8 +1769,8 @@ fun LuminaPlayerScreen(
         // Auto-Hiding Cinema Glass HUD (completely hidden in PiP or Audio-Only Mode)
         AnimatedVisibility(
             visible = isHudVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(140, easing = EaseOutStrong)),
+            exit = fadeOut(tween(220, easing = EaseOutStrong)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -2350,14 +2359,17 @@ fun LuminaPlayerScreen(
         }
 
         // NEXT-EPISODE AUTO-PLAY OVERLAY CARD
+        val nextCardLift = animateDpAsState(if (showControls) 88.dp else 0.dp, tween(200, easing = EaseOutStrong), label = "nextCardLift")
         AnimatedVisibility(
             visible = showNextEpisodeCard && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(200, easing = EaseOutStrong)),
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .safeDrawingPadding()
-                .padding(end = 20.dp, bottom = if (showControls) 112.dp else 24.dp)
+                .padding(end = 20.dp, bottom = 24.dp)
+                // Lift above the controls smoothly instead of snapping 88dp; read at placement only.
+                .offset { IntOffset(0, -nextCardLift.value.roundToPx()) }
         ) {
             request.nextEpisode?.let { nextInfo ->
                 NextEpisodeCountdownCard(
@@ -2372,8 +2384,8 @@ fun LuminaPlayerScreen(
         // SMART QUICK-ZAP CHANNEL DRAWER OVERLAY
         AnimatedVisibility(
             visible = showChannelDrawer && isTrueLive && !isLocked && !isInPipMode,
-            enter = slideInHorizontally(initialOffsetX = { if (isRtl) -it else it }) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { if (isRtl) -it else it }) + fadeOut(),
+            enter = slideInHorizontally(tween(260, easing = EaseDrawer)) { if (isRtl) -it else it } + fadeIn(tween(160)),
+            exit = slideOutHorizontally(tween(200, easing = EaseOutStrong)) { if (isRtl) -it else it } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
             SmartQuickZapDrawer(
@@ -2396,8 +2408,8 @@ fun LuminaPlayerScreen(
         // LIVE MATCH STATS, EVENTS, LINEUPS & PARALLEL MATCHES DRAWER
         AnimatedVisibility(
             visible = showMatchStatsDrawer && isTrueLive && !isLocked && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = if (isPortraitLayout) slideInVertically(tween(260, easing = EaseDrawer)) { it } + fadeIn(tween(160)) else slideInHorizontally(tween(260, easing = EaseDrawer)) { if (isRtl) -it else it } + fadeIn(tween(160)),
+            exit = if (isPortraitLayout) slideOutVertically(tween(200, easing = EaseOutStrong)) { it } + fadeOut(tween(160)) else slideOutHorizontally(tween(200, easing = EaseOutStrong)) { if (isRtl) -it else it } + fadeOut(tween(160)),
             modifier = Modifier.align(if (isPortraitLayout) Alignment.BottomCenter else Alignment.CenterEnd)
         ) {
             PlayerMatchStatsDrawer(

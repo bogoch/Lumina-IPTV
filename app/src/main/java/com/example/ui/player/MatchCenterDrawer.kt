@@ -1,5 +1,9 @@
 package com.example.ui.player
 
+import com.example.ui.theme.EaseOutStrong
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -252,11 +256,28 @@ fun PlayerMatchStatsDrawer(
     val paneFocusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    // Quick presses add up: each press adds a step to what is still left to scroll, instead of
+    // cancelling the running animation and losing the rest of its distance.
+    val pendingScroll = remember { floatArrayOf(0f) }
+    val scrollJob = remember { arrayOfNulls<Job>(1) }
     fun scrollPane(down: Boolean): Boolean {
         val canScroll = if (down) listState.canScrollForward else listState.canScrollBackward
         if (!canScroll) return false
         val step = listState.layoutInfo.viewportSize.height * 0.6f
-        scope.launch { listState.animateScrollBy(if (down) step else -step) }
+        pendingScroll[0] += if (down) step else -step
+        scrollJob[0]?.cancel()
+        scrollJob[0] = scope.launch {
+            listState.scroll {
+                val total = pendingScroll[0]
+                var prev = 0f
+                animate(0f, total, animationSpec = tween(180, easing = EaseOutStrong)) { v, _ ->
+                    val consumed = scrollBy(v - prev)
+                    pendingScroll[0] -= consumed
+                    prev = v
+                }
+            }
+            pendingScroll[0] = 0f
+        }
         return true
     }
 

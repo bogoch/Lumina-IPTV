@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import com.example.ui.theme.EaseOutStrong
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
@@ -1187,7 +1191,14 @@ fun SyncProgressBanner(
     syncProgress: SyncProgress,
     modifier: Modifier = Modifier
 ) {
-    AnimatedVisibility(visible = syncProgress.isSyncing, modifier = modifier) {
+    // Fade only: animating the height pushed the whole home screen down frame by frame
+    // exactly while the catalog parse was using the CPU.
+    AnimatedVisibility(
+        visible = syncProgress.isSyncing,
+        modifier = modifier,
+        enter = fadeIn(tween(150, easing = EaseOutStrong)),
+        exit = fadeOut(tween(150))
+    ) {
         Surface(
             color = ObsidianSurfaceElevated,
             shape = RoundedCornerShape(14.dp),

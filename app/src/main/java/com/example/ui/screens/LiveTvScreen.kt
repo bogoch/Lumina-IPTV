@@ -671,7 +671,9 @@ private fun LiveToolbarAction(
         ) {
             Icon(imageVector = icon, contentDescription = label, tint = tint)
         }
-        androidx.compose.animation.AnimatedVisibility(visible = focused) {
+        // No width animation: it re-laid out the row every frame and slid the neighbouring
+        // buttons sideways while the remote moved focus across them.
+        if (focused) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import com.example.ui.components.heCount
 import com.example.ui.theme.ElectricSapphireBright
 import androidx.activity.compose.BackHandler
@@ -209,7 +211,14 @@ fun EpgGridView(
             end > current + viewportWidthPx - margin -> minOf(start - margin, end - viewportWidthPx + margin)
             else -> return
         }.coerceIn(0f, maxScrollPx)
-        scope.launch { scrollOffset.animateTo(target, animationSpec = tween(durationMillis = 200)) }
+        // A spring keeps its speed when redirected, so holding Right/Left glides instead of
+        // restarting a slow-start tween on every step.
+        scope.launch {
+            scrollOffset.animateTo(
+                target,
+                animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.5f)
+            )
+        }
     }
 
     val timelineDragState = rememberDraggableState { delta ->

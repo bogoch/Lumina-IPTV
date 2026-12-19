@@ -1,5 +1,9 @@
 package com.example.ui
 
+import com.example.ui.theme.EaseOutStrong
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -447,7 +451,21 @@ fun LuminaAuthenticatedRoot(
                                 )
                             }
 
-                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            // Phone only: the new tab fades in over 150ms (one screen composed, no
+                            // crossfade). TV keeps the hard cut: it's a remote action done all day.
+                            val tabAlpha = remember { Animatable(1f) }
+                            LaunchedEffect(currentTab) {
+                                if (!useSideRail) {
+                                    tabAlpha.snapTo(0f)
+                                    tabAlpha.animateTo(1f, tween(150, easing = EaseOutStrong))
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .graphicsLayer { alpha = tabAlpha.value }
+                            ) {
                                 when (currentTab) {
                                     LuminaTab.HOME -> HomeScreen(
                                         activePlaylist = activePlaylist,
