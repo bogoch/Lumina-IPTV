@@ -135,8 +135,8 @@ fun AuthScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(84.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .border(1.5.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(1.5.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 )
 
                 Column(
@@ -184,7 +184,7 @@ fun AuthScreen(
                 if (errorMessage != null) {
                     Surface(
                         color = LiveCrimson.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -207,7 +207,7 @@ fun AuthScreen(
                         .fillMaxWidth()
                         .height(54.dp)
                         .luminaInteractive(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             tvScale = 1.05f,
                             unfocusedBorderColor = MaterialTheme.colorScheme.primary,
                             onClick = {
@@ -239,15 +239,14 @@ fun AuthScreen(
                     if (isLoading || isCheckingAutoSignIn) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
-                            color = PlatinumText,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.5.dp
                         )
                     } else {
                         Text(
                             text = "התחבר עם Google",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = PlatinumText
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
                 }
@@ -264,7 +263,7 @@ private fun AuthFeatureRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

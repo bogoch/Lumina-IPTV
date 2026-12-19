@@ -92,6 +92,7 @@ import com.example.ui.components.luminaInteractive
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
@@ -272,12 +273,13 @@ fun EpgGridView(
             }
             item(key = "epg_filter_live_now") {
                 val liveLabel = if (liveChannelsFiltered.isNotEmpty()) {
-                    "🔴 שידורים ישירים (${liveChannelsFiltered.size})"
+                    "שידורים ישירים · ${liveChannelsFiltered.size}"
                 } else {
-                    "🔴 שידורים ישירים"
+                    "שידורים ישירים"
                 }
                 LuminaFilterPill(
                     label = liveLabel,
+                    liveDot = true,
                     selected = liveBroadcastsOnly,
                     onClick = { liveBroadcastsOnly = !liveBroadcastsOnly },
                     testTag = "epg_filter_live_broadcasts"
@@ -386,7 +388,7 @@ fun EpgGridView(
                     Box(
                         modifier = Modifier
                             .size(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(LiveCrimson)
                     )
                     Text(
@@ -492,9 +494,9 @@ fun EpgGridView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(rowHeight)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(ObsidianSurface)
-                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp)),
+                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Sticky Channel Info Cell (tap opens full-day schedule, long-press opens Quick Menu!)
@@ -517,7 +519,7 @@ fun EpgGridView(
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurface)
                                 .clickable { onPlayChannel(channel) },
                             contentAlignment = Alignment.Center
@@ -558,7 +560,7 @@ fun EpgGridView(
                             ) {
                                 Surface(
                                     color = ElectricSapphire.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(5.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.clickable { onOpenChannelSchedule(channel) }
                                 ) {
                                     Text(
@@ -572,7 +574,7 @@ fun EpgGridView(
                                 if (channel.tvArchive) {
                                     Surface(
                                         color = CinemaGold.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(5.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         modifier = Modifier.clickable { onOpenArchive(channel) }
                                     ) {
                                         Text(
@@ -619,7 +621,7 @@ fun EpgGridView(
                                             .fillMaxHeight()
                                             .padding(4.dp)
                                             .luminaInteractive(
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = RoundedCornerShape(10.dp),
                                                 tvScale = 1f,
                                                 onFocused = { revealOnTimeline((nowOffsetDp - 12.dp).coerceAtLeast(0.dp), 260.dp) },
                                                 onClick = { onPlayChannel(channel) }
@@ -663,7 +665,7 @@ fun EpgGridView(
                                                 .fillMaxHeight()
                                                 .padding(horizontal = 2.dp, vertical = 4.dp)
                                                 .luminaInteractive(
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    shape = RoundedCornerShape(10.dp),
                                                     tvScale = 1f,
                                                     onFocused = { revealOnTimeline(offsetX, blockW) },
                                                     onClick = {
@@ -691,7 +693,7 @@ fun EpgGridView(
                                                         isCatchupAvailable -> CinemaGold.copy(alpha = 0.45f)
                                                         else -> ObsidianGlassBorder
                                                     },
-                                                    shape = RoundedCornerShape(8.dp)
+                                                    shape = RoundedCornerShape(10.dp)
                                                 )
                                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                                         ) {
@@ -724,19 +726,19 @@ fun EpgGridView(
                                                         if (isNow) {
                                                             Surface(
                                                                 color = LiveCrimson.copy(alpha = 0.24f),
-                                                                shape = RoundedCornerShape(4.dp)
+                                                                shape = RoundedCornerShape(6.dp)
                                                             ) {
                                                                 Text(
                                                                     text = "משודר",
                                                                     style = MaterialTheme.typography.labelSmall,
-                                                                    color = LiveCrimson,
+                                                                    color = LiveCrimsonText,
                                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                                                 )
                                                             }
                                                         } else if (isCatchupAvailable) {
                                                             Surface(
                                                                 color = CinemaGold.copy(alpha = 0.2f),
-                                                                shape = RoundedCornerShape(4.dp)
+                                                                shape = RoundedCornerShape(6.dp)
                                                             ) {
                                                                 Row(
                                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
@@ -759,7 +761,7 @@ fun EpgGridView(
                                                         } else if (isReminded) {
                                                             Surface(
                                                                 color = CinemaGold.copy(alpha = 0.22f),
-                                                                shape = RoundedCornerShape(4.dp)
+                                                                shape = RoundedCornerShape(6.dp)
                                                             ) {
                                                                 Row(
                                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
@@ -870,13 +872,13 @@ fun ChannelScheduleDialog(
     val card: @Composable () -> Unit = {
         Surface(
             color = ObsidianCanvas,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             modifier = Modifier
                 // Taps on the card itself must not reach the scrim behind it (inline mode).
                 .pointerInput(Unit) { detectTapGestures { } }
                 .fillMaxWidth(if (isTv) 0.72f else 0.94f)
                 .heightIn(max = if (isTv) 620.dp else 660.dp)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 .testTag("channel_schedule_dialog")
         ) {
             Column(
@@ -894,9 +896,9 @@ fun ChannelScheduleDialog(
                     Box(
                         modifier = Modifier
                             .size(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(ObsidianSurfaceElevated)
-                            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp)),
+                            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (channel.logoUrl.isNotBlank()) {
@@ -958,10 +960,10 @@ fun ChannelScheduleDialog(
                             onDismiss()
                             onPlayLive()
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ElectricSapphire,
-                            contentColor = PlatinumText
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -975,7 +977,8 @@ fun ChannelScheduleDialog(
                     }
                     if (liveOnlyList.isNotEmpty()) {
                         LuminaFilterPill(
-                            label = "🔴 ישירים (${liveOnlyList.size})",
+                            label = "ישירים · ${liveOnlyList.size}",
+                            liveDot = true,
                             selected = filterLiveOnly,
                             onClick = { filterLiveOnly = !filterLiveOnly },
                             testTag = "schedule_filter_live_only"
@@ -1091,7 +1094,7 @@ fun ChannelScheduleDialog(
                                     if (canCatchup) {
                                         Surface(
                                             color = CinemaGold.copy(alpha = 0.18f),
-                                            shape = RoundedCornerShape(8.dp)
+                                            shape = RoundedCornerShape(10.dp)
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1114,7 +1117,7 @@ fun ChannelScheduleDialog(
                                     } else if (isFuture) {
                                         Surface(
                                             color = if (isReminded) CinemaGold.copy(alpha = 0.22f) else ObsidianSurface,
-                                            shape = RoundedCornerShape(8.dp)
+                                            shape = RoundedCornerShape(10.dp)
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1148,7 +1151,7 @@ fun ChannelScheduleDialog(
                                     Text(
                                         text = "● יוקלט (לחיצה ארוכה לביטול)",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = LiveCrimson
+                                        color = LiveCrimsonText
                                     )
                                 } else if (canRecord && isFuture && prog === sortedPrograms.firstOrNull { it.startTimeMs > nowMs }) {
                                     Text(

@@ -163,7 +163,7 @@ internal fun ShotMapBlock(shots: List<MatchShot>, palette: TeamPalette, homeName
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.45f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(PitchDark)
         ) {
             Canvas(Modifier.fillMaxWidth().fillMaxHeight()) {
@@ -300,7 +300,7 @@ private fun HeadToHeadSummary(h2h: HeadToHead, fixture: FootballFixture, palette
             Modifier
                 .fillMaxWidth()
                 .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
+                .clip(RoundedCornerShape(2.dp))
         ) {
             if (h2h.homeWins > 0) Box(Modifier.fillMaxHeight().weight(h2h.homeWins.toFloat() / total).background(palette.home))
             if (h2h.draws > 0) Box(Modifier.fillMaxHeight().weight(h2h.draws.toFloat() / total).background(SlateMutedText.copy(alpha = 0.5f)))
@@ -377,7 +377,7 @@ private fun StandingsRow(row: StandingRow, highlight: Color?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(highlight?.copy(alpha = 0.14f) ?: Color.Transparent)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.formatRating
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -79,6 +80,7 @@ import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SimpleEmptyState
 import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.ObsidianSurfaceHighest
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
@@ -656,18 +658,17 @@ private fun MovieDetailContent(
                         }
                     }
 
-                    val watchedEmerald = Color(0xFF10B981)
                     Box(
                         modifier = Modifier
                             .testTag("movie_detail_watched_button")
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
                                 tvScale = 1.06f,
-                                unfocusedBorderColor = if (isWatched) watchedEmerald else ObsidianGlassBorder,
+                                unfocusedBorderColor = ObsidianGlassBorder,
                                 onClick = onToggleWatched
                             )
                             .background(
-                                if (isWatched) watchedEmerald.copy(alpha = 0.16f) else ObsidianSurfaceElevated
+                                if (isWatched) ObsidianSurfaceHighest else ObsidianSurfaceElevated
                             )
                             .padding(horizontal = 14.dp, vertical = 13.dp)
                     ) {
@@ -678,13 +679,13 @@ private fun MovieDetailContent(
                             Icon(
                                 imageVector = if (isWatched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
                                 contentDescription = if (isWatched) "נצפה" else "סמן כנצפה",
-                                tint = if (isWatched) watchedEmerald else PlatinumText,
+                                tint = PlatinumText,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = if (isWatched) "נצפה" else "סמן כנצפה",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (isWatched) watchedEmerald else PlatinumText
+                                color = PlatinumText
                             )
                         }
                     }
@@ -914,7 +915,7 @@ private fun EpisodeCardRow(
         modifier = modifier
             .fillMaxWidth()
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.03f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onClick = onClick
@@ -996,7 +997,6 @@ private fun EpisodeCardRow(
             }
         }
 
-        val watchedEmerald = Color(0xFF10B981)
         IconButton(
             onClick = onToggleWatched,
             modifier = Modifier
@@ -1006,7 +1006,7 @@ private fun EpisodeCardRow(
             Icon(
                 imageVector = if (isWatched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
                 contentDescription = if (isWatched) "נצפה — לחץ לביטול" else "סמן פרק כנצפה",
-                tint = if (isWatched) watchedEmerald else SlateMutedText,
+                tint = if (isWatched) PlatinumText else SlateMutedText,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -1078,10 +1078,11 @@ private fun DetailHeroBackdrop(
                 .padding(horizontal = if (isTv) 40.dp else 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (rating.isNotBlank() && rating != "0") {
+            val ratingText = formatRating(rating)
+            if (ratingText != null) {
                 Surface(
                     color = ObsidianSurfaceElevated.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1095,7 +1096,7 @@ private fun DetailHeroBackdrop(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = rating,
+                            text = ratingText,
                             style = MaterialTheme.typography.labelMedium,
                             color = PlatinumText
                         )
@@ -1113,7 +1114,9 @@ private fun DetailHeroBackdrop(
                 Text(
                     text = metaLine,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SlateMutedText
+                    color = SlateMutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

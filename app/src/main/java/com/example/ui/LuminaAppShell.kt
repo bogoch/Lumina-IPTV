@@ -1118,7 +1118,7 @@ internal fun PhoneTopBrandBar(
             )
             Column {
                 Text(
-                    text = "LUMINA TV",
+                    text = "Lumina TV",
                     style = MaterialTheme.typography.titleMedium,
                     color = PlatinumText
                 )
@@ -1149,7 +1149,7 @@ internal fun PhoneTopBrandBar(
                             Icons.Filled.NotificationsNone
                         },
                         contentDescription = "התזכורות שלי",
-                        tint = if (scheduledRemindersCount > 0) CinemaGold else PlatinumText
+                        tint = PlatinumText
                     )
                     if (scheduledRemindersCount > 0) {
                         Box(
@@ -1261,11 +1261,11 @@ internal fun LuminaSideNavigationRail(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
             )
             if (isTvMode) {
                 Text(
-                    text = "LUMINA TV",
+                    text = "Lumina TV",
                     style = MaterialTheme.typography.titleMedium,
                     color = PlatinumText
                 )

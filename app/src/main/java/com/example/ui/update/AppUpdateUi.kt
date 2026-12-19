@@ -53,6 +53,7 @@ import com.example.ui.components.LocalIsTvMode
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurfaceElevated
@@ -126,11 +127,11 @@ fun AppUpdateDialog(
     ) {
         Surface(
             color = ObsidianCanvas,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             modifier = Modifier
                 .fillMaxWidth(if (isTv) 0.5f else 0.92f)
                 .widthIn(max = 520.dp)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 .testTag("app_update_dialog")
         ) {
             Column(
@@ -211,7 +212,7 @@ fun AppUpdateDialog(
                     is AppUpdateState.Failed -> Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = LiveCrimson
+                        color = LiveCrimsonText
                     )
                     else -> Unit
                 }
@@ -224,7 +225,7 @@ fun AppUpdateDialog(
                     Button(
                         onClick = onUpdate,
                         enabled = !downloading,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricSapphire),
                         modifier = Modifier
                             .weight(1f)
@@ -242,7 +243,7 @@ fun AppUpdateDialog(
                     }
                     OutlinedButton(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -282,7 +283,7 @@ fun AppUpdateSettingsContent() {
         Text(
             text = statusText,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (state is AppUpdateState.Failed) LiveCrimson else SlateMutedText
+            color = if (state is AppUpdateState.Failed) LiveCrimsonText else SlateMutedText
         )
         if (AppUpdateManager.isConfigured) {
             Button(
@@ -291,7 +292,7 @@ fun AppUpdateSettingsContent() {
                     else AppUpdateManager.check(context, userInitiated = true)
                 },
                 enabled = state !is AppUpdateState.Checking,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (hasUpdate) CinemaGold else ElectricSapphire
                 ),

@@ -35,8 +35,8 @@ fun SyncErrorCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(ObsidianSurface, RoundedCornerShape(16.dp))
-            .border(1.dp, LiveCrimson.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .background(ObsidianSurface, RoundedCornerShape(14.dp))
+            .border(1.dp, LiveCrimson.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -59,8 +59,8 @@ fun SyncErrorCard(
             style = MaterialTheme.typography.labelLarge,
             color = PlatinumText,
             modifier = Modifier
-                .luminaInteractive(shape = RoundedCornerShape(12.dp), onClick = onRetry)
-                .background(LiveCrimson.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                .luminaInteractive(shape = RoundedCornerShape(14.dp), onClick = onRetry)
+                .background(LiveCrimson.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         )
     }

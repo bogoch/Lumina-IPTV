@@ -15,6 +15,14 @@ val ElectricSapphireContainer = Color(0xFF1A2D54)
 
 val LiveCrimson = Color(0xFFFF3B5C)
 val LiveCrimsonContainer = Color(0xFF4A1522)
+// Crimson for text on raised surfaces (LiveCrimson itself is ~4:1 there).
+val LiveCrimsonText = Color(0xFFFF6B82)
+// Solid fill behind white text (LIVE badge): 5:1 with PlatinumText.
+val LiveCrimsonStrong = Color(0xFFD01F3C)
+
+// Football only. Nothing else in the app is green.
+val PitchGreen = Color(0xFF2FB37A)
+val PitchGreenContainer = Color(0xFF12301F)
 
 val CinemaGold = Color(0xFFF5B841)
 val CinemaGoldContainer = Color(0xFF3F3014)

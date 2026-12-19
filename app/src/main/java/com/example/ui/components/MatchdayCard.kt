@@ -33,8 +33,10 @@ import coil.compose.AsyncImage
 import com.example.data.football.FootballFixture
 import com.example.data.football.awayNameHe
 import com.example.data.football.homeNameHe
+import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
@@ -68,11 +70,11 @@ fun MatchdayCard(
         Matchday.teamColorArgb(fixture, followedTeams)?.let { Color(it) } ?: CinemaGold
     }
     val live = fixture.isLive || fixture.kickoffMs <= nowMs
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     val statusLine = buildString {
         append(Matchday.countdownText(fixture.kickoffMs, nowMs, fixture.isLive))
         if (fixture.isLive && !antiSpoilerMode && fixture.homeScore.isNotBlank()) {
-            append(" • \u2066${fixture.homeScore}-${fixture.awayScore}\u2069")
+            append(" • ").append(Bidi.pair(fixture.homeScore, fixture.awayScore))
         }
         if (!broadcasterLabel.isNullOrBlank()) append(" • ").append(broadcasterLabel)
         else append(" • ").append(fixture.leagueNameHe)
@@ -83,10 +85,10 @@ fun MatchdayCard(
             .luminaInteractive(
                 shape = shape,
                 tvScale = 1.03f,
-                unfocusedBorderColor = accent.copy(alpha = 0.6f),
+                unfocusedBorderColor = accent.copy(alpha = 0.45f),
                 onClick = onWatch
             )
-            .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.32f), Color.Black.copy(alpha = 0.55f), ObsidianSurface)))
+            .background(ObsidianSurfaceElevated)
             .padding(horizontal = 16.dp, vertical = if (isTv) 12.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -95,13 +97,12 @@ fun MatchdayCard(
             Text(
                 text = "יום משחק",
                 style = MaterialTheme.typography.labelMedium,
-                color = accent,
-                fontWeight = FontWeight.Bold
+                color = accent
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TeamLogo(fixture.homeLogo)
                 Text(
-                    text = "${fixture.homeNameHe} - ${fixture.awayNameHe}",
+                    text = Bidi.pair(fixture.homeNameHe, fixture.awayNameHe),
                     style = MaterialTheme.typography.titleMedium,
                     color = PlatinumText,
                     fontWeight = FontWeight.Bold,
@@ -114,7 +115,7 @@ fun MatchdayCard(
             Text(
                 text = statusLine,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (live) LiveCrimson else SlateMutedText,
+                color = if (live) LiveCrimsonText else SlateMutedText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

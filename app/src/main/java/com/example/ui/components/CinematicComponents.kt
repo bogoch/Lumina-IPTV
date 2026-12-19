@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -79,6 +80,7 @@ import com.example.data.iptv.SyncProgress
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonStrong
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
@@ -128,7 +130,7 @@ fun LiveBadge(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(LiveCrimson)
+            .background(LiveCrimsonStrong)
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -140,7 +142,7 @@ fun LiveBadge(modifier: Modifier = Modifier) {
                 .background(PlatinumText)
         )
         Text(
-            text = "LIVE",
+            text = "חי",
             style = MaterialTheme.typography.labelSmall,
             color = PlatinumText
         )
@@ -184,7 +186,7 @@ fun SectionHeader(
             Box(
                 modifier = Modifier
                     .luminaInteractive(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         tvScale = 1.06f,
                         onClick = onActionClick
                     )
@@ -253,7 +255,9 @@ fun LuminaFilterPill(
     selected: Boolean,
     accentGold: Boolean = false,
     onClick: () -> Unit,
-    testTag: String? = null
+    testTag: String? = null,
+    liveDot: Boolean = false,
+    icon: ImageVector? = null
 ) {
     val bg = when {
         selected && accentGold -> CinemaGold.copy(alpha = 0.22f)
@@ -262,7 +266,7 @@ fun LuminaFilterPill(
     }
     val fg = when {
         selected && accentGold -> CinemaGold
-        selected -> PlatinumText
+        selected -> MaterialTheme.colorScheme.onPrimary
         else -> SlateMutedText
     }
     val border = when {
@@ -286,9 +290,18 @@ fun LuminaFilterPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (accentGold) {
+        if (liveDot) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (selected && !accentGold) MaterialTheme.colorScheme.onPrimary else LiveCrimson)
+            )
+        }
+        val leading = icon ?: if (accentGold) Icons.Filled.Favorite else null
+        if (leading != null) {
             Icon(
-                imageVector = Icons.Filled.Favorite,
+                imageVector = leading,
                 contentDescription = null,
                 tint = fg,
                 modifier = Modifier.size(14.dp)
@@ -298,7 +311,10 @@ fun LuminaFilterPill(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             color = fg,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            // Provider categories can be 60+ characters: never wider than a phone screen.
+            modifier = Modifier.widthIn(max = if (LocalIsTvMode.current) 280.dp else 200.dp)
         )
     }
 }
@@ -327,7 +343,7 @@ fun HeroSpotlightBanner(
         modifier = modifier
             .fillMaxWidth()
             .height(bannerHeight)
-            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
             .background(ObsidianSurface)
     ) {
         if (backdropUrl.isNotBlank()) {
@@ -391,7 +407,7 @@ fun HeroSpotlightBanner(
                     if (badgeText.isNotBlank()) {
                         Surface(
                             color = ObsidianSurfaceElevated.copy(alpha = 0.82f),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder)
                         ) {
                             Text(
@@ -445,13 +461,13 @@ fun HeroSpotlightBanner(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "צפה עכשיו",
-                                tint = PlatinumText
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary
                             )
                             Text(
                                 text = "צפה עכשיו",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = PlatinumText
+                                color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                     }
@@ -787,7 +803,7 @@ fun CompactChannelTile(
         modifier = modifier
             .width(width)
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.07f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onFocused = onFocused,
@@ -872,7 +888,7 @@ fun PosterCard(
     Column(
         modifier = resolvedModifier
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.07f,
                 unfocusedBorderColor = ObsidianGlassBorder.copy(alpha = 0.6f),
                 onFocused = onFocused,
@@ -904,12 +920,13 @@ fun PosterCard(
                 )
             }
 
-            if (rating.isNotBlank() && rating != "0") {
+            val ratingText = formatRating(rating)
+            if (ratingText != null) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(ObsidianCanvas.copy(alpha = 0.82f))
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -922,7 +939,7 @@ fun PosterCard(
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = rating,
+                        text = ratingText,
                         style = MaterialTheme.typography.labelSmall,
                         color = PlatinumText
                     )
@@ -946,23 +963,23 @@ fun PosterCard(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(ObsidianCanvas.copy(alpha = 0.88f))
-                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                        .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(10.dp))
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = "נצפה",
-                        tint = Color(0xFF10B981),
+                        contentDescription = null,
+                        tint = PlatinumText,
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
                         text = "נצפה",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF10B981)
+                        color = PlatinumText
                     )
                 }
             }
@@ -1007,7 +1024,7 @@ fun ContinueWatchingCard(
         modifier = modifier
             .width(width)
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.07f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onFocused = onFocused,
@@ -1086,7 +1103,7 @@ fun ContinueWatchingCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFFB91C1C))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
@@ -1168,7 +1185,7 @@ fun SyncProgressBanner(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                        .clip(RoundedCornerShape(2.dp)),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = ObsidianSurface
                 )
@@ -1191,9 +1208,9 @@ fun EmptyProviderHero(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(ObsidianSurface)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
                 .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1227,7 +1244,7 @@ fun EmptyProviderHero(
                 onClick = onAddProviderClick,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = PlatinumText
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -1276,7 +1293,7 @@ fun SimpleEmptyState(
         if (actionLabel != null && onAction != null) {
             OutlinedButton(
                 onClick = onAction,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Text(actionLabel)
             }

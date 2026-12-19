@@ -138,7 +138,7 @@ fun SearchScreen(
                     focusedTextColor = PlatinumText,
                     unfocusedTextColor = PlatinumText
                 ),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("global_search_input")
@@ -279,7 +279,7 @@ private fun EpgSearchHitCard(
             .fillMaxWidth()
             .testTag("search_epg_hit_${ch.streamId}_${prog.startTimeMs}")
             .luminaInteractive(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 tvScale = 1.02f,
                 unfocusedBorderColor = if (hit.isLiveNow) ElectricSapphire.copy(alpha = 0.65f) else ObsidianGlassBorder,
                 onClick = { if (hit.isLiveNow) onWatchNow() else onOpenSchedule() },
@@ -376,12 +376,12 @@ private fun EpgSearchHitCard(
             if (hit.isLiveNow) {
                 Surface(
                     color = ElectricSapphire,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 42.dp)
                         .luminaInteractive(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             unfocusedBorderColor = ElectricSapphire,
                             onClick = onWatchNow
                         )
@@ -399,12 +399,12 @@ private fun EpgSearchHitCard(
             } else {
                 Surface(
                     color = if (isReminded) CinemaGold.copy(alpha = 0.22f) else ObsidianSurfaceElevated,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 42.dp)
                         .luminaInteractive(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             unfocusedBorderColor = if (isReminded) CinemaGold else ObsidianGlassBorder,
                             onClick = onToggleReminder
                         )
@@ -432,11 +432,11 @@ private fun EpgSearchHitCard(
 
             Surface(
                 color = ObsidianSurfaceElevated,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .heightIn(min = 42.dp)
                     .luminaInteractive(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.5f),
                         onClick = onOpenSchedule
                     )

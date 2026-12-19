@@ -266,7 +266,7 @@ internal fun GestureHudOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
+                            .clip(RoundedCornerShape(2.dp)),
                         color = CinemaGold,
                         trackColor = ObsidianSurfaceElevated
                     )
@@ -302,7 +302,7 @@ internal fun GestureHudOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
+                            .clip(RoundedCornerShape(2.dp)),
                         color = ElectricSapphire,
                         trackColor = ObsidianSurfaceElevated
                     )
@@ -503,7 +503,7 @@ internal fun SmartQuickZapDrawer(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = ElectricSapphire,
                     unfocusedBorderColor = ObsidianGlassBorder,
@@ -578,7 +578,7 @@ internal fun SmartQuickZapDrawer(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurface),
                             contentAlignment = Alignment.Center
                         ) {
@@ -638,9 +638,9 @@ internal fun SleepTimerDialog(
             modifier = Modifier
                 .widthIn(max = 380.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianSurface)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -756,10 +756,10 @@ internal fun NextEpisodeCountdownCard(
             ) {
                 Button(
                     onClick = onPlayNow,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ElectricSapphire,
-                        contentColor = PlatinumText
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -772,7 +772,7 @@ internal fun NextEpisodeCountdownCard(
                 }
                 OutlinedButton(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .height(46.dp)
                         .testTag("next_episode_dismiss")
@@ -799,9 +799,9 @@ internal fun TracksSelectionDialog(
             modifier = Modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianSurface)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -889,7 +889,7 @@ internal fun TrackOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .luminaInteractive(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 unfocusedBorderColor = if (selected) MaterialTheme.colorScheme.primary else ObsidianGlassBorder,
                 onClick = onClick
             )

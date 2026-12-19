@@ -54,7 +54,7 @@ val LocalAutoPipSetter = compositionLocalOf<(Boolean) -> Unit> { {} }
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.luminaInteractive(
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(14.dp),
     tvScale: Float = 1.05f,
     unfocusedBorderColor: Color = Color.Transparent,
     unfocusedBorderWidth: Dp = 1.dp,

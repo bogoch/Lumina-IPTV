@@ -92,9 +92,9 @@ fun CatchupArchiveDialog(
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 580.dp)
                 .fillMaxHeight(0.84f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(ObsidianCanvas)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

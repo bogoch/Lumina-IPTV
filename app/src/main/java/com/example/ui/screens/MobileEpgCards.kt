@@ -50,6 +50,7 @@ import com.example.ui.components.luminaInteractive
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonText
 import com.example.ui.theme.ObsidianGlassBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
@@ -163,7 +164,7 @@ internal fun MobileEpgCardsList(
                     .fillMaxWidth()
                     .testTag("epg_mobile_card_${channel.streamId}")
                     .luminaInteractive(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         tvScale = 1.02f,
                         unfocusedBorderColor = ObsidianGlassBorder,
                         onClick = { onOpenChannelSchedule(channel) },
@@ -182,9 +183,9 @@ internal fun MobileEpgCardsList(
                     Box(
                         modifier = Modifier
                             .size(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(ObsidianSurfaceElevated)
-                            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp)),
+                            .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (channel.logoUrl.isNotBlank()) {
@@ -227,12 +228,12 @@ internal fun MobileEpgCardsList(
                     // Prominent "ללוח המלא" pill
                     Surface(
                         color = ElectricSapphire.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .heightIn(min = 40.dp)
                             .testTag("epg_card_schedule_btn_${channel.streamId}")
                             .luminaInteractive(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.55f),
                                 onClick = { onOpenChannelSchedule(channel) }
                             )
@@ -262,7 +263,7 @@ internal fun MobileEpgCardsList(
                             .size(44.dp)
                             .testTag("epg_card_play_btn_${channel.streamId}")
                             .luminaInteractive(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 unfocusedBorderColor = ElectricSapphire,
                                 onClick = { onPlayChannel(channel) }
                             )
@@ -272,7 +273,7 @@ internal fun MobileEpgCardsList(
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = "צפה בערוץ ${channel.name}",
-                            tint = PlatinumText,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -287,7 +288,7 @@ internal fun MobileEpgCardsList(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(
                                 if (isLiveTagged) LiveCrimson.copy(alpha = 0.14f)
                                 else ElectricSapphire.copy(alpha = 0.12f)
@@ -296,7 +297,7 @@ internal fun MobileEpgCardsList(
                                 width = 1.dp,
                                 color = if (isLiveTagged) LiveCrimson.copy(alpha = 0.5f)
                                 else ElectricSapphire.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(14.dp)
                             )
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -314,7 +315,7 @@ internal fun MobileEpgCardsList(
                                 Text(
                                     text = if (isLiveTagged) "שידור ישיר" else "משודר כעת",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isLiveTagged) LiveCrimson else ElectricSapphire,
+                                    color = if (isLiveTagged) LiveCrimsonText else ElectricSapphire,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -379,7 +380,7 @@ internal fun MobileEpgCardsList(
                                 Text(
                                     text = formatTimeHm(nextProg.startTimeMs),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (isNextLive) LiveCrimson else CinemaGold,
+                                    color = if (isNextLive) LiveCrimsonText else CinemaGold,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(

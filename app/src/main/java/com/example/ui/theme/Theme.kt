@@ -9,7 +9,8 @@ import androidx.compose.ui.unit.dp
 
 private val LuminaDarkColorScheme = darkColorScheme(
     primary = ElectricSapphire,
-    onPrimary = PlatinumText,
+    // Dark text on the sapphire fill: 6.1:1 (white was 3:1).
+    onPrimary = ObsidianCanvas,
     primaryContainer = ElectricSapphireContainer,
     onPrimaryContainer = ElectricSapphireBright,
     secondary = CinemaGold,
@@ -40,8 +41,8 @@ private val LuminaDarkColorScheme = darkColorScheme(
 
 val LuminaShapes = Shapes(
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 

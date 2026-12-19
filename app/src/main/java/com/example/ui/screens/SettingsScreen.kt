@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.ui.theme.PitchGreen
 import com.example.ui.theme.ElectricSapphireBright
 import com.example.ui.theme.ElectricSapphireContainer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -337,7 +338,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.VisibilityOff,
                                 contentDescription = null,
-                                tint = CinemaGold
+                                tint = MaterialTheme.colorScheme.primary
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -370,7 +371,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.SportsSoccer,
                                 contentDescription = null,
-                                tint = Color(0xFF10B981)
+                                tint = PitchGreen
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -434,13 +435,13 @@ fun SettingsScreen(
 
                         OutlinedButton(
                             onClick = onOpenFootballCenter,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("settings_open_football_button")
                         ) {
-                            Icon(Icons.Filled.SportsSoccer, contentDescription = null, tint = Color(0xFF10B981))
+                            Icon(Icons.Filled.SportsSoccer, contentDescription = null, tint = PitchGreen)
                             Spacer(Modifier.width(8.dp))
                             Text("פתח מרכז כדורגל ובחר ליגות/קבוצות")
                         }
@@ -506,7 +507,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.AutoFixHigh,
                                 contentDescription = null,
-                                tint = CinemaGold
+                                tint = MaterialTheme.colorScheme.primary
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -572,7 +573,7 @@ fun SettingsScreen(
                         if (activePlaylist != null) {
                             OutlinedButton(
                                 onClick = onOpenCategoryManager,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -688,10 +689,10 @@ fun SettingsScreen(
                         Button(
                             onClick = onSyncNow,
                             enabled = activePlaylist != null && !syncProgress.isSyncing,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = PlatinumText
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -740,7 +741,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.Speed,
                                 contentDescription = null,
-                                tint = Color(0xFF10B981)
+                                tint = MaterialTheme.colorScheme.primary
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -889,7 +890,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.ClosedCaption,
                                 contentDescription = null,
-                                tint = CinemaGold
+                                tint = MaterialTheme.colorScheme.primary
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -914,9 +915,9 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(ObsidianCanvas)
-                                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(12.dp))
+                                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
                                 .padding(vertical = 16.dp, horizontal = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -966,7 +967,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.Public,
                                 contentDescription = null,
-                                tint = Color(0xFF10B981)
+                                tint = MaterialTheme.colorScheme.primary
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -1088,10 +1089,10 @@ fun SettingsScreen(
                         Button(
                             onClick = { onSaveExtraEpgUrl(backupEpgInput) },
                             enabled = !syncProgress.isSyncing,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = PlatinumText
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1131,7 +1132,7 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(ObsidianSurfaceElevated)
                                     .padding(12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1156,10 +1157,10 @@ fun SettingsScreen(
                             Button(
                                 onClick = onSyncNow,
                                 enabled = !syncProgress.isSyncing,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = PlatinumText
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -1173,7 +1174,7 @@ fun SettingsScreen(
                             OutlinedButton(
                                 onClick = onRefreshEpg,
                                 enabled = !syncProgress.isSyncing,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -1203,7 +1204,7 @@ fun SettingsScreen(
                         )
                         Button(
                             onClick = onAddProvider,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .testTag("settings_add_provider_button")
                                 .height(44.dp)
@@ -1221,7 +1222,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .luminaInteractive(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 tvScale = 1.02f,
                                 unfocusedBorderColor = if (isSelected) {
                                     MaterialTheme.colorScheme.primary
@@ -1284,7 +1285,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(ObsidianSurfaceElevated)
                                 .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1313,7 +1314,7 @@ fun SettingsScreen(
 
                         OutlinedButton(
                             onClick = onSignOut,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -1509,7 +1510,7 @@ private fun HighlightlyKeySection(
             OutlinedButton(
                 onClick = { onSave(input) },
                 enabled = input != savedKey,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.testTag("save_highlightly_key_button")
             ) {
                 Text(if (input.isBlank() && savedKey.isNotBlank()) "מחק" else "שמור")
@@ -1555,7 +1556,7 @@ private fun EpgKeywordsSection(savedKeywords: String, onSave: (String) -> Unit) 
             OutlinedButton(
                 onClick = { onSave(input) },
                 enabled = input.trim() != savedKeywords,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.testTag("save_epg_keywords_button")
             ) {
                 Text(if (input.isBlank() && savedKeywords.isNotBlank()) "כבה" else "שמור")

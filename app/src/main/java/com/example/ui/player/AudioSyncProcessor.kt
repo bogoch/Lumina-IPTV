@@ -186,9 +186,9 @@ fun AudioSyncDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 460.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(ObsidianSurface)
-                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -237,9 +237,9 @@ fun AudioSyncDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(ObsidianSurfaceElevated)
-                        .border(1.dp, if (audioDelayMs > 0) CinemaGold.copy(alpha = 0.55f) else ObsidianGlassBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, if (audioDelayMs > 0) CinemaGold.copy(alpha = 0.55f) else ObsidianGlassBorder, RoundedCornerShape(14.dp))
                         .padding(vertical = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -260,12 +260,12 @@ fun AudioSyncDialog(
                     listOf(-250 to "-250", -100 to "-100", 100 to "+100", 250 to "+250").forEach { (delta, label) ->
                         Surface(
                             color = ObsidianSurfaceElevated,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("audio_sync_step_$delta")
                                 .luminaInteractive(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     unfocusedBorderColor = ObsidianGlassBorder,
                                     onClick = { onChangeAudioDelayMs((audioDelayMs + delta).coerceIn(0, 2000)) }
                                 )
@@ -284,12 +284,12 @@ fun AudioSyncDialog(
                 // Reset Button
                 Surface(
                     color = ElectricSapphire.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("audio_sync_reset_button")
                         .luminaInteractive(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.5f),
                             onClick = { onChangeAudioDelayMs(0) }
                         )

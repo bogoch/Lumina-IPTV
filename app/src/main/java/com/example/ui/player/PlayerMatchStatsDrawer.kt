@@ -87,6 +87,7 @@ import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.luminaInteractive
+import com.example.ui.theme.ElectricSapphireBright
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
@@ -98,7 +99,6 @@ import com.example.ui.theme.ObsidianSurfaceHighest
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 
-private val HudEmerald = Color(0xFF10B981)
 
 /**
  * Clean Obsidian Glass "More Options" sheet for the player so Portrait phones NEVER overflow
@@ -147,9 +147,9 @@ fun PlayerMoreOptionsDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(ObsidianSurface)
-                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                     // On a TV the tiles may not all fit: scroll instead of cutting the last row.
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
@@ -221,7 +221,7 @@ fun PlayerMoreOptionsDialog(
                         MoreOptionTile(
                             icon = Icons.Filled.Headphones,
                             label = if (isAudioOnlyMode) "חזור לווידאו" else "שמע ברקע (מסך כבוי)",
-                            tint = if (isAudioOnlyMode) HudEmerald else ElectricSapphire,
+                            tint = if (isAudioOnlyMode) ElectricSapphireBright else ElectricSapphire,
                             modifier = tileMod.testTag("player_more_audio_only"),
                             onClick = { onDismiss(); onToggleAudioOnlyMode() }
                         )
@@ -243,7 +243,7 @@ fun PlayerMoreOptionsDialog(
                         MoreOptionTile(
                             icon = Icons.Filled.SwapHoriz,
                             label = "החלף מקור ($backupCount)",
-                            tint = HudEmerald,
+                            tint = ElectricSapphire,
                             modifier = tileMod,
                             onClick = { onDismiss(); onOpenBackupStreams() }
                         )
@@ -270,7 +270,7 @@ fun PlayerMoreOptionsDialog(
                         MoreOptionTile(
                             icon = Icons.Filled.Splitscreen,
                             label = "מסך מפוצל",
-                            tint = HudEmerald,
+                            tint = ElectricSapphire,
                             modifier = tileMod,
                             onClick = { onDismiss(); onOpenMultiView() }
                         )
@@ -379,9 +379,9 @@ fun PlayerBackupStreamDialog(
                     .fillMaxWidth()
                     .widthIn(max = 500.dp)
                     .fillMaxHeight(0.7f)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(ObsidianSurface)
-                    .border(1.dp, HudEmerald.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                    .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
             ) {
                 Row(
                     modifier = Modifier
@@ -391,7 +391,7 @@ fun PlayerBackupStreamDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = HudEmerald, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = ElectricSapphire, modifier = Modifier.size(22.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "החלף מקור / גיבוי",
@@ -470,7 +470,7 @@ fun PlayerBackupStreamDialog(
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
                                 contentDescription = "עבור למקור זה",
-                                tint = HudEmerald,
+                                tint = ElectricSapphire,
                                 modifier = Modifier.size(22.dp)
                             )
                         }

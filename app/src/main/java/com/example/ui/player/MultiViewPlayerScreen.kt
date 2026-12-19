@@ -548,7 +548,7 @@ private fun MultiViewPane(
         }
     }
 
-    val shape = RoundedCornerShape(if (isCompact) 12.dp else 16.dp)
+    val shape = RoundedCornerShape(if (isCompact) 10.dp else 14.dp)
     Box(
         modifier = modifier
             .clip(shape)
@@ -692,9 +692,9 @@ private fun MultiViewChannelPickerDialog(
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 500.dp)
                 .fillMaxHeight(0.8f)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianCanvas)
-                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -715,7 +715,7 @@ private fun MultiViewChannelPickerDialog(
                 placeholder = { Text("חפש ערוץ...", color = SlateMutedText) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = SlateMutedText) },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = ElectricSapphire,
                     unfocusedBorderColor = ObsidianGlassBorder,
@@ -750,7 +750,7 @@ private fun MultiViewChannelPickerDialog(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurface),
                             contentAlignment = Alignment.Center
                         ) {
