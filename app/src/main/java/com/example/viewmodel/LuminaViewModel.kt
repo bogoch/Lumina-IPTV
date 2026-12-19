@@ -74,6 +74,7 @@ import com.example.data.iptv.M3uParser
 import com.example.data.iptv.M3uKeyMigration
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1263,9 +1264,14 @@ class LuminaViewModel(
     private fun startM3uKeyMigration() {
         val moved = HashSet<String>()
         safeScope.launch {
-            combine(activePlaylist, rawLiveChannels, rawVodMovies, rawCloudFavorites, watchHistory) { pl, chs, vods, favs, hist ->
-                if (pl == null || pl.playlistType == PlaylistType.XTREAM || chs.isEmpty()) null
-                else listOf(pl, chs, vods, favs, hist)
+            combine(
+                combine(activePlaylist, rawLiveChannels, rawVodMovies, rawSeriesList) { pl, chs, vods, series -> listOf(pl, chs, vods, series) },
+                rawCloudFavorites,
+                watchHistory
+            ) { catalog, favs, hist ->
+                val pl = catalog[0] as PlaylistProfile?
+                if (pl == null || pl.playlistType == PlaylistType.XTREAM || (catalog[1] as List<*>).isEmpty()) null
+                else listOf(pl, catalog[1], catalog[2], favs, hist, catalog[3])
             }
                 .debounce(4_000L)
                 .filterNotNull()
@@ -1283,18 +1289,31 @@ class LuminaViewModel(
                         val m = HashMap<String, String>()
                         (parts[1] as List<CachedChannelEntity>).forEach { m[it.streamUrl.trim()] = it.streamId }
                         (parts[2] as List<CachedVodEntity>).forEach { m[it.streamUrl.trim()] = it.streamId }
+                        (parts[5] as List<CachedSeriesEntity>).forEach {
+                            if (it.directStreamUrl.isNotBlank()) m[it.directStreamUrl.trim()] = it.seriesId
+                        }
                         m
                     }
                     for (f in favs) {
                         val newKey = M3uKeyMigration.plan(listOf(f.itemKey to f.streamUrl), byUrl)[f.itemKey] ?: continue
                         moved += f.id
-                        val created = cloudRepo.toggleFavorite(currentUserId, f.copy(id = "", itemKey = newKey), null)
+                        val alreadyThere = (parts[3] as List<FavoriteItem>).any {
+                            it.playlistId == f.playlistId && it.contentType == f.contentType && it.itemKey == newKey
+                        }
+                        val created = if (alreadyThere) Result.success(true)
+                        else cloudRepo.toggleFavorite(currentUserId, f.copy(id = "", itemKey = newKey), null)
                         if (created.isSuccess) cloudRepo.toggleFavorite(currentUserId, f, f.id)
                     }
+                    val allHistory = parts[4] as List<WatchProgress>
                     for (h in hist) {
                         val newKey = M3uKeyMigration.plan(listOf(h.itemKey to h.streamUrl), byUrl)[h.itemKey] ?: continue
                         moved += h.id
-                        val created = cloudRepo.upsertWatchProgress(currentUserId, h.copy(id = "", itemKey = newKey), null)
+                        // Already watched under the new key since the update: that entry is newer.
+                        val hasNewer = allHistory.any {
+                            it.playlistId == h.playlistId && it.contentType == h.contentType && it.itemKey == newKey
+                        }
+                        val created = if (hasNewer) Result.success(Unit)
+                        else cloudRepo.upsertWatchProgress(currentUserId, h.copy(id = "", itemKey = newKey), null)
                         if (created.isSuccess) cloudRepo.deleteWatchHistoryItem(currentUserId, h.id)
                     }
                 }
@@ -2004,7 +2023,7 @@ class LuminaViewModel(
             if (res == null) {
                 _statusBanner.value = BACKGROUND_SYNC_RUNNING_MESSAGE
             } else if (res.isSuccess) {
-                prefsRepo.setEpgAppliedOffset(target.id, offsetUsed)
+                if (catalogRepo.providerGuideStored(target.id)) prefsRepo.setEpgAppliedOffset(target.id, offsetUsed)
                 val summary = res.getOrNull()
                 val count = summary?.totalPrograms ?: 0
                 val charltonPart = if (summary != null && summary.charltonBucketsTotal > 0) {
@@ -2956,7 +2975,8 @@ class LuminaViewModel(
         // Without notification permission the alarm would ring silently: set nothing and keep the
         // candidates unseen, so they are set once permission is given.
         if (!reminderAlarms.canNotify()) return
-        autoReminderMutex.withLock {
+        // Not cut off halfway by a newer guide (collectLatest): alarms and "seen" stay in step.
+        withContext(NonCancellable) { autoReminderMutex.withLock {
             val seen = prefsRepo.autoReminderSeen()
             // A moved kickoff or programme: drop the alarm at the old time first.
             AutoReminders.superseded(candidates, prefsRepo.scheduledReminderRecords.first(), seen).forEach { key ->
@@ -2964,7 +2984,7 @@ class LuminaViewModel(
                 prefsRepo.removeScheduledReminderKey(key)
             }
             val fresh = AutoReminders.newOnly(candidates, seen, prefsRepo.scheduledReminderKeys.first())
-            if (fresh.isEmpty()) return
+            if (fresh.isEmpty()) return@withContext
             val set = fresh.filter { c ->
                 reminderAlarms.schedule(c).also { ok ->
                     if (ok) prefsRepo.addScheduledReminder(
@@ -2977,8 +2997,9 @@ class LuminaViewModel(
                 _statusBanner.value = if (set.size == 1) "נקבעה תזכורת אוטומטית: ${set.first().title}"
                 else "נקבעו ${set.size} תזכורות אוטומטיות. אפשר לבטל במסך התזכורות."
             }
-        }
+        } }
     }
+
 
     fun setAutoRemindFollowedTeams(enabled: Boolean) {
         safeScope.launch {
@@ -3067,12 +3088,15 @@ class LuminaViewModel(
      * Spoiler mode turned on only for a "from kickoff" replay goes off when the player closes, or
      * at the next start if the app was closed during the replay. Saved, so it survives that.
      */
-    private suspend fun endTemporaryAntiSpoiler() {
+    private suspend fun endTemporaryAntiSpoiler() = spoilerMutex.withLock {
         if (prefsRepo.isAntiSpoilerTemporary()) {
             prefsRepo.setAntiSpoilerTemporary(false)
             prefsRepo.setAntiSpoilerMode(false)
         }
     }
+
+    /** Keeps "end the replay's spoiler mode" and "start a replay" from interleaving. */
+    private val spoilerMutex = Mutex()
 
     /**
      * "Missed the match?": plays it from the provider's archive, from just before kickoff, with
@@ -3091,40 +3115,63 @@ class LuminaViewModel(
             return
         }
         safeScope.launch {
-            val archived = withContext(Dispatchers.Default) {
-                liveChannels.value.filter { it.tvArchive && MatchStreamMatcher.couldCarry(fixture, it) }
-            }
+            // Every archive channel, not only sports ones: a national-team match can be on Kan 11.
+            val archived = withContext(Dispatchers.Default) { liveChannels.value.filter { it.tvArchive } }
             if (archived.isEmpty()) {
-                _statusBanner.value = "אצל הספק אין ערוצי ספורט עם ארכיון."
+                _statusBanner.value = "אצל הספק אין ערוצים עם ארכיון."
                 return@launch
             }
             _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
-            val pick = withContext(Dispatchers.Default) {
-                val programs = catalogRepo.epgForChannelsInRange(
-                    pl.id,
-                    archived.flatMap { listOf(it.streamId, it.epgChannelId) },
-                    fixture.kickoffMs - 2 * 3_600_000L,
-                    fixture.kickoffMs + 2 * 3_600_000L
-                )
-                val epgMap = EpgMaps.group(programs, 0L)
-                val resolution = MatchStreamMatcher.resolveStreamsForFixture(
+            val windowStart = fixture.kickoffMs - 2 * 3_600_000L
+            val windowEnd = fixture.kickoffMs + 2 * 3_600_000L
+            fun resolve(channels: List<CachedChannelEntity>, epgMap: Map<String, List<CachedEpgEntity>>) =
+                MatchStreamMatcher.resolveStreamsForFixture(
                     fixture = fixture,
-                    channels = archived,
+                    channels = channels,
                     epgByChannelId = epgMap,
                     favoriteKeys = favoriteKeys.value,
                     preferIsraeliStreams = preferIsraeliStreamsPref.value,
                     nowMs = fixture.kickoffMs
                 )
-                FixtureReplay.pickArchiveChannel(resolution, fixture.kickoffMs, nowMs)
+            val firstTry = withContext(Dispatchers.Default) {
+                val programs = catalogRepo.epgForChannelsInRange(
+                    pl.id, archived.flatMap { listOf(it.streamId, it.epgChannelId) }, windowStart, windowEnd
+                )
+                resolve(archived, EpgMaps.group(programs, 0L))
+            }
+            var pick = FixtureReplay.pickArchiveChannel(firstTry, fixture.kickoffMs, nowMs)
+            if (pick == null) {
+                // The stored guide keeps only a few hours of the past: ask the provider's archive
+                // guide of the likeliest sports channels instead.
+                val likely = firstTry.candidates.map { it.channel }.filter { it.tvArchive }.take(6)
+                if (likely.isNotEmpty()) {
+                    val archiveEpg = coroutineScope {
+                        likely.map { ch ->
+                            async(Dispatchers.IO) {
+                                ch to catalogRepo.xtreamClient.fetchChannelArchiveEpg(
+                                    pl.id, ch, pl.serverUrl, pl.username, pl.password
+                                ).filter { it.endTimeMs >= windowStart && it.startTimeMs <= windowEnd }
+                            }
+                        }.map { it.await() }
+                    }
+                    pick = withContext(Dispatchers.Default) {
+                        val epgMap = HashMap<String, List<CachedEpgEntity>>()
+                        archiveEpg.forEach { (ch, progs) -> if (progs.isNotEmpty()) epgMap[ch.streamId] = progs }
+                        FixtureReplay.pickArchiveChannel(resolve(likely, epgMap), fixture.kickoffMs, nowMs)
+                    }
+                }
             }
             if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
             if (pick == null) {
                 _statusBanner.value = "לא מצאתי ערוץ עם ארכיון שהמדריך שלו מראה את המשחק."
                 return@launch
             }
-            if (!prefsRepo.antiSpoilerMode.first()) {
-                prefsRepo.setAntiSpoilerTemporary(true)
-                prefsRepo.setAntiSpoilerMode(true)
+            spoilerMutex.withLock {
+                // Also when the previous replay's temporary mode is still on: keep it temporary.
+                if (!prefsRepo.antiSpoilerMode.first() || prefsRepo.isAntiSpoilerTemporary()) {
+                    prefsRepo.setAntiSpoilerTemporary(true)
+                    prefsRepo.setAntiSpoilerMode(true)
+                }
             }
             _activeMatchFixture.value = fixture
             activeMatchAutoDetected = false

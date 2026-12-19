@@ -70,7 +70,7 @@ object CatalogSync {
             }
             return if (result.isSuccess) {
                 prefsRepo.setLastLocalSyncMs(System.currentTimeMillis())
-                prefsRepo.setEpgAppliedOffset(profile.id, offsetUsed)
+                if (catalogRepo.providerGuideStored(profile.id)) prefsRepo.setEpgAppliedOffset(profile.id, offsetUsed)
                 cloudRepo.markPlaylistSynced(userId, profile.id)
                 result.getOrNull()?.serverTimezone?.takeIf { it.isNotBlank() }?.let {
                     prefsRepo.setServerTimezone(profile.id, it)

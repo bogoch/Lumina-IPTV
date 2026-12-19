@@ -118,15 +118,16 @@ object AutoReminders {
     }
 
     /**
-     * Auto reminders whose programme or match moved (kickoff changed, guide offset changed): same
-     * stream and title, another start time. Their old alarm must go, or it rings at the old time.
+     * Auto reminders for matches whose kickoff moved: same match, another start time. Their old
+     * alarm must go, or it rings at the old time. Only matches: a keyword hit can air twice, and
+     * the keyword list is cut to 10, so a missing airing doesn't mean it moved.
      */
     fun superseded(
         candidates: List<Candidate>,
         existing: List<ScheduledReminderRecord>,
         autoSet: Set<String>
     ): List<String> {
-        val byStreamAndTitle = candidates.groupBy { it.streamId to it.title }
+        val byStreamAndTitle = candidates.filter { it.streamId.startsWith("fix_") }.groupBy { it.streamId to it.title }
         return existing
             .filter { it.key in autoSet }
             .filter { r ->

@@ -73,4 +73,12 @@ class M3uParserLiveOnlyTest {
         assertEquals(false, ch5 == ch6)
         assertEquals(false, ch5.endsWith("_2") || ch6.endsWith("_2"))
     }
+
+    @Test
+    fun `m3u_plus live links without live in the path use the stream id, not a login hash`() {
+        val a = M3uParser.stableItemKey("http://host:8080/user/pass/1234", "", "A", HashSet())
+        val b = M3uParser.stableItemKey("http://host:8080/user/newpass/1234.ts", "", "A", HashSet())
+        assertEquals("m3u_s1234", a)
+        assertEquals(a, b)
+    }
 }
