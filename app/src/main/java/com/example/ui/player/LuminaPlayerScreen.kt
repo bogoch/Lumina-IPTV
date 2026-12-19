@@ -289,6 +289,10 @@ fun LuminaPlayerScreen(
     // Sources already tried by automatic failover since playback was last healthy.
     val failoverTried = remember { mutableSetOf<String>() }
     var failoverNotice by remember { mutableStateOf<String?>(null) }
+    // Errors since the stream last became ready (any kind).
+    var attemptsSinceReady by remember { mutableIntStateOf(0) }
+    // The source automatic failover just switched to; any other new source starts a fresh chain.
+    var autoFailoverTarget by remember { mutableStateOf<String?>(null) }
     val latestBackupChannels by rememberUpdatedState(backupChannels)
     val latestOnSwitchBackup by rememberUpdatedState(onSwitchBackupChannel)
     var isReconnecting by remember { mutableStateOf(false) }
@@ -529,6 +533,7 @@ fun LuminaPlayerScreen(
                     // a dead channel whose playlist loads but whose video doesn't would otherwise
                     // reset it on every attempt and spin forever.
                     if (readySinceMs == 0L) readySinceMs = SystemClock.elapsedRealtime()
+                    attemptsSinceReady = 0
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 }
             }
@@ -580,9 +585,14 @@ fun LuminaPlayerScreen(
                     failoverTried.clear()
                 }
                 readySinceMs = 0L
+                attemptsSinceReady += 1
                 val permanent = StreamErrorPolicy.isPermanent(error.errorCode, StreamErrorPolicy.httpStatusOf(error))
                 val maxAttempts = if (permanent) 3 else Int.MAX_VALUE
-                if (latestIsTrueLive && latestAutoReconnect && reconnectAttempts < maxAttempts) {
+                // A source that keeps failing without ever playing (503, expired line) moves to a
+                // backup after a few tries instead of retrying forever; with no backup it keeps trying.
+                val stuck = !permanent && attemptsSinceReady > StreamErrorPolicy.TRANSIENT_FAILOVER_AFTER &&
+                    latestBackupChannels.any { it.streamId !in failoverTried && it.streamId != latestRequest.itemKey }
+                if (!stuck && latestIsTrueLive && latestAutoReconnect && reconnectAttempts < maxAttempts) {
                     reconnectAttempts += 1
                     isReconnecting = true
                     isBuffering = true
@@ -596,6 +606,7 @@ fun LuminaPlayerScreen(
                     } else null
                     if (backup != null) {
                         failoverTried.add(backup.streamId)
+                        autoFailoverTarget = backup.streamId
                         failoverNotice = "המקור לא עובד. עברתי אל ${backup.name}"
                         isReconnecting = false
                         isBuffering = true
@@ -646,6 +657,10 @@ fun LuminaPlayerScreen(
         isReconnecting = false
         reconnectAttempts = 0
         readySinceMs = 0L
+        attemptsSinceReady = 0
+        // A zap or a source picked by hand: earlier failover attempts no longer apply.
+        if (request.itemKey != autoFailoverTarget) failoverTried.clear()
+        autoFailoverTarget = null
         isBuffering = true
         playbackEnded = false
         durationMs = 0L

@@ -95,7 +95,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleReminderIntent(intent: Intent?) {
-        val reminder = MatchReminderReceiver.reminderFromLaunchIntent(intent) ?: return
+        val reminder = MatchReminderReceiver.reminderFromLaunchIntent(
+            intent,
+            MatchReminderReceiver.launchToken(this)
+        ) ?: return
         ReminderEvents.postLaunchTarget(reminder)
         // Consumed: a later recreation of the activity must not replay it.
         intent?.action = Intent.ACTION_MAIN

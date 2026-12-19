@@ -52,15 +52,15 @@ object BackgroundSyncScheduler {
     const val POSTPONE_MINUTES = 30L
 
     /**
-     * A weak device was busy playing: try again in [POSTPONE_MINUTES] with a separate one-time
+     * A weak device was playing a stream: try again in [POSTPONE_MINUTES] with a separate one-time
      * job, so waiting never uses up the periodic job's failure retries and never ends with a
      * forced sync next to the playing stream.
      */
-    fun postpone(context: Context) {
+    fun postpone(context: Context, wifiOnly: Boolean) {
         val request = OneTimeWorkRequestBuilder<CatalogSyncWorker>()
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                     .setRequiresBatteryNotLow(true)
                     .setRequiresStorageNotLow(true)
                     .build()

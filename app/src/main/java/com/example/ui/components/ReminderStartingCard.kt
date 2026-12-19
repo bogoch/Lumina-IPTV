@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -36,19 +37,69 @@ import kotlinx.coroutines.delay
 /** Seconds the "starting now" card waits before switching to the channel by itself. */
 const val REMINDER_AUTO_SWITCH_SECONDS = 15
 
+private enum class ReminderCardPhase { SOON, WAITING, NOW }
+
 /**
- * "Starting now" card for a reminder that fired while the app is open. Counts down and then opens
- * the channel; Back (or "ביטול") cancels. It never takes the remote's focus, so the player keeps
- * its keys: on TV the viewer only has to wait, or press Back to stay.
+ * In-app side of a reminder that fired while the app is open (alarms fire 5 minutes early):
+ * 1. "מתחיל בעוד 5 דקות" card for a few seconds, with "עבור עכשיו" and "ביטול";
+ * 2. nothing on screen until the start time;
+ * 3. "מתחיל עכשיו" card that counts down and then opens the channel.
+ * Back or "ביטול" at any step cancels the switch. The card never takes the remote's focus, so
+ * the player keeps its keys; on TV the viewer only has to wait, or press Back to stay.
  */
 @Composable
-fun ReminderStartingCard(
+fun ReminderCardHost(
     reminder: ReminderEvents.Reminder,
     onWatchNow: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isTv = LocalIsTvMode.current
+    var phase by remember(reminder) {
+        mutableStateOf(
+            if (reminder.startTimeMs - System.currentTimeMillis() > NOW_WINDOW_MS) ReminderCardPhase.SOON
+            else ReminderCardPhase.NOW
+        )
+    }
+    LaunchedEffect(reminder, phase) {
+        when (phase) {
+            ReminderCardPhase.SOON -> {
+                delay(SOON_CARD_MS)
+                phase = ReminderCardPhase.WAITING
+            }
+            ReminderCardPhase.WAITING -> {
+                delay((reminder.startTimeMs - System.currentTimeMillis()).coerceAtLeast(0L))
+                phase = ReminderCardPhase.NOW
+            }
+            ReminderCardPhase.NOW -> Unit
+        }
+    }
+    BackHandler(enabled = phase != ReminderCardPhase.WAITING, onBack = onCancel)
+    when (phase) {
+        ReminderCardPhase.SOON -> ReminderCard(
+            title = "מתחיל ${ReminderEvents.startsInText(reminder.startTimeMs, System.currentTimeMillis())}: " +
+                reminder.programTitle.ifBlank { reminder.channelName },
+            detail = buildString {
+                if (reminder.channelName.isNotBlank()) append(reminder.channelName).append(" • ")
+                append("נעבור לשידור לבד כשיתחיל")
+            },
+            progress = null,
+            onWatchNow = onWatchNow,
+            onCancel = onCancel,
+            modifier = modifier
+        )
+        ReminderCardPhase.WAITING -> Unit
+        ReminderCardPhase.NOW -> ReminderStartingCard(reminder, onWatchNow, onCancel, modifier)
+    }
+}
+
+/** "Starting now": counts down [REMINDER_AUTO_SWITCH_SECONDS] and then opens the channel. */
+@Composable
+private fun ReminderStartingCard(
+    reminder: ReminderEvents.Reminder,
+    onWatchNow: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     var secondsLeft by remember(reminder) { mutableIntStateOf(REMINDER_AUTO_SWITCH_SECONDS) }
     val latestWatch by rememberUpdatedState(onWatchNow)
     LaunchedEffect(reminder) {
@@ -58,8 +109,29 @@ fun ReminderStartingCard(
         }
         latestWatch()
     }
-    BackHandler(onBack = onCancel)
+    ReminderCard(
+        title = "מתחיל עכשיו: ${reminder.programTitle.ifBlank { reminder.channelName }}",
+        detail = buildString {
+            if (reminder.channelName.isNotBlank()) append(reminder.channelName).append(" • ")
+            append("עובר לשידור בעוד $secondsLeft שניות")
+        },
+        progress = secondsLeft / REMINDER_AUTO_SWITCH_SECONDS.toFloat(),
+        onWatchNow = onWatchNow,
+        onCancel = onCancel,
+        modifier = modifier
+    )
+}
 
+@Composable
+private fun ReminderCard(
+    title: String,
+    detail: String,
+    progress: Float?,
+    onWatchNow: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isTv = LocalIsTvMode.current
     Column(
         modifier = modifier
             .widthIn(max = if (isTv) 560.dp else 420.dp)
@@ -69,7 +141,7 @@ fun ReminderStartingCard(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "מתחיל עכשיו: ${reminder.programTitle.ifBlank { reminder.channelName }}",
+            text = title,
             style = if (isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = PlatinumText,
@@ -77,20 +149,19 @@ fun ReminderStartingCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = buildString {
-                if (reminder.channelName.isNotBlank()) append(reminder.channelName).append(" • ")
-                append("עובר לשידור בעוד $secondsLeft שניות")
-            },
+            text = detail,
             style = MaterialTheme.typography.bodyMedium,
             color = SlateMutedText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        LinearProgressIndicator(
-            progress = { secondsLeft / REMINDER_AUTO_SWITCH_SECONDS.toFloat() },
-            color = CinemaGold,
-            trackColor = ObsidianGlassBorder
-        )
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress },
+                color = CinemaGold,
+                trackColor = ObsidianGlassBorder
+            )
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -107,6 +178,9 @@ fun ReminderStartingCard(
         }
     }
 }
+
+private const val NOW_WINDOW_MS = 30_000L
+private const val SOON_CARD_MS = 12_000L
 
 @Composable
 private fun CardButton(text: String, primary: Boolean, onClick: () -> Unit) {

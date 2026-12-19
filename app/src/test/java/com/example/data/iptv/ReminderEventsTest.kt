@@ -15,6 +15,14 @@ import org.robolectric.annotation.Config
 class ReminderEventsTest {
 
     @Test
+    fun launchTokenIsStablePerInstall() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val first = MatchReminderReceiver.launchToken(ctx)
+        assertEquals(first, MatchReminderReceiver.launchToken(ctx))
+        assertTrue(first.length >= 32)
+    }
+
+    @Test
     fun startsInTextFollowsTheRealTimeLeft() {
         val now = 1_000_000_000L
         assertEquals("בעוד 5 דקות", ReminderEvents.startsInText(now + 5 * 60_000L, now))
@@ -48,13 +56,16 @@ class ReminderEventsTest {
             putExtra(MatchReminderReceiver.EXTRA_CHANNEL_NAME, "כאן 11")
             putExtra(MatchReminderReceiver.EXTRA_PROGRAM_TITLE, "חדשות")
             putExtra(MatchReminderReceiver.EXTRA_START_TIME_MS, 77L)
+            putExtra(MatchReminderReceiver.EXTRA_LAUNCH_TOKEN, "secret")
         }
         assertEquals(
             ReminderEvents.Reminder("42", "כאן 11", "חדשות", 77L),
-            MatchReminderReceiver.reminderFromLaunchIntent(intent)
+            MatchReminderReceiver.reminderFromLaunchIntent(intent, "secret")
         )
+        // Another app can't fake a reminder tap without the per-install token.
+        assertNull(MatchReminderReceiver.reminderFromLaunchIntent(intent, "other"))
         // A normal app start is not a reminder tap.
-        assertNull(MatchReminderReceiver.reminderFromLaunchIntent(Intent(Intent.ACTION_MAIN)))
-        assertNull(MatchReminderReceiver.reminderFromLaunchIntent(null))
+        assertNull(MatchReminderReceiver.reminderFromLaunchIntent(Intent(Intent.ACTION_MAIN), "secret"))
+        assertNull(MatchReminderReceiver.reminderFromLaunchIntent(null, "secret"))
     }
 }

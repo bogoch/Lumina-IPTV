@@ -100,7 +100,7 @@ import com.example.ui.providers.CatchupArchiveDialog
 import com.example.ui.providers.CategoryManagerDialog
 import com.example.ui.providers.ProviderSetupDialog
 import com.example.ui.update.AppUpdateHost
-import com.example.ui.components.ReminderStartingCard
+import com.example.ui.components.ReminderCardHost
 import com.example.data.iptv.ReminderEvents
 import com.example.ui.screens.ChannelQuickActionsDialog
 import com.example.ui.screens.ChannelScheduleDialog
@@ -823,7 +823,7 @@ fun LuminaAuthenticatedRoot(
             AppUpdateHost(suppressAutoPrompt = activePlayback != null || multiViewChannels.size >= 2)
 
             // Reminders: a notification tap opens its channel; an alarm while the app is open shows
-            // a "starting now" card that switches to the channel after a short countdown.
+            // a card, and at the start time switches to the channel after a short countdown.
             val reminderLaunchTarget by ReminderEvents.launchTarget.collectAsStateWithLifecycle()
             LaunchedEffect(reminderLaunchTarget) {
                 if (reminderLaunchTarget != null) {
@@ -836,7 +836,7 @@ fun LuminaAuthenticatedRoot(
                 if (alreadyWatching || !ReminderEvents.isFresh(reminder, System.currentTimeMillis())) {
                     LaunchedEffect(reminder) { ReminderEvents.clearDue() }
                 } else {
-                    ReminderStartingCard(
+                    ReminderCardHost(
                         reminder = reminder,
                         onWatchNow = {
                             ReminderEvents.clearDue()

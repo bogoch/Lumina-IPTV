@@ -10,6 +10,9 @@ object StreamErrorPolicy {
     /** Played this long without an error = healthy again; the retry counter starts over. */
     const val STEADY_PLAYBACK_MS = 10_000L
 
+    /** Passing errors in a row, with no playback between them, before moving to a backup source. */
+    const val TRANSIENT_FAILOVER_AFTER = 6
+
     /** HTTP answers that mean the link itself is wrong or gone. Anything else (403 connection limit,
      *  5xx, 509 bandwidth) is usually a passing provider hiccup and is retried like a network drop. */
     private val PERMANENT_HTTP_STATUS = setOf(400, 401, 404, 410)

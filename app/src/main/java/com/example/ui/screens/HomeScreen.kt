@@ -536,7 +536,7 @@ fun HomeScreen(
                 SectionHeader(
                     title = "המשך צפייה",
                     subtitle = when {
-                        editingHistory -> "לחץ על פריט כדי להסיר אותו"
+                        editingHistory -> "בחר פריט כדי להסיר אותו"
                         isTv -> null
                         else -> "מסונכרן אוטומטית בין כל המכשירים שלך"
                     },
@@ -554,7 +554,7 @@ fun HomeScreen(
                             removeMode = editingHistory,
                             onLongClick = { confirmRemoveItem = progress },
                             onClick = {
-                                if (editingHistory) onRemoveFromHistory(progress) else onResumeProgress(progress)
+                                if (editingHistory) confirmRemoveItem = progress else onResumeProgress(progress)
                             },
                             onFocused = {
                                 if (isTv && !editingHistory) {

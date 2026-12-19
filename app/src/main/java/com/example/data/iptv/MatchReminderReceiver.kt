@@ -1,6 +1,7 @@
 package com.example.data.iptv
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -35,8 +36,9 @@ class MatchReminderReceiver : BroadcastReceiver() {
             programTitle = programTitle,
             startTimeMs = startTimeMs
         )
-        // App running (on screen or playing): show the in-app card too.
-        if (streamId.isNotBlank()) ReminderEvents.postDue(reminder)
+        // App on screen: show the in-app card too. Not when it is in the background (or this
+        // alarm just started the process), or the card would pop up later on an unrelated open.
+        if (streamId.isNotBlank() && isAppOnScreen()) ReminderEvents.postDue(reminder)
 
         MatchReminderManager.ensureNotificationChannel(context)
 
@@ -55,6 +57,7 @@ class MatchReminderReceiver : BroadcastReceiver() {
             putExtra(EXTRA_CHANNEL_NAME, reminder.channelName)
             putExtra(EXTRA_PROGRAM_TITLE, programTitle)
             putExtra(EXTRA_START_TIME_MS, startTimeMs)
+            putExtra(EXTRA_LAUNCH_TOKEN, launchToken(context))
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
@@ -82,6 +85,13 @@ class MatchReminderReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun isAppOnScreen(): Boolean {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        return info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+            info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+    }
+
     companion object {
         const val EXTRA_CHANNEL_NAME = "extra_channel_name"
         const val EXTRA_PROGRAM_TITLE = "extra_program_title"
@@ -90,9 +100,24 @@ class MatchReminderReceiver : BroadcastReceiver() {
         const val EXTRA_START_TIME_MS = "extra_start_time_ms"
         const val ACTION_OPEN_REMINDER = "com.example.action.OPEN_REMINDER"
 
+        const val EXTRA_LAUNCH_TOKEN = "extra_launch_token"
+
+        /**
+         * Random per-install secret put on the notification's intent. MainActivity is exported
+         * (launcher), so without it any other app could make Lumina open and play a channel.
+         */
+        fun launchToken(context: Context): String {
+            val prefs = context.applicationContext.getSharedPreferences("reminder_launch", Context.MODE_PRIVATE)
+            prefs.getString("token", null)?.let { return it }
+            val token = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString("token", token).apply()
+            return token
+        }
+
         /** Reads a reminder-notification tap from MainActivity's intent, or null. */
-        fun reminderFromLaunchIntent(intent: Intent?): ReminderEvents.Reminder? {
+        fun reminderFromLaunchIntent(intent: Intent?, expectedToken: String): ReminderEvents.Reminder? {
             if (intent?.action != ACTION_OPEN_REMINDER) return null
+            if (intent.getStringExtra(EXTRA_LAUNCH_TOKEN) != expectedToken) return null
             val streamId = intent.getStringExtra(EXTRA_STREAM_ID).orEmpty()
             if (streamId.isBlank()) return null
             return ReminderEvents.Reminder(

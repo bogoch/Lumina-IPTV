@@ -79,6 +79,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -186,6 +187,7 @@ class LuminaViewModel(
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
         private const val CATALOG_WAIT_MS = 30_000L
+        private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
         private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
@@ -454,8 +456,11 @@ class LuminaViewModel(
     // Cloud listeners: on an error keep the last good value (the app must not fall back to "add a
     // provider" while Room still holds the catalog) and listen again with growing back-off.
     val playlists: StateFlow<List<PlaylistProfile>> = cloudRepo.observePlaylists(currentUserId)
-        .retryCloudListener("playlists") { root ->
-            _cloudError.value = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
+        .retryCloudListener(
+            label = "playlists",
+            onRecovered = { if (_cloudError.value == CLOUD_OUTAGE_MESSAGE) _cloudError.value = null }
+        ) { root ->
+            _cloudError.value = CLOUD_OUTAGE_MESSAGE
             Log.w(TAG, "Failed to observe playlists", root)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -2779,19 +2784,27 @@ class LuminaViewModel(
 
 /**
  * Re-subscribes a Firestore snapshot flow after an error, with back-off (2 s doubling to 60 s),
- * instead of ending it. [onFirstError] runs on the first error only (no repeated banners). Cancellation passes through.
+ * instead of ending it. [onOutage] runs on the first error of each outage, [onRecovered] when data
+ * arrives again after one; the back-off starts over after each recovery. Cancellation passes through.
  */
 private fun <T> kotlinx.coroutines.flow.Flow<T>.retryCloudListener(
     label: String,
-    onFirstError: (Throwable) -> Unit
-): kotlinx.coroutines.flow.Flow<T> = this.retryWhen { error, attempt ->
-    val firestoreError = generateSequence(error) { it.cause }
-        .filterIsInstance<FirebaseFirestoreException>()
-        .firstOrNull()
-    if (firestoreError == null && error is CancellationException) return@retryWhen false
-    if (attempt == 0L) onFirstError(firestoreError ?: error)
-    kotlinx.coroutines.delay(cloudRetryDelayMs(attempt))
-    true
+    onRecovered: () -> Unit = {},
+    onOutage: (Throwable) -> Unit
+): kotlinx.coroutines.flow.Flow<T> {
+    val failures = java.util.concurrent.atomic.AtomicLong(0L)
+    return this
+        .onEach { if (failures.getAndSet(0L) > 0L) onRecovered() }
+        .retryWhen { error, _ ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) return@retryWhen false
+            val n = failures.getAndIncrement()
+            if (n == 0L) onOutage(firestoreError ?: error)
+            kotlinx.coroutines.delay(cloudRetryDelayMs(n))
+            true
+        }
 }
 
 internal fun cloudRetryDelayMs(attempt: Long): Long =

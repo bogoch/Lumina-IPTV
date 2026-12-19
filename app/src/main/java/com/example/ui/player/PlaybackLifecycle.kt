@@ -30,6 +30,11 @@ fun PauseWhenBackgrounded(
     val latestIsLive by rememberUpdatedState(isLive)
     val latestKeepPlaying by rememberUpdatedState(keepPlayingInBackground)
 
+    DisposableEffect(Unit) {
+        PlayerPresence.opened()
+        onDispose { PlayerPresence.closed() }
+    }
+
     DisposableEffect(lifecycleOwner, players) {
         val pausedByUs = mutableSetOf<Player>()
         val observer = LifecycleEventObserver { _, event ->
@@ -73,4 +78,12 @@ fun PlayerMediaSession(player: Player?, sessionId: String) {
         }
         onDispose { session?.release() }
     }
+}
+
+/** Whether a player screen (single or multiview) is open in this process. Read by background work. */
+object PlayerPresence {
+    private val open = java.util.concurrent.atomic.AtomicInteger(0)
+    val isOpen: Boolean get() = open.get() > 0
+    fun opened() { open.incrementAndGet() }
+    fun closed() { open.updateAndGet { (it - 1).coerceAtLeast(0) } }
 }
