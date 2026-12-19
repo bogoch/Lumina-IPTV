@@ -687,49 +687,52 @@ fun ChannelCard(
                     color = SlateMutedText,
                     modifier = Modifier.widthIn(min = 22.dp)
                 )
-                Text(
-                    text = channel.name,
-                    style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                    color = PlatinumText,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // Weighted so a long name ellipsizes instead of pushing the heart,
-                    // archive icon and quality chip out of the row.
-                    modifier = Modifier
-                        .weight(if (isTv) 2f else 1f, fill = false)
-                        .widthIn(max = if (isTv) 280.dp else 170.dp)
-                )
-                if (isFavorite) {
-                    Icon(
-                        imageVector = Icons.Filled.Favorite,
-                        contentDescription = "במועדפים",
-                        tint = CinemaGold,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                if (channel.tvArchive) {
-                    Icon(
-                        imageVector = Icons.Filled.History,
-                        contentDescription = "יש ארכיון",
-                        tint = SlateMutedText,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                StreamQualityChip(channel)
-                // Up next, on the far side of the first line to keep rows two lines tall.
-                // TV only: on a phone the row is too narrow for both the name and this.
-                if (isTv) {
+                // Name + markers take the room left after the number and the capped "next" text.
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = if (nextProg != null && currentProg != null) {
-                            "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${Bidi.isolate(nextProg.title)}"
-                        } else "",
+                        text = channel.name,
+                        style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                        color = PlatinumText,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // Weighted: the markers beside it are measured first, so a long name
+                        // ellipsizes instead of pushing the heart, archive icon and quality chip out.
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isFavorite) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = "במועדפים",
+                            tint = CinemaGold,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    if (channel.tvArchive) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = "יש ארכיון",
+                            tint = SlateMutedText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    StreamQualityChip(channel)
+                }
+                // Up next, on the far side of the first line to keep rows two lines tall.
+                // Capped so it never takes the name's room.
+                if (nextProg != null && currentProg != null) {
+                    Text(
+                        text = "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${Bidi.isolate(nextProg.title)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = SlateMutedText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.widthIn(max = if (isTv) 340.dp else 120.dp)
                     )
                 }
             }
