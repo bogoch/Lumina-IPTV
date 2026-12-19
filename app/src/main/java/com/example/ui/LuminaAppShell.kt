@@ -59,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -222,6 +223,25 @@ fun LuminaAuthenticatedRoot(
     val syncProgress by luminaViewModel.syncProgress.collectAsStateWithLifecycle()
     val accountInfo by luminaViewModel.accountInfo.collectAsStateWithLifecycle()
     val activePlayback by luminaViewModel.activePlayback.collectAsStateWithLifecycle()
+    val zapPreview by luminaViewModel.zapPreview.collectAsStateWithLifecycle()
+    val lastSyncError by luminaViewModel.lastSyncError.collectAsStateWithLifecycle()
+    // When the player closes, the screen underneath gets the remote's focus back (TV): the live
+    // list on the channel just watched (after zapping too), Home on "צפה עכשיו".
+    var lastPlayedChannelId by remember { mutableStateOf<String?>(null) }
+    var restoreFocusToken by remember { mutableIntStateOf(0) }
+    var wasPlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(activePlayback) {
+        val playback = activePlayback
+        if (playback != null) {
+            if (playback.contentType == MediaContentType.LIVE && !playback.isCatchup) {
+                lastPlayedChannelId = playback.itemKey
+            }
+            wasPlaying = true
+        } else if (wasPlaying) {
+            wasPlaying = false
+            restoreFocusToken++
+        }
+    }
     val multiViewChannels by luminaViewModel.multiViewChannels.collectAsStateWithLifecycle()
     val detailOverlay by luminaViewModel.detailOverlay.collectAsStateWithLifecycle()
     val catchupDialogState by luminaViewModel.catchupDialogState.collectAsStateWithLifecycle()
@@ -434,6 +454,9 @@ fun LuminaAuthenticatedRoot(
                                         onOpenSeries = luminaViewModel::openSeriesDetails,
                                         onResumeProgress = luminaViewModel::resumeWatchProgress,
                                         onRemoveFromHistory = luminaViewModel::removeFromWatchHistory,
+                                        lastSyncError = lastSyncError,
+                                        onRetrySync = { luminaViewModel.syncProvider() },
+                                        restoreFocusToken = restoreFocusToken,
                                         onToggleFavorite = luminaViewModel::toggleFavorite,
                                         onNavigateToLive = { currentTab = LuminaTab.LIVE },
                                         onNavigateToMovies = { currentTab = LuminaTab.MOVIES },
@@ -459,6 +482,11 @@ fun LuminaAuthenticatedRoot(
 
                                     LuminaTab.LIVE -> LiveTvScreen(
                                         activePlaylist = activePlaylist,
+                                        syncProgress = syncProgress,
+                                        lastSyncError = lastSyncError,
+                                        onRetrySync = { luminaViewModel.syncProvider() },
+                                        restoreFocusChannelId = lastPlayedChannelId,
+                                        restoreFocusToken = restoreFocusToken,
                                         channels = liveChannels,
                                         categories = liveCategories,
                                         favoriteKeys = favoriteKeys,
@@ -748,6 +776,7 @@ fun LuminaAuthenticatedRoot(
                         luminaViewModel.playLiveChannel(ch, contextList)
                     },
                     onZapChannel = luminaViewModel::zapChannel,
+                    zapPreview = zapPreview,
                     onPlayNextEpisode = luminaViewModel::playNextEpisode,
                     onOpenMultiView = { luminaViewModel.openMultiView() },
                     supportsCatchup = remember(liveChannels, playback) {

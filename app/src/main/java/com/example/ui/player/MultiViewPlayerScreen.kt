@@ -1,5 +1,8 @@
 package com.example.ui.player
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableLongStateOf
 import android.os.Build
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -168,7 +171,11 @@ fun MultiViewPlayerScreen(
         }
     }
 
-    val slotCount = channels.size.coerceIn(2, 4)
+    // Weak devices: two panes at most (each pane needs its own video decoder and buffers).
+    val maxPanes = remember(context) {
+        if (com.example.data.iptv.MemoryBudget.forDevice(context) == com.example.data.iptv.MemoryBudget.LOW) 2 else 4
+    }
+    val slotCount = channels.size.coerceIn(2, maxPanes)
     val isQuad = slotCount >= 4
     LaunchedEffect(slotCount) {
         if (activeAudioSlot >= slotCount) {
@@ -209,6 +216,17 @@ fun MultiViewPlayerScreen(
                 player.stop()
                 player.clearMediaItems()
             }
+        }
+    }
+
+    // Each pane is small: cap the picture size so the player picks a lighter stream variant and
+    // the TV box's decoders can run several panes at once.
+    LaunchedEffect(slotCount) {
+        val (w, h) = if (slotCount >= 4) 960 to 540 else 1280 to 720
+        players.forEach { p ->
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(w, h)
+                .build()
         }
     }
 
@@ -257,7 +275,7 @@ fun MultiViewPlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (allChannels.size >= 4) {
+                if (allChannels.size >= 4 && maxPanes >= 4) {
                     Surface(
                         color = if (!isQuad) ElectricSapphire.copy(alpha = 0.25f) else ObsidianSurfaceElevated,
                         shape = RoundedCornerShape(10.dp),
@@ -485,21 +503,49 @@ private fun MultiViewPane(
 ) {
     var isBuffering by remember(channel.streamUrl) { mutableStateOf(true) }
     var hasError by remember(channel.streamUrl) { mutableStateOf(false) }
+    // Same rules as the full-screen player: passing errors are retried (growing delay), a dead
+    // link gets a few tries, then the pane shows the error.
+    var retries by remember(channel.streamUrl) { mutableIntStateOf(0) }
+    var readySinceMs by remember(channel.streamUrl) { mutableLongStateOf(0L) }
+    val scope = rememberCoroutineScope()
 
-    DisposableEffect(player) {
+    DisposableEffect(player, channel.streamUrl) {
+        var retryJob: kotlinx.coroutines.Job? = null
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) hasError = false
+                if (playbackState == Player.STATE_READY) {
+                    hasError = false
+                    if (readySinceMs == 0L) readySinceMs = android.os.SystemClock.elapsedRealtime()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                isBuffering = false
-                hasError = true
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (readySinceMs > 0L && now - readySinceMs >= StreamErrorPolicy.STEADY_PLAYBACK_MS) retries = 0
+                readySinceMs = 0L
+                val permanent = StreamErrorPolicy.isPermanent(error.errorCode, StreamErrorPolicy.httpStatusOf(error))
+                if (retries < (if (permanent) 3 else Int.MAX_VALUE)) {
+                    retries += 1
+                    isBuffering = true
+                    retryJob?.cancel()
+                    retryJob = scope.launch {
+                        kotlinx.coroutines.delay((retries * 1_500L).coerceAtMost(15_000L))
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                        player.playWhenReady = true
+                    }
+                } else {
+                    isBuffering = false
+                    hasError = true
+                }
             }
         }
         player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+        onDispose {
+            retryJob?.cancel()
+            player.removeListener(listener)
+        }
     }
 
     val shape = RoundedCornerShape(if (isCompact) 12.dp else 16.dp)

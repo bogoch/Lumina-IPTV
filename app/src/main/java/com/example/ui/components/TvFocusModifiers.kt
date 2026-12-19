@@ -225,9 +225,10 @@ fun ProvideTvFocusIndication(isTv: Boolean, content: @androidx.compose.runtime.C
     val base = androidx.compose.material3.MaterialTheme.typography
     val tvTypography = remember(base) {
         base.copy(
-            labelSmall = base.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-            labelMedium = base.labelMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
-            bodySmall = base.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp)
+            labelSmall = base.labelSmall.copy(fontSize = 13.sp, lineHeight = 17.sp),
+            labelMedium = base.labelMedium.copy(fontSize = 14.sp, lineHeight = 18.sp),
+            bodySmall = base.bodySmall.copy(fontSize = 14.sp, lineHeight = 19.sp),
+            bodyMedium = base.bodyMedium.copy(fontSize = 15.sp, lineHeight = 21.sp)
         )
     }
     androidx.compose.material3.MaterialTheme(

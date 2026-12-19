@@ -32,6 +32,27 @@ object StreamErrorPolicy {
         else -> errorCode in PERMANENT_ERRORS
     }
 
+    /** A plain Hebrew reason for the viewer, instead of the player's technical code. */
+    fun hebrewReason(errorCode: Int, httpStatus: Int?): String = when {
+        httpStatus == 401 || httpStatus == 403 ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION ->
+            "אין הרשאה לערוץ הזה, או שהמנוי הגיע למספר החיבורים המרבי."
+        httpStatus == 404 || httpStatus == 410 ||
+            errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+            "הערוץ לא זמין כרגע אצל הספק."
+        httpStatus != null && httpStatus >= 500 ->
+            "הספק לא מגיב כרגע. נסה שוב בעוד רגע."
+        errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            "אין חיבור לספק. בדוק את האינטרנט ונסה שוב."
+        errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+            errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+            errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ->
+            "המכשיר לא מצליח לנגן את סוג השידור הזה. אפשר לנסות בנגן חיצוני."
+        else -> "השידור נעצר. נסה שוב, עבור לערוץ אחר או פתח בנגן חיצוני."
+    }
+
     fun httpStatusOf(error: Throwable): Int? =
         generateSequence(error) { it.cause }
             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()

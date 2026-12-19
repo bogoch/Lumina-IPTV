@@ -90,18 +90,18 @@ val LuminaTypography = Typography(
         fontSize = 14.sp,
         lineHeight = 18.sp
     ),
+    // Labels carry Hebrew (times, "משודר", "ארכיון", chips): Heebo, which has Hebrew letters, and
+    // no extra letter spacing (Outfit is Latin-only, so Hebrew fell back to another font).
     labelMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = HeeboFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.4.sp
+        lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = HeeboFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 10.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.6.sp
+        fontSize = 11.sp,
+        lineHeight = 14.sp
     )
 )

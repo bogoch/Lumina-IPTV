@@ -111,6 +111,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -192,6 +193,7 @@ fun LuminaPlayerScreen(
     onToggleFavorite: () -> Unit,
     onSelectChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
     onZapChannel: (Int) -> Unit,
+    zapPreview: CachedChannelEntity? = null,
     onPlayNextEpisode: () -> Unit,
     onOpenMultiView: () -> Unit,
     supportsCatchup: Boolean = false,
@@ -289,6 +291,8 @@ fun LuminaPlayerScreen(
     // Sources already tried by automatic failover since playback was last healthy.
     val failoverTried = remember { mutableSetOf<String>() }
     var failoverNotice by remember { mutableStateOf<String?>(null) }
+    // Technical code of the last error, shown small under the plain Hebrew reason.
+    var errorCodeText by remember { mutableStateOf("") }
     // Errors since the stream last became ready (any kind).
     var attemptsSinceReady by remember { mutableIntStateOf(0) }
     // The source automatic failover just switched to; any other new source starts a fresh chain.
@@ -616,7 +620,9 @@ fun LuminaPlayerScreen(
                     }
                     isReconnecting = false
                     isBuffering = false
-                    errorText = "לא ניתן לנגן את הזרם כרגע (${error.errorCodeName}). בדוק חיבור רשת, נסה שוב או פתח בנגן חיצוני."
+                    val status = StreamErrorPolicy.httpStatusOf(error)
+                    errorText = StreamErrorPolicy.hebrewReason(error.errorCode, status)
+                    errorCodeText = status?.let { "${error.errorCodeName} · HTTP $it" } ?: error.errorCodeName
                 }
             }
         }
@@ -1193,6 +1199,40 @@ fun LuminaPlayerScreen(
             }
         }
 
+        // Zapping: the channel being zapped to shows at once; it starts when the presses stop.
+        if (zapPreview != null && !isInPipMode) {
+            Surface(
+                color = ObsidianSurface.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .safeDrawingPadding()
+                    .padding(24.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (zapPreview.number > 0) {
+                        Text(
+                            text = zapPreview.number.toString(),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = CinemaGold
+                        )
+                    }
+                    Text(
+                        text = zapPreview.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = PlatinumText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         // Automatic switch to a backup source: say so for a few seconds.
         LaunchedEffect(failoverNotice) {
             if (failoverNotice != null) {
@@ -1559,15 +1599,35 @@ fun LuminaPlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "שגיאה בניגון השידור",
+                    text = "לא מצליח לנגן את ${request.title.ifBlank { "השידור" }}",
                     style = MaterialTheme.typography.titleLarge,
-                    color = PlatinumText
+                    color = PlatinumText,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = errorText!!,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SlateMutedText
+                    color = SlateMutedText,
+                    textAlign = TextAlign.Center
                 )
+                if (isTv) {
+                    Text(
+                        text = "OK = נסה שוב  ·  למעלה / למטה = ערוץ אחר",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CinemaGold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                if (errorCodeText.isNotBlank()) {
+                    // Left-to-right island so the English code doesn't scramble the Hebrew line.
+                    Text(
+                        text = "\u2066$errorCodeText\u2069",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMutedText.copy(alpha = 0.7f)
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
