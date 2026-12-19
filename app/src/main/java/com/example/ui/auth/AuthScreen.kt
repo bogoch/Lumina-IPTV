@@ -127,7 +127,7 @@ fun AuthScreen(
                     .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
                     .padding(horizontal = 28.dp, vertical = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_icon_lumina_1796849843762),

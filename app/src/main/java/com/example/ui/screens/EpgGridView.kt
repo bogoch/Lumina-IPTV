@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import com.example.ui.components.heCount
@@ -134,6 +136,7 @@ fun EpgGridView(
     horizontalPadding: Dp,
     isTv: Boolean
 ) {
+    val isTvGrid = isTv
     val nowMs = remember { System.currentTimeMillis() }
     var presentationMode by remember(isTv) {
         mutableStateOf(if (isTv) EpgPresentationMode.TIMELINE else EpgPresentationMode.CARDS)
@@ -387,14 +390,14 @@ fun EpgGridView(
                 modifier = Modifier
                     .width(channelColWidth)
                     .fillMaxHeight()
-                    .clickable { jumpToTimestamp(nowMs) }
+                    .luminaInteractive(shape = RoundedCornerShape(10.dp), tvScale = 1f, onClick = { jumpToTimestamp(nowMs) })
                     .padding(horizontal = 10.dp)
                     .testTag("epg_jump_to_now"),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -532,7 +535,9 @@ fun EpgGridView(
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurface)
-                                .clickable { onPlayChannel(channel) },
+                                // Phone: tap the logo to play straight away. TV: no extra remote stop
+                                // inside the cell (OK opens the schedule, long press the actions).
+                                .then(if (isTvGrid) Modifier else Modifier.clickable { onPlayChannel(channel) }),
                             contentAlignment = Alignment.Center
                         ) {
                             if (channel.logoUrl.isNotBlank()) {
@@ -542,7 +547,7 @@ fun EpgGridView(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(3.dp)
+                                        .padding(4.dp)
                                 )
                             } else {
                                 Icon(
@@ -556,7 +561,7 @@ fun EpgGridView(
 
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = channel.name,
@@ -569,31 +574,38 @@ fun EpgGridView(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                // Hint only: the whole cell already opens the schedule.
                                 Surface(
                                     color = ElectricSapphire.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.clickable { onOpenChannelSchedule(channel) }
+                                    shape = RoundedCornerShape(6.dp)
                                 ) {
                                     Text(
-                                        text = "לוח ▾",
+                                        text = "לוח",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = ElectricSapphire,
+                                        color = ElectricSapphireBright,
                                         maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
                                 }
                                 if (channel.tvArchive) {
+                                    // Phone: tap target for the archive. TV: archive is in the long-press menu.
                                     Surface(
                                         color = CinemaGold.copy(alpha = 0.16f),
                                         shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.clickable { onOpenArchive(channel) }
+                                        modifier = if (isTvGrid) {
+                                            Modifier.semantics { contentDescription = "יש ארכיון" }
+                                        } else {
+                                            Modifier
+                                                .semantics { contentDescription = "ארכיון" }
+                                                .clickable { onOpenArchive(channel) }
+                                        }
                                     ) {
                                         Text(
                                             text = "↺",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = CinemaGold,
                                             maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                         )
                                     }
                                 }
@@ -715,7 +727,7 @@ fun EpgGridView(
                                                     },
                                                     shape = RoundedCornerShape(10.dp)
                                                 )
-                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
                                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                                                 Column(
@@ -735,7 +747,7 @@ fun EpgGridView(
                                                     )
                                                     if (showMetaRow) Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                     ) {
                                                         Text(
                                                             text = formatTimeRangeHm(prog.startTimeMs, prog.endTimeMs),
@@ -930,7 +942,7 @@ fun ChannelScheduleDialog(
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(5.dp)
+                                    .padding(4.dp)
                             )
                         } else {
                             Icon(
@@ -1090,7 +1102,7 @@ fun ChannelScheduleDialog(
                                         }
                                     )
                                     .padding(horizontal = if (isTv) 16.dp else 12.dp, vertical = if (isTv) 12.dp else 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1119,7 +1131,7 @@ fun ChannelScheduleDialog(
                                             shape = RoundedCornerShape(10.dp)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
@@ -1142,7 +1154,7 @@ fun ChannelScheduleDialog(
                                             shape = RoundedCornerShape(10.dp)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {

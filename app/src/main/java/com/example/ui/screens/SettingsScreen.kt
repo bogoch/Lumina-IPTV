@@ -220,7 +220,7 @@ fun SettingsScreen(
                 top = 14.dp,
                 bottom = if (isTv) 48.dp else 96.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "settings_title") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1368,7 +1368,7 @@ private fun SettingsCategoryNav(
     Column(
         modifier = modifier
             .background(ObsidianSurface)
-            .padding(horizontal = 14.dp, vertical = 18.dp)
+            .padding(horizontal = 14.dp, vertical = 16.dp)
             .testTag("settings_category_nav"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -1431,10 +1431,10 @@ private fun SettingsSectionCard(
             .clip(RoundedCornerShape(20.dp))
             .background(ObsidianSurface)
             .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
-            .padding(18.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,

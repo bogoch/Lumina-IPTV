@@ -119,7 +119,7 @@ fun CatchupArchiveDialog(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(5.dp)
+                                .padding(4.dp)
                         )
                     } else {
                         Icon(Icons.Filled.LiveTv, contentDescription = null, tint = ElectricSapphire)
@@ -334,7 +334,7 @@ fun CatchupArchiveDialog(
 
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
                                             text = "${formatTimeHm(prog.startTimeMs)} – ${formatTimeHm(prog.endTimeMs)}",

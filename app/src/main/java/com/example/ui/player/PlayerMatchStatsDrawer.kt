@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.phoneTouchTarget
 import com.example.ui.components.Bidi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -171,6 +172,7 @@ fun PlayerMoreOptionsDialog(
                         color = ObsidianSurfaceHighest,
                         shape = CircleShape,
                         modifier = Modifier
+                            .phoneTouchTarget()
                             .size(36.dp)
                             .luminaInteractive(shape = CircleShape, onClick = onDismiss)
                     ) {
@@ -413,6 +415,7 @@ fun PlayerBackupStreamDialog(
                         color = ObsidianSurfaceHighest,
                         shape = CircleShape,
                         modifier = Modifier
+                            .phoneTouchTarget()
                             .size(36.dp)
                             .luminaInteractive(shape = CircleShape, onClick = onDismiss)
                     ) {

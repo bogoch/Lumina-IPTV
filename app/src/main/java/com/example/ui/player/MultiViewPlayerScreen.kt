@@ -696,7 +696,7 @@ private fun MultiViewChannelPickerDialog(
                 .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianCanvas)
                 .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
-                .padding(18.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(

@@ -135,9 +135,9 @@ fun LiveBadge(modifier: Modifier = Modifier) {
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(LiveCrimsonStrong)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(
             modifier = Modifier
@@ -486,7 +486,7 @@ fun HeroSpotlightBanner(
                                 onClick = onPlayClick
                             )
                             .background(MaterialTheme.colorScheme.primary)
-                            .padding(horizontal = 22.dp, vertical = 12.dp)
+                            .padding(horizontal = 24.dp, vertical = 12.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -637,7 +637,7 @@ fun ChannelCard(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(5.dp)
+                        .padding(4.dp)
                 )
             } else {
                 Icon(
@@ -651,7 +651,7 @@ fun ChannelCard(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Line 1: number, name, small markers
             Row(
@@ -816,7 +816,7 @@ fun ChannelCard(
                 )
             }
         } else {
-            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     contentDescription = if (isFavorite) "הסר ממועדפים" else "הוסף למועדפים",
@@ -873,7 +873,7 @@ fun CompactChannelTile(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(5.dp)
+                            .padding(4.dp)
                     )
                 } else {
                     Icon(
@@ -968,9 +968,9 @@ fun PosterCard(
                         .padding(8.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(ObsidianCanvas.copy(alpha = 0.82f))
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Star,
@@ -1006,9 +1006,9 @@ fun PosterCard(
                         .clip(RoundedCornerShape(10.dp))
                         .background(ObsidianCanvas.copy(alpha = 0.88f))
                         .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,

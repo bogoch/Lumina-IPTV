@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.phoneTouchTarget
 import com.example.ui.components.heCount
 import com.example.ui.components.Bidi
 import androidx.compose.foundation.BorderStroke
@@ -211,6 +212,7 @@ fun FootballCenterDialog(
                                 color = ObsidianSurfaceHighest,
                                 shape = CircleShape,
                                 modifier = Modifier
+                                    .phoneTouchTarget()
                                     .size(40.dp)
                                     .testTag("football_center_refresh")
                                     .luminaInteractive(shape = CircleShape, onClick = onRefreshFixtures)
@@ -237,6 +239,7 @@ fun FootballCenterDialog(
                                 color = ObsidianSurfaceHighest,
                                 shape = CircleShape,
                                 modifier = Modifier
+                                    .phoneTouchTarget()
                                     .size(40.dp)
                                     .testTag("football_center_close")
                                     .luminaInteractive(shape = CircleShape, onClick = onDismiss)
@@ -322,7 +325,7 @@ fun FootballCenterDialog(
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Splitscreen,
@@ -416,7 +419,7 @@ fun FootballCenterDialog(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(ObsidianSurfaceElevated)
                                             .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(14.dp))
-                                            .padding(18.dp),
+                                            .padding(16.dp),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text(
@@ -720,7 +723,7 @@ private fun FixtureMatchCard(
             if (!broadcasterLabel.isNullOrBlank()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.LiveTv,
@@ -781,11 +784,11 @@ private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, mod
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         when {
             fixture.isLive -> {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(LiveCrimson))
                     val minute = fixture.statusDetail.ifBlank { "חי" }
                     Text(
@@ -894,6 +897,7 @@ private fun FixtureTeamLine(
 private fun RowAction(icon: ImageVector, description: String, tint: Color, onClick: () -> Unit) {
     Box(
         modifier = Modifier
+            .phoneTouchTarget()
             .size(36.dp)
             .luminaInteractive(shape = CircleShape, onClick = onClick)
             .background(ObsidianSurfaceHighest),
@@ -928,7 +932,7 @@ private fun TeamBadgeColumn(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(5.dp)
+                        .padding(4.dp)
                 )
             } else {
                 Icon(
@@ -1018,7 +1022,7 @@ private fun SelectableFollowChip(
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (selected) {
                 Icon(
@@ -1192,7 +1196,7 @@ private fun RankedCandidateRow(
             }
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = candidate.channel.name,
                 style = MaterialTheme.typography.titleSmall,
@@ -1228,7 +1232,7 @@ private fun RankedCandidateRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricSapphire,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
                 }

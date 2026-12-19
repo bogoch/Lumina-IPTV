@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.phoneTouchTarget
 import com.example.ui.components.heCount
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,7 +104,7 @@ fun MyRemindersDialog(
                     .clip(RoundedCornerShape(28.dp))
                     .background(ObsidianSurface)
                     .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -153,6 +154,7 @@ fun MyRemindersDialog(
                         color = ObsidianSurfaceHighest,
                         shape = CircleShape,
                         modifier = Modifier
+                            .phoneTouchTarget()
                             .size(40.dp)
                             .testTag("my_reminders_close_button")
                             .luminaInteractive(shape = CircleShape, onClick = onDismiss)
@@ -278,7 +280,7 @@ private fun ReminderItemCard(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = record.programTitle,

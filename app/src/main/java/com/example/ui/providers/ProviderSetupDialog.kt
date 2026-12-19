@@ -126,7 +126,7 @@ fun ProviderSetupDialog(
                 .clip(RoundedCornerShape(28.dp))
                 .background(ObsidianSurface)
                 .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
-                .padding(22.dp)
+                .padding(24.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {

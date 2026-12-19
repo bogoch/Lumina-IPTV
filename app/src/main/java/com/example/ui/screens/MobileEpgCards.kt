@@ -195,7 +195,7 @@ internal fun MobileEpgCardsList(
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(5.dp)
+                                    .padding(4.dp)
                             )
                         } else {
                             Icon(
@@ -241,7 +241,7 @@ internal fun MobileEpgCardsList(
                         Row(
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.CalendarMonth,

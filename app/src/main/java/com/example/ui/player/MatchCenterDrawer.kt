@@ -1,5 +1,7 @@
 package com.example.ui.player
 
+import androidx.compose.ui.unit.TextUnit
+import com.example.ui.components.phoneTouchTarget
 import com.example.ui.theme.EaseOutStrong
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animate
@@ -127,6 +129,10 @@ private val SubIn = Color(0xFF34D399)
 
 /** Tabular figures so scores and minutes don't jump around as they change. */
 internal val NumberStyle = TextStyle(fontFamily = OutfitFontFamily, fontFeatureSettings = "tnum")
+
+/** Small fixed sizes in the match centre, +2sp on TV like the theme's own TV text bump. */
+@Composable
+internal fun matchSp(base: Int): TextUnit = if (LocalIsTvMode.current) (base + 2).sp else base.sp
 
 /** The two clubs' colours, made readable on the dark panel and kept apart from each other. */
 internal data class TeamPalette(val home: Color, val away: Color)
@@ -694,7 +700,7 @@ private fun StatusPill(fixture: FootballFixture) {
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -704,7 +710,7 @@ private fun StatusPill(fixture: FootballFixture) {
         Text(
             text = ltr(label),
             style = NumberStyle,
-            fontSize = 13.sp,
+            fontSize = matchSp(13),
             color = if (fixture.isLive) LiveCrimsonText else SlateMutedText,
             fontWeight = FontWeight.SemiBold
         )
@@ -801,7 +807,7 @@ private fun PossessionBlock(row: MatchStatRow, palette: TeamPalette) {
                 style = MaterialTheme.typography.labelLarge,
                 color = SlateMutedText,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f).padding(bottom = 3.dp)
+                modifier = Modifier.weight(1f).padding(bottom = 4.dp)
             )
             Text(row.awayValue, style = NumberStyle, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = palette.away)
         }
@@ -825,7 +831,7 @@ private fun StatRow(row: MatchStatRow, palette: TeamPalette) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
+            .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -967,13 +973,13 @@ private fun EventRow(ev: MatchTimelineEvent, scoreAfter: String?, palette: TeamP
         Column(
             modifier = Modifier.width(64.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             EventIcon(ev)
             Text(
                 text = ltr(ev.minute.ifBlank { "—" }),
                 style = NumberStyle,
-                fontSize = 13.sp,
+                fontSize = matchSp(13),
                 fontWeight = FontWeight.SemiBold,
                 color = SlateMutedText
             )
@@ -981,7 +987,7 @@ private fun EventRow(ev: MatchTimelineEvent, scoreAfter: String?, palette: TeamP
                 Text(
                     text = "⁦$scoreAfter⁩",
                     style = NumberStyle,
-                    fontSize = 13.sp,
+                    fontSize = matchSp(13),
                     fontWeight = FontWeight.Bold,
                     color = PlatinumText
                 )
@@ -1141,8 +1147,8 @@ private fun TeamSwitch(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(ObsidianCanvas)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         listOf(true, false).forEach { isHome ->
             val selected = isHome == homeSelected
@@ -1171,7 +1177,7 @@ private fun TeamSwitch(
                     Text(
                         text = "⁦$formation⁩",
                         style = NumberStyle,
-                        fontSize = 12.sp,
+                        fontSize = matchSp(12),
                         color = SlateMutedText
                     )
                 }
@@ -1258,7 +1264,7 @@ private fun PlayerMarker(player: LineupPlayer, color: Color, revealed: Boolean) 
                 Text(
                     text = player.jersey.ifBlank { "•" },
                     style = NumberStyle,
-                    fontSize = 13.sp,
+                    fontSize = matchSp(13),
                     fontWeight = FontWeight.Bold,
                     color = onColor(color)
                 )
@@ -1317,7 +1323,7 @@ private fun BenchRow(player: LineupPlayer, color: Color, revealed: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 5.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1347,7 +1353,7 @@ private fun BenchRow(player: LineupPlayer, color: Color, revealed: Boolean) {
         if (revealed && player.subbedIn) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Icon(Icons.Filled.ArrowUpward, contentDescription = "נכנס", tint = SubIn, modifier = Modifier.size(13.dp))
-                Text(ltr(player.subMinute), style = NumberStyle, fontSize = 12.sp, color = SubIn)
+                Text(ltr(player.subMinute), style = NumberStyle, fontSize = matchSp(12), color = SubIn)
             }
         }
     }
@@ -1389,7 +1395,7 @@ private fun LazyListScope.matchPicker(
     onPick: (FootballFixture) -> Unit
 ) {
     item(key = "picker_head") {
-        Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = if (detected) "בחר משחק אחר" else "באיזה משחק אתה צופה?",
                 style = MaterialTheme.typography.titleMedium,
@@ -1470,7 +1476,7 @@ private fun FixtureRow(
             Text(
                 text = ltr(statusLabel(fixture)),
                 style = NumberStyle,
-                fontSize = 13.sp,
+                fontSize = matchSp(13),
                 fontWeight = FontWeight.SemiBold,
                 color = if (fixture.isLive) LiveCrimsonText else SlateMutedText
             )
@@ -1543,6 +1549,7 @@ private fun WatchMatchButton(channelLabel: String, onClick: () -> Unit) {
 private fun SmallAction(icon: ImageVector, description: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
+            .phoneTouchTarget()
             .size(36.dp)
             .luminaInteractive(shape = CircleShape, onClick = onClick)
             .background(ObsidianSurfaceHighest),
@@ -1560,7 +1567,7 @@ internal fun HintBlock(title: String, subtitle: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 22.dp),
+            .padding(horizontal = 8.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

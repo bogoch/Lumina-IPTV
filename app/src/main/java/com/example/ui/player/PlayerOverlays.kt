@@ -243,7 +243,7 @@ internal fun GestureHudOverlay(
                 Column(
                     modifier = Modifier
                         .width(176.dp)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -279,7 +279,7 @@ internal fun GestureHudOverlay(
                 Column(
                     modifier = Modifier
                         .width(176.dp)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

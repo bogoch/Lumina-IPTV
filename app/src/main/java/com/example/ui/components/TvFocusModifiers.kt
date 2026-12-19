@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -259,4 +260,13 @@ fun ProvideTvFocusIndication(isTv: Boolean, content: @androidx.compose.runtime.C
             content = content
         )
     }
+}
+
+/**
+ * Phone only: reserves a 48dp touch area around a smaller round button (36-40dp) so a finger
+ * can't miss it or hit its neighbour. The visible circle keeps its size; TV is unchanged.
+ * Put it before the button's own size.
+ */
+fun Modifier.phoneTouchTarget(): Modifier = composed {
+    if (LocalIsTvMode.current) this else this.minimumInteractiveComponentSize()
 }
