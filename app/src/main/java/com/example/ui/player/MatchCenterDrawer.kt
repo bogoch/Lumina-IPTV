@@ -272,18 +272,24 @@ fun PlayerMatchStatsDrawer(
         val step = listState.layoutInfo.viewportSize.height * 0.6f
         pendingScroll[0] += if (down) step else -step
         scrollJob[0]?.cancel()
-        scrollJob[0] = scope.launch {
-            listState.scroll {
-                val total = pendingScroll[0]
-                var prev = 0f
-                animate(0f, total, animationSpec = tween(180, easing = EaseOutStrong)) { v, _ ->
-                    val consumed = scrollBy(v - prev)
-                    pendingScroll[0] -= consumed
-                    prev = v
+        val job = scope.launch {
+            try {
+                listState.scroll {
+                    val total = pendingScroll[0]
+                    var prev = 0f
+                    animate(0f, total, animationSpec = tween(180, easing = EaseOutStrong)) { v, _ ->
+                        val consumed = scrollBy(v - prev)
+                        pendingScroll[0] -= consumed
+                        prev = v
+                    }
                 }
+            } finally {
+                // Finished, or stopped by anything other than our own next press (a finger drag,
+                // a bring-into-view scroll): drop the leftover so it never adds to a later step.
+                if (scrollJob[0] === coroutineContext[Job]) pendingScroll[0] = 0f
             }
-            pendingScroll[0] = 0f
         }
+        scrollJob[0] = job
         return true
     }
 

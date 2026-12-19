@@ -393,7 +393,7 @@ fun HeroSpotlightBanner(
                 )
         )
 
-        // Live: the channel logo at its real size in the empty top corner (phone) / beside the title (TV handled by side cards).
+        // Live: the channel logo at its real size in the empty top corner (TV with side cards: before the title).
         if (isLive && backdropUrl.isNotBlank() && (!isTv || sideContent == null)) {
             Box(
                 modifier = Modifier
@@ -453,13 +453,36 @@ fun HeroSpotlightBanner(
                     }
                 }
 
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = PlatinumText,
-                    maxLines = if (isTv) 1 else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // TV with side cards: the logo can't go in the corner, so it sits before the name.
+                    if (isLive && isTv && sideContent != null && backdropUrl.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = backdropUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = PlatinumText,
+                        maxLines = if (isTv) 1 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 if (subtitle.isNotBlank()) {
                     Text(

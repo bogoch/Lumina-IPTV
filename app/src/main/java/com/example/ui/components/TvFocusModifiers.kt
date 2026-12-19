@@ -123,6 +123,9 @@ fun Modifier.luminaInteractive(
         .onFocusChanged { state ->
             if (state.isFocused) {
                 onFocused?.invoke()
+            } else {
+                // A long press can open a dialog that takes focus; its KeyUp never comes back here.
+                keyPress.reset()
             }
         }
         .onPreviewKeyEvent { event ->
@@ -187,6 +190,12 @@ internal class DpadPressState {
     var isDown by mutableStateOf(false)
         private set
 
+    fun reset() {
+        down = false
+        isDown = false
+        longFired = false
+    }
+
     fun handle(event: androidx.compose.ui.input.key.KeyEvent, onClick: () -> Unit, onLongClick: (() -> Unit)?) {
         when (event.type) {
             KeyEventType.KeyDown -> {
@@ -197,6 +206,7 @@ internal class DpadPressState {
                     longFired = false
                 } else if (down && !longFired && onLongClick != null) {
                     longFired = true
+                    isDown = false
                     onLongClick()
                 }
             }
