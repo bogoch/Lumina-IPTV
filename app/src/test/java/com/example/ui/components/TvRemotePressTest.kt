@@ -49,6 +49,18 @@ class TvRemotePressTest {
     }
 
     @Test
+    fun isDownWhileHeldForPressFeedback() {
+        val s = DpadPressState()
+        assertEquals(false, s.isDown)
+        s.handle(key(AndroidKeyEvent.ACTION_DOWN), onClick, onLong)
+        assertEquals(true, s.isDown)
+        s.handle(key(AndroidKeyEvent.ACTION_DOWN, repeat = 1), onClick, onLong)
+        assertEquals(true, s.isDown)
+        s.handle(key(AndroidKeyEvent.ACTION_UP), onClick, onLong)
+        assertEquals(false, s.isDown)
+    }
+
+    @Test
     fun holdingLongClicksOnceAndSkipsClick() {
         val s = DpadPressState()
         s.handle(key(AndroidKeyEvent.ACTION_DOWN), onClick, onLong)
