@@ -430,6 +430,24 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[booleanPreferencesKey("anti_spoiler_temporary")] = value }
     }
 
+    /** Reminders this device set because another device shared them (cancelled with them). */
+    suspend fun syncedReminderKeys(): Set<String> =
+        context.luminaDataStore.data.first()[stringSetPreferencesKey("synced_reminder_keys")] ?: emptySet()
+
+    suspend fun addSyncedReminderKey(key: String) {
+        context.luminaDataStore.edit { prefs ->
+            val k = stringSetPreferencesKey("synced_reminder_keys")
+            prefs[k] = (prefs[k] ?: emptySet()) + key
+        }
+    }
+
+    suspend fun removeSyncedReminderKey(key: String) {
+        context.luminaDataStore.edit { prefs ->
+            val k = stringSetPreferencesKey("synced_reminder_keys")
+            prefs[k] = (prefs[k] ?: emptySet()) - key
+        }
+    }
+
     /** Auto reminders for the followed teams' matches (on by default). */
     val autoRemindFollowedTeams: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
         prefs[booleanPreferencesKey("auto_remind_followed_teams")] ?: true

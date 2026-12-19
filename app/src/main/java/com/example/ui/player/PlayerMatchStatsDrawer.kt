@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Splitscreen
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
@@ -135,6 +136,7 @@ fun PlayerMoreOptionsDialog(
     onLockScreen: () -> Unit,
     onEnterPiP: () -> Unit,
     onOpenExternalPlayer: () -> Unit,
+    onSendToTv: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     PlayerInlineDialog(onDismiss = onDismiss, maxWidth = 520.dp) {
@@ -284,6 +286,15 @@ fun PlayerMoreOptionsDialog(
                             label = "נעילת מסך",
                             modifier = tileMod,
                             onClick = { onDismiss(); onLockScreen() }
+                        )
+                    }
+                    if (!isTv && onSendToTv != null) {
+                        MoreOptionTile(
+                            icon = Icons.Filled.Tv,
+                            label = "שלח לטלוויזיה",
+                            tint = CinemaGold,
+                            modifier = tileMod,
+                            onClick = { onDismiss(); onSendToTv() }
                         )
                     }
                     if (canPiP) {

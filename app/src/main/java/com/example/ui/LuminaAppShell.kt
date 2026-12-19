@@ -380,6 +380,10 @@ fun LuminaAuthenticatedRoot(
         }
     }
 
+    // The TV plays what the phone sends ("שלח לטלוויזיה").
+    LaunchedEffect(effectiveTvMode) {
+        if (effectiveTvMode) luminaViewModel.startCastReceiver()
+    }
     CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode) {
     ProvideTvFocusIndication(effectiveTvMode) {
         Box(
@@ -840,6 +844,7 @@ fun LuminaAuthenticatedRoot(
                         }
                     },
                     onStartOverCurrentProgram = luminaViewModel::playStartOverForActiveChannel,
+                    onSendToTv = { pos -> luminaViewModel.sendToTv(playback, pos) },
                     preferredAudioLang = preferredAudioLangPref,
                     preferredSubtitleLang = preferredSubtitleLangPref,
                     activeGoalAlert = activeGoalAlert,

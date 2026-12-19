@@ -224,6 +224,8 @@ fun LuminaPlayerScreen(
     onPlayCatchupProgram: (CachedEpgEntity) -> Unit = {},
     onToggleProgramReminder: (CachedEpgEntity) -> Unit = {},
     onStartOverCurrentProgram: () -> Unit = {},
+    /** Phone: hand what is playing to the TV, at the current position. */
+    onSendToTv: (Long) -> Unit = {},
     preferredAudioLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     activeGoalAlert: LiveGoalAlert? = null,
@@ -2400,6 +2402,7 @@ fun LuminaPlayerScreen(
                 onToggleAudioOnlyMode = { isAudioOnlyMode = !isAudioOnlyMode },
                 onCycleAspectRatio = { onChangeAspectRatio(aspectRatioMode.next()) },
                 onStartOver = onStartOverCurrentProgram,
+                onSendToTv = { onSendToTv(exoPlayer.currentPosition.coerceAtLeast(0L)) },
                 onOpenCatchup = onOpenCatchupArchive,
                 onOpenMultiView = onOpenMultiView,
                 onOpenBackupStreams = { showBackupDialog = true },
