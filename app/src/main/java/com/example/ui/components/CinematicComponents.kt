@@ -687,9 +687,10 @@ fun ChannelCard(
                     color = SlateMutedText,
                     modifier = Modifier.widthIn(min = 22.dp)
                 )
-                // Name + markers take the room left after the number and the capped "next" text.
+                // Name + markers get two thirds of the row after the number, "next" at most one
+                // third, so neither the name nor the markers are squeezed out by the other.
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(2f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -723,7 +724,6 @@ fun ChannelCard(
                     StreamQualityChip(channel)
                 }
                 // Up next, on the far side of the first line to keep rows two lines tall.
-                // Capped so it never takes the name's room.
                 if (nextProg != null && currentProg != null) {
                     Text(
                         text = "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${Bidi.isolate(nextProg.title)}",
@@ -732,7 +732,7 @@ fun ChannelCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.widthIn(max = if (isTv) 340.dp else 120.dp)
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }
