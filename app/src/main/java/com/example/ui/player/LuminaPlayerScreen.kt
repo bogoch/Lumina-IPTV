@@ -231,6 +231,8 @@ fun LuminaPlayerScreen(
     onResumeLiveFromPause: (Long) -> Unit = {},
     /** In catch-up / paused live: jump back to the live broadcast. */
     onReturnToLive: () -> Unit = {},
+    recordingKeys: Set<String> = emptySet(),
+    onToggleRecording: ((CachedEpgEntity) -> Unit)? = null,
     preferredAudioLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     activeGoalAlert: LiveGoalAlert? = null,
@@ -2427,6 +2429,8 @@ fun LuminaPlayerScreen(
                     },
                     onToggleReminder = onToggleProgramReminder,
                     onDismiss = { showScheduleDialog = false },
+                    recordingKeys = recordingKeys,
+                    onToggleRecording = onToggleRecording,
                     inline = true
                 )
             }

@@ -191,6 +191,8 @@ fun LuminaAuthenticatedRoot(
     val autoRemindFollowedTeamsPref by luminaViewModel.autoRemindFollowedTeams.collectAsStateWithLifecycle()
     val epgKeywordsPref by luminaViewModel.epgKeywordsPref.collectAsStateWithLifecycle()
     val morningSummaryPref by luminaViewModel.morningSummaryEnabled.collectAsStateWithLifecycle()
+    val recordings by luminaViewModel.recordings.collectAsStateWithLifecycle()
+    val recordingKeys = remember(recordings) { recordings.map { it.key }.toSet() }
     val preferIsraeliStreamsPref by luminaViewModel.preferIsraeliStreamsPref.collectAsStateWithLifecycle()
     val highlightlyKeyPref by luminaViewModel.highlightlyKeyPref.collectAsStateWithLifecycle()
     val liveOnlyModePref by luminaViewModel.liveOnlyModePref.collectAsStateWithLifecycle()
@@ -471,6 +473,9 @@ fun LuminaAuthenticatedRoot(
                                         fixtureBroadcasters = fixtureBroadcasters,
                                         onWatchFixture = luminaViewModel::onFixtureWatchClicked,
                                         onToggleFixtureReminder = ::requestOrToggleFixtureReminder,
+                                        recordings = recordings,
+                                        onPlayRecording = luminaViewModel::playRecording,
+                                        onDeleteRecording = luminaViewModel::deleteRecording,
                                         onToggleFavorite = luminaViewModel::toggleFavorite,
                                         onNavigateToLive = { currentTab = LuminaTab.LIVE },
                                         onNavigateToMovies = { currentTab = LuminaTab.MOVIES },
@@ -850,6 +855,11 @@ fun LuminaAuthenticatedRoot(
                     onSendToTv = { pos -> luminaViewModel.sendToTv(playback, pos) },
                     onResumeLiveFromPause = luminaViewModel::resumeLiveFromPause,
                     onReturnToLive = luminaViewModel::returnToLive,
+                    recordingKeys = recordingKeys,
+                    onToggleRecording = { prog ->
+                        liveChannels.firstOrNull { it.streamId == playback.itemKey }
+                            ?.let { luminaViewModel.toggleRecording(it, prog) }
+                    },
                     preferredAudioLang = preferredAudioLangPref,
                     preferredSubtitleLang = preferredSubtitleLangPref,
                     activeGoalAlert = activeGoalAlert,
@@ -1003,7 +1013,9 @@ fun LuminaAuthenticatedRoot(
                     onPlayLive = { luminaViewModel.playLiveChannel(ch) },
                     onPlayCatchup = { prog -> luminaViewModel.playCatchupProgram(ch, prog) },
                     onToggleReminder = { prog -> requestOrToggleMatchReminder(ch, prog) },
-                    onDismiss = { scheduleDialogChannel = null }
+                    onDismiss = { scheduleDialogChannel = null },
+                    recordingKeys = recordingKeys,
+                    onToggleRecording = { prog -> luminaViewModel.toggleRecording(ch, prog) }
                 )
             }
 

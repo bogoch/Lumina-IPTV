@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.data.cloud.RemoteCommands
 import com.example.ui.components.MatchdayCard
 import com.example.viewmodel.NowForYou
 import com.example.viewmodel.Matchday
@@ -146,7 +147,10 @@ fun HomeScreen(
     restoreFocusToken: Int = 0,
     fixtureBroadcasters: Map<String, String> = emptyMap(),
     onWatchFixture: (FootballFixture) -> Unit = {},
-    onToggleFixtureReminder: (FootballFixture) -> Unit = {}
+    onToggleFixtureReminder: (FootballFixture) -> Unit = {},
+    recordings: List<RemoteCommands.Recording> = emptyList(),
+    onPlayRecording: (RemoteCommands.Recording) -> Unit = {},
+    onDeleteRecording: (RemoteCommands.Recording) -> Unit = {}
 ) {
     if (activePlaylist == null) {
         EmptyProviderHero(onAddProviderClick = onAddProvider)
@@ -191,6 +195,23 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmRemoveItem = null }) { Text("ביטול") }
+            }
+        )
+    }
+    var confirmDeleteRecording by remember { mutableStateOf<RemoteCommands.Recording?>(null) }
+    confirmDeleteRecording?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteRecording = null },
+            title = { Text("למחוק את ההקלטה?") },
+            text = { Text(rec.title) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteRecording(rec)
+                    confirmDeleteRecording = null
+                }) { Text("מחק") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteRecording = null }) { Text("ביטול") }
             }
         )
     }
@@ -634,6 +655,53 @@ fun HomeScreen(
                                 }
                             }
                         )
+                    }
+                }
+            }
+        }
+
+        // Recordings: programmes marked "record", played from the provider's archive.
+        val shownRecordings = recordings.filter { rec ->
+            val days = channels.firstOrNull { it.streamId == rec.streamId }?.tvArchiveDurationDays ?: 1
+            val now = System.currentTimeMillis()
+            rec.endMs > now || RemoteCommands.isPlayable(rec, days, now)
+        }
+        if (shownRecordings.isNotEmpty()) {
+            item(key = "home_recordings") {
+                SectionHeader(
+                    title = "הקלטות",
+                    subtitle = if (isTv) null else "מהארכיון של הספק. לחיצה ארוכה מוחקת"
+                )
+                Spacer(Modifier.height(10.dp))
+                val nowMs = System.currentTimeMillis()
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(shownRecordings, key = { "rec_${it.key}" }) { rec ->
+                        val ready = rec.endMs <= nowMs
+                        Column(
+                            modifier = Modifier
+                                .width(if (isTv) 240.dp else 200.dp)
+                                .luminaInteractive(
+                                    shape = RoundedCornerShape(16.dp),
+                                    tvScale = 1.04f,
+                                    unfocusedBorderColor = if (ready) LiveCrimson.copy(alpha = 0.45f) else ObsidianGlassBorder,
+                                    onClick = { onPlayRecording(rec) },
+                                    onLongClick = { confirmDeleteRecording = rec }
+                                )
+                                .background(ObsidianSurface)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(rec.channelName, style = MaterialTheme.typography.labelMedium, color = SlateMutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(rec.title, style = MaterialTheme.typography.titleSmall, color = PlatinumText, fontWeight = FontWeight.Bold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = if (ready) "● מוכן לצפייה" else "יוקלט ב־" + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(rec.startMs)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (ready) LiveCrimson else CinemaGold
+                            )
+                        }
                     }
                 }
             }

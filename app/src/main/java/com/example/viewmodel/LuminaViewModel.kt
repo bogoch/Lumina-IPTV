@@ -514,7 +514,8 @@ class LuminaViewModel(
     val favorites: StateFlow<List<FavoriteItem>> = rawCloudFavorites
         .map { list ->
             list.filterNot {
-                it.itemKey.startsWith(PlaylistProfile.WATCHLIST_KEY_PREFIX) || RemoteCommands.isReminder(it.itemKey)
+                it.itemKey.startsWith(PlaylistProfile.WATCHLIST_KEY_PREFIX) ||
+                    RemoteCommands.isReminder(it.itemKey) || RemoteCommands.isRecording(it.itemKey)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -1472,6 +1473,80 @@ class LuminaViewModel(
                         }
                     }
                 }
+        }
+    }
+
+    /** Recordings of the active provider (kept in the favourites collection, so every device has them). */
+    val recordings: StateFlow<List<RemoteCommands.Recording>> =
+        combine(activePlaylistId, rawCloudFavorites) { id, list ->
+            if (id == null) emptyList()
+            else list.filter { it.playlistId == id }
+                .mapNotNull { RemoteCommands.parseRecording(it.itemKey, it.title, it.category, it.id) }
+                .sortedByDescending { it.startMs }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /**
+     * "Record" a programme on a channel with an archive: after it ends it shows under "הקלטות"
+     * and plays from the provider's archive (nothing is downloaded to the device).
+     */
+    fun toggleRecording(channel: CachedChannelEntity, program: CachedEpgEntity) {
+        val pl = activePlaylist.value ?: return
+        if (pl.playlistType != PlaylistType.XTREAM || !channel.tvArchive) {
+            _statusBanner.value = "הקלטה אפשרית רק בערוצים עם ארכיון אצל ספק Xtream."
+            return
+        }
+        val key = RemoteCommands.recordingItemKey(channel.streamId, program.startTimeMs, program.endTimeMs)
+        safeScope.launch {
+            val existing = rawCloudFavorites.value.firstOrNull { it.itemKey == key }
+            if (existing != null) {
+                cloudRepo.toggleFavorite(currentUserId, existing, existing.id)
+                _statusBanner.value = "ההקלטה של \"${program.title}\" בוטלה."
+            } else {
+                val item = FavoriteItem(
+                    userId = currentUserId,
+                    playlistId = pl.id,
+                    itemKey = key.take(200),
+                    contentType = MediaContentType.LIVE.name,
+                    title = program.title.ifBlank { channel.name }.take(200),
+                    category = channel.name.take(120)
+                )
+                val res = cloudRepo.toggleFavorite(currentUserId, item, null)
+                _statusBanner.value = if (res.isSuccess) {
+                    "\"${program.title}\" יוקלט. אחרי שייגמר הוא יופיע בדף הבית תחת הקלטות."
+                } else "ההקלטה לא נשמרה. בדוק חיבור לאינטרנט."
+            }
+        }
+    }
+
+    fun playRecording(rec: RemoteCommands.Recording) {
+        val ch = liveChannels.value.firstOrNull { it.streamId == rec.streamId }
+        if (ch == null) {
+            _statusBanner.value = "הערוץ של ההקלטה כבר לא נמצא אצל הספק."
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        if (!RemoteCommands.isPlayable(rec, ch.tvArchiveDurationDays, nowMs)) {
+            _statusBanner.value = if (rec.endMs > nowMs) "התוכנית עוד לא נגמרה." else "ההקלטה כבר יצאה מהארכיון של הספק."
+            return
+        }
+        playCatchupProgram(
+            ch,
+            CachedEpgEntity(
+                playlistId = activePlaylist.value?.id.orEmpty(),
+                channelEpgId = ch.epgChannelId,
+                title = rec.title,
+                description = "",
+                startTimeMs = rec.startMs,
+                endTimeMs = rec.endMs
+            )
+        )
+    }
+
+    fun deleteRecording(rec: RemoteCommands.Recording) {
+        safeScope.launch {
+            rawCloudFavorites.value.filter { it.itemKey == rec.key }.forEach {
+                cloudRepo.toggleFavorite(currentUserId, it, it.id)
+            }
         }
     }
 

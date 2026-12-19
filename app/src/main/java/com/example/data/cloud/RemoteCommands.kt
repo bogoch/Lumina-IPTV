@@ -24,6 +24,40 @@ object RemoteCommands {
 
     fun isStaleCast(sentAtMs: Long, nowMs: Long): Boolean = sentAtMs > 0L && nowMs - sentAtMs > CAST_STALE_MS
 
+    const val RECORDING_PREFIX = "rec::"
+
+    /** A "recording": the provider's archive keeps the programme; this marks it for the list. */
+    data class Recording(
+        val streamId: String,
+        val startMs: Long,
+        val endMs: Long,
+        val title: String,
+        val channelName: String,
+        val docId: String = ""
+    ) {
+        val key: String get() = recordingItemKey(streamId, startMs, endMs)
+    }
+
+    fun recordingItemKey(streamId: String, startMs: Long, endMs: Long): String =
+        "$RECORDING_PREFIX$streamId::$startMs::$endMs"
+
+    fun isRecording(itemKey: String): Boolean = itemKey.startsWith(RECORDING_PREFIX)
+
+    fun parseRecording(itemKey: String, title: String, channelName: String, docId: String = ""): Recording? {
+        if (!isRecording(itemKey)) return null
+        val parts = itemKey.removePrefix(RECORDING_PREFIX).split("::")
+        if (parts.size < 3) return null
+        val end = parts.last().toLongOrNull() ?: return null
+        val start = parts[parts.size - 2].toLongOrNull() ?: return null
+        val streamId = parts.dropLast(2).joinToString("::")
+        if (streamId.isBlank() || end <= start) return null
+        return Recording(streamId, start, end, title, channelName, docId)
+    }
+
+    /** Still in the provider's archive (kept [archiveDays] days; 1 when the provider doesn't say). */
+    fun isPlayable(rec: Recording, archiveDays: Int, nowMs: Long): Boolean =
+        rec.endMs <= nowMs && rec.startMs >= nowMs - (archiveDays.takeIf { it > 0 } ?: 1) * 24L * 3_600_000L
+
     fun reminderItemKey(streamId: String, startTimeMs: Long): String = "$REMINDER_PREFIX$streamId::$startTimeMs"
 
     fun isReminder(itemKey: String): Boolean = itemKey.startsWith(REMINDER_PREFIX)
