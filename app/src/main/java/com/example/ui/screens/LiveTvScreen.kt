@@ -48,6 +48,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
@@ -68,6 +77,9 @@ import com.example.ui.components.EmptyProviderHero
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.SimpleEmptyState
+import com.example.ui.components.SyncErrorCard
+import com.example.ui.components.SyncProgressBanner
+import com.example.data.iptv.SyncProgress
 import com.example.ui.components.luminaInteractive
 import com.example.ui.components.sortChannelsByFavoriteOrder
 import com.example.ui.theme.CinemaGold
@@ -115,7 +127,13 @@ fun LiveTvScreen(
     onOpenFootballCenter: () -> Unit = {},
     scheduledRemindersCount: Int = 0,
     onOpenMyReminders: () -> Unit = {},
-    onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> }
+    onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
+    syncProgress: SyncProgress = SyncProgress(),
+    lastSyncError: String? = null,
+    onRetrySync: () -> Unit = {},
+    // TV: after the player closes, put the remote's focus back on the channel just watched.
+    restoreFocusChannelId: String? = null,
+    restoreFocusToken: Int = 0
 ) {
     if (activePlaylist == null) {
         EmptyProviderHero(onAddProviderClick = onAddProvider)
@@ -128,6 +146,14 @@ fun LiveTvScreen(
     var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
     var isReorderingFavorites by remember(activePlaylist.id) { mutableStateOf(false) }
     var showEpgGrid by remember { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val restoreFocusRequester = remember { FocusRequester() }
+    fun restoreTargetModifier(streamId: String): Modifier =
+        if (isTv && streamId == restoreFocusChannelId) Modifier.focusRequester(restoreFocusRequester) else Modifier
+    // Acts once per player close (token change), not every time this screen or a view opens.
+    var handledRestoreToken by rememberSaveable { mutableIntStateOf(restoreFocusToken) }
 
     val activeViewMode = when {
         favoritesOnly && isReorderingFavorites -> LiveViewMode.LIST
@@ -145,6 +171,18 @@ fun LiveTvScreen(
             }
         }
         if (favoritesOnly) sortChannelsByFavoriteOrder(base, favoriteChannelOrder) else base
+    }
+
+
+    LaunchedEffect(restoreFocusToken) {
+        if (restoreFocusToken == handledRestoreToken) return@LaunchedEffect
+        handledRestoreToken = restoreFocusToken
+        if (!isTv || activeViewMode == LiveViewMode.EPG) return@LaunchedEffect
+        val idx = filteredChannels.indexOfFirst { it.streamId == restoreFocusChannelId }
+        if (idx < 0) return@LaunchedEffect
+        if (activeViewMode == LiveViewMode.GRID) gridState.scrollToItem(idx) else listState.scrollToItem(idx)
+        withFrameNanos { }
+        runCatching { restoreFocusRequester.requestFocus() }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -175,68 +213,43 @@ fun LiveTvScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                IconButton(
-                    onClick = onOpenMyReminders,
-                    modifier = Modifier
-                        .testTag("live_my_reminders_button")
-                        .size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.NotificationsActive,
-                        contentDescription = "התזכורות שלי",
-                        tint = if (scheduledRemindersCount > 0) CinemaGold else SlateMutedText
-                    )
-                }
-                IconButton(
-                    onClick = onOpenFootballCenter,
-                    modifier = Modifier
-                        .testTag("live_football_center_button")
-                        .size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SportsSoccer,
-                        contentDescription = "מרכז כדורגל חי",
-                        tint = androidx.compose.ui.graphics.Color(0xFF10B981)
-                    )
-                }
+                LiveToolbarAction(
+                    icon = Icons.Filled.NotificationsActive,
+                    label = "התזכורות שלי",
+                    tint = if (scheduledRemindersCount > 0) CinemaGold else SlateMutedText,
+                    testTag = "live_my_reminders_button",
+                    onClick = onOpenMyReminders
+                )
+                LiveToolbarAction(
+                    icon = Icons.Filled.SportsSoccer,
+                    label = "מרכז כדורגל",
+                    tint = androidx.compose.ui.graphics.Color(0xFF10B981),
+                    testTag = "live_football_center_button",
+                    onClick = onOpenFootballCenter
+                )
                 if (channels.size >= 2) {
-                    IconButton(
-                        onClick = onOpenMultiView,
-                        modifier = Modifier
-                            .testTag("live_multiview_button")
-                            .size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Splitscreen,
-                            contentDescription = "מסך מפוצל (Multi-View)",
-                            tint = ElectricSapphire
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onOpenCategoryManager,
-                    modifier = Modifier
-                        .testTag("live_category_manager_button")
-                        .size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Tune,
-                        contentDescription = "ניהול קטגוריות",
-                        tint = SlateMutedText
+                    LiveToolbarAction(
+                        icon = Icons.Filled.Splitscreen,
+                        label = "מסך מפוצל",
+                        tint = ElectricSapphire,
+                        testTag = "live_multiview_button",
+                        onClick = onOpenMultiView
                     )
                 }
-                IconButton(
-                    onClick = onRefreshEpg,
-                    modifier = Modifier
-                        .testTag("refresh_epg_button")
-                        .size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "רענן לוח שידורים",
-                        tint = SlateMutedText
-                    )
-                }
+                LiveToolbarAction(
+                    icon = Icons.Filled.Tune,
+                    label = "ניהול קטגוריות",
+                    tint = SlateMutedText,
+                    testTag = "live_category_manager_button",
+                    onClick = onOpenCategoryManager
+                )
+                LiveToolbarAction(
+                    icon = Icons.Filled.Refresh,
+                    label = "רענן לוח שידורים",
+                    tint = SlateMutedText,
+                    testTag = "refresh_epg_button",
+                    onClick = onRefreshEpg
+                )
             }
         }
 
@@ -306,14 +319,43 @@ fun LiveTvScreen(
         }
 
         if (filteredChannels.isEmpty()) {
-            SimpleEmptyState(
-                title = if (favoritesOnly) "אין עדיין ערוצים מועדפים" else "לא נמצאו ערוצים",
-                description = if (favoritesOnly) {
-                    "לחץ על סמל הלב ליד כל ערוץ כדי לשמור אותו לגישה מהירה בכל המכשירים."
-                } else {
-                    "רענן את הספק בהגדרות או בדוק את הקטגוריות המוסתרות."
+            when {
+                // First sync still running: say so instead of "no channels".
+                channels.isEmpty() && syncProgress.isSyncing -> {
+                    SyncProgressBanner(syncProgress = syncProgress, modifier = Modifier.padding(horizontal = hPad))
+                    SimpleEmptyState(
+                        title = "טוען ערוצים...",
+                        description = "הרשימה מהספק בדרך. זה לוקח עד דקה בפעם הראשונה."
+                    )
                 }
-            )
+                favoritesOnly -> SimpleEmptyState(
+                    title = "אין עדיין ערוצים מועדפים",
+                    description = "לחץ על סמל הלב ליד כל ערוץ כדי לשמור אותו לגישה מהירה בכל המכשירים.",
+                    actionLabel = "הצג את כל הערוצים",
+                    onAction = { favoritesOnly = false }
+                )
+                selectedCategory != null && channels.isNotEmpty() -> SimpleEmptyState(
+                    title = "אין ערוצים בקטגוריה הזו",
+                    description = "ייתכן שהספק הזיז את הערוצים לקטגוריה אחרת.",
+                    actionLabel = "הצג את כל הקטגוריות",
+                    onAction = { selectedCategory = null }
+                )
+                else -> {
+                    if (lastSyncError != null) {
+                        SyncErrorCard(
+                            message = lastSyncError,
+                            onRetry = onRetrySync,
+                            modifier = Modifier.padding(horizontal = hPad)
+                        )
+                    }
+                    SimpleEmptyState(
+                        title = "לא נמצאו ערוצים",
+                        description = "אפשר לסנכרן שוב את הספק, או לבדוק את הקטגוריות המוסתרות.",
+                        actionLabel = "סנכרן את הספק",
+                        onAction = onRetrySync
+                    )
+                }
+            }
             return
         }
 
@@ -337,6 +379,7 @@ fun LiveTvScreen(
             LiveViewMode.GRID -> {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = if (isTv) 186.dp else 148.dp),
+                    state = gridState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = hPad,
@@ -348,6 +391,7 @@ fun LiveTvScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(filteredChannels, key = { "grid_${it.uid}" }) { channel ->
+                        Box(restoreTargetModifier(channel.streamId)) {
                         ChannelLogoGridCard(
                             channel = channel,
                             nowNext = findNowNext.forChannel(channel),
@@ -358,12 +402,14 @@ fun LiveTvScreen(
                             onOpenArchive = { onOpenArchive(channel) },
                             onToggleFavorite = { onToggleFavorite(channel) }
                         )
+                        }
                     }
                 }
             }
 
             LiveViewMode.LIST -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = hPad,
@@ -374,6 +420,7 @@ fun LiveTvScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(filteredChannels, key = { _, ch -> ch.uid }) { idx, channel ->
+                        Box(restoreTargetModifier(channel.streamId)) {
                         ChannelCard(
                             channel = channel,
                             nowNext = findNowNext.forChannel(channel),
@@ -389,6 +436,7 @@ fun LiveTvScreen(
                             onMoveUp = { onMoveFavorite(channel.streamId, true) },
                             onMoveDown = { onMoveFavorite(channel.streamId, false) }
                         )
+                        }
                     }
                 }
             }
@@ -579,6 +627,53 @@ private fun ChannelLogoGridCard(
                     maxLines = 1
                 )
             }
+        }
+    }
+}
+
+/**
+ * Live-screen toolbar button. On a phone it is a plain icon button (as before); on TV the focused
+ * button also shows its name, so the remote user doesn't have to guess what each icon does.
+ */
+@Composable
+private fun LiveToolbarAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: androidx.compose.ui.graphics.Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val isTv = LocalIsTvMode.current
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    if (!isTv) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.testTag(testTag).size(46.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = label, tint = tint)
+        }
+        return
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.testTag(testTag)
+    ) {
+        IconButton(
+            onClick = onClick,
+            interactionSource = interaction,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = label, tint = tint)
+        }
+        androidx.compose.animation.AnimatedVisibility(visible = focused) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = PlatinumText,
+                maxLines = 1,
+                modifier = Modifier.padding(end = 8.dp)
+            )
         }
     }
 }

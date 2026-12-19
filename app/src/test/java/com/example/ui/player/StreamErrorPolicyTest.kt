@@ -57,3 +57,15 @@ class StreamErrorPolicyTest {
         assertEquals(listOf("fhd", "hd50", "never1", "never2", "sd"), ranked)
     }
 }
+
+class StreamErrorReasonTest {
+    @Test
+    fun reasonsAreHebrewAndSpecific() {
+        val bad = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+        assertTrue(StreamErrorPolicy.hebrewReason(bad, 404).contains("לא זמין"))
+        assertTrue(StreamErrorPolicy.hebrewReason(bad, 403).contains("הרשאה"))
+        assertTrue(StreamErrorPolicy.hebrewReason(bad, 502).contains("לא מגיב"))
+        assertTrue(StreamErrorPolicy.hebrewReason(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, null).contains("נגן חיצוני"))
+        assertFalse(StreamErrorPolicy.hebrewReason(PlaybackException.ERROR_CODE_UNSPECIFIED, null).contains("ERROR_CODE"))
+    }
+}

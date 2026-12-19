@@ -22,6 +22,7 @@ import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
 import com.example.data.local.StreamQualityMemory
 import com.example.data.iptv.ReminderEvents
+import com.example.data.iptv.SyncErrorText
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
 import com.example.data.football.FixtureWatchTarget
@@ -187,6 +188,7 @@ class LuminaViewModel(
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
         private const val CATALOG_WAIT_MS = 30_000L
+        private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
         private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
@@ -1501,6 +1503,17 @@ class LuminaViewModel(
         }
     }
 
+    private data class SyncFailure(val playlistId: String, val message: String, val atMs: Long)
+    private val _lastSyncError = MutableStateFlow<SyncFailure?>(null)
+    /**
+     * Plain-Hebrew reason the last manual sync of the ACTIVE provider failed; stays on screen (with
+     * "נסה שוב") until any sync of it succeeds (button, background job) or another provider is active.
+     */
+    val lastSyncError: StateFlow<String?> =
+        combine(_lastSyncError, activePlaylist, prefsRepo.lastLocalSyncMs) { failure, pl, lastOkMs ->
+            failure?.takeIf { it.playlistId == pl?.id && lastOkMs < it.atMs }?.message
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
     fun syncProvider(profile: PlaylistProfile? = activePlaylist.value, localUri: Uri? = null) {
         val target = profile ?: return
         if (_syncProgress.value.isSyncing) return
@@ -1526,11 +1539,13 @@ class LuminaViewModel(
             when (outcome) {
                 is CatalogSync.Outcome.Success -> {
                     outcome.accountInfo?.let { _accountInfo.value = it }
+                    _lastSyncError.value = null
                     _statusBanner.value = "הקטלוג של \"${target.name}\" סונכרן בהצלחה."
                 }
                 is CatalogSync.Outcome.Failure -> {
-                    _cloudError.value = outcome.error.localizedMessage
-                        ?: "סנכרון הספק נכשל. בדוק את החיבור לאינטרנט ופרטי הספק."
+                    val friendly = SyncErrorText.friendly(outcome.error)
+                    _lastSyncError.value = SyncFailure(target.id, friendly, System.currentTimeMillis())
+                    _cloudError.value = friendly
                 }
                 CatalogSync.Outcome.AlreadyRunning -> {
                     _syncProgress.value = SyncProgress()
@@ -2096,14 +2111,39 @@ class LuminaViewModel(
         }
     }
 
+    private val _zapPreview = MutableStateFlow<CachedChannelEntity?>(null)
+    /** Channel the viewer is zapping to (shown at once); it starts playing once the presses stop. */
+    val zapPreview: StateFlow<CachedChannelEntity?> = _zapPreview.asStateFlow()
+    private var zapJob: Job? = null
+    private var zapBase: PlaybackRequest? = null
+
+    /**
+     * Up/down zapping. Each press moves the preview at once, but the stream only starts once the
+     * presses stop for [ZAP_SETTLE_MS]: pressing up three times loads one stream, not three (and
+     * writes history once), which matters a lot on a weak TV box.
+     */
     fun zapChannel(delta: Int) {
         val current = _activePlayback.value ?: return
         if (current.contentType != MediaContentType.LIVE || current.isCatchup) return
         val channels = zapChannelList.value.ifEmpty { liveChannels.value }
         if (channels.isEmpty()) return
-        val idx = channels.indexOfFirst { it.streamId == current.itemKey }
-        val nextIndex = if (idx == -1) 0 else (idx + delta + channels.size) % channels.size
-        playLiveChannel(channels[nextIndex], preserveContext = true)
+        // A preview from before another play/close no longer applies.
+        if (zapBase !== current) _zapPreview.value = null
+        if (_zapPreview.value == null) zapBase = current
+        val fromKey = _zapPreview.value?.streamId ?: current.itemKey
+        val target = ZapNavigator.next(channels, fromKey, delta) ?: return
+        _zapPreview.value = target
+        zapJob?.cancel()
+        zapJob = safeScope.launch {
+            delay(ZAP_SETTLE_MS)
+            _zapPreview.value = null
+            // Only if nothing else happened meanwhile (another channel picked, multiview, closed).
+            val stillSame = _activePlayback.value === zapBase
+            zapBase = null
+            if (stillSame && target.streamId != current.itemKey) {
+                playLiveChannel(target, preserveContext = true)
+            }
+        }
     }
 
     // --- MULTI-VIEW SPLIT-SCREEN PLAYER ---
@@ -2225,6 +2265,8 @@ class LuminaViewModel(
     }
 
     fun closePlayer() {
+        zapJob?.cancel()
+        _zapPreview.value = null
         _activePlayback.value = null
         _matchBackupChannels.value = emptyList()
     }

@@ -67,6 +67,7 @@ import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
 import com.example.ui.components.CompactChannelTile
 import com.example.ui.components.ContinueWatchingCard
+import com.example.ui.components.SyncErrorCard
 import com.example.ui.components.EmptyProviderHero
 import com.example.ui.components.HeroSpotlightBanner
 import com.example.ui.components.LocalIsTvMode
@@ -135,7 +136,11 @@ fun HomeScreen(
     onToggleProgramReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
     onOpenChannelQuickActions: (CachedChannelEntity) -> Unit = {},
     onOpenFootballCenter: () -> Unit = {},
-    onOpenSportsMultiView: () -> Unit = {}
+    onOpenSportsMultiView: () -> Unit = {},
+    lastSyncError: String? = null,
+    onRetrySync: () -> Unit = {},
+    /** Bumped when the player closes: TV puts the focus back on "צפה עכשיו". */
+    restoreFocusToken: Int = 0
 ) {
     if (activePlaylist == null) {
         EmptyProviderHero(onAddProviderClick = onAddProvider)
@@ -312,7 +317,7 @@ fun HomeScreen(
     // TV: when Home opens, the remote starts on "צפה עכשיו" instead of nowhere.
     val heroPlayFocus = remember { FocusRequester() }
     val hasHero = hero != null
-    LaunchedEffect(isTv, hasHero) {
+    LaunchedEffect(isTv, hasHero, restoreFocusToken) {
         if (isTv && hasHero) {
             withFrameNanos { }
             runCatching { heroPlayFocus.requestFocus() }
@@ -506,6 +511,16 @@ fun HomeScreen(
                             }
                         }
                     } else null
+                )
+            }
+        }
+
+        if (lastSyncError != null && !syncProgress.isSyncing) {
+            item(key = "home_sync_error") {
+                SyncErrorCard(
+                    message = lastSyncError,
+                    onRetry = onRetrySync,
+                    modifier = Modifier.padding(horizontal = hPad)
                 )
             }
         }
