@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
@@ -46,11 +48,35 @@ object BackgroundSyncScheduler {
         return (dueAt - nowMs).coerceAtLeast(0L)
     }
 
+    const val POSTPONED_WORK_NAME = "lumina_catalog_background_sync_postponed"
+    const val POSTPONE_MINUTES = 30L
+
+    /**
+     * A weak device was busy playing: try again in [POSTPONE_MINUTES] with a separate one-time
+     * job, so waiting never uses up the periodic job's failure retries and never ends with a
+     * forced sync next to the playing stream.
+     */
+    fun postpone(context: Context) {
+        val request = OneTimeWorkRequestBuilder<CatalogSyncWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiresBatteryNotLow(true)
+                    .setRequiresStorageNotLow(true)
+                    .build()
+            )
+            .setInitialDelay(POSTPONE_MINUTES, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context.applicationContext)
+            .enqueueUniqueWork(POSTPONED_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+
     fun apply(context: Context, interval: AutoSyncInterval, wifiOnly: Boolean, lastSyncMs: Long) {
         val workManager = WorkManager.getInstance(context.applicationContext)
         val request = buildRequest(interval, wifiOnly, lastSyncMs)
         if (request == null) {
             workManager.cancelUniqueWork(WORK_NAME)
+            workManager.cancelUniqueWork(POSTPONED_WORK_NAME)
         } else {
             workManager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         }

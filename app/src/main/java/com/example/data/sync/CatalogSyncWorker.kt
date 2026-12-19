@@ -30,11 +30,12 @@ class CatalogSyncWorker(
         val prefsRepo = PreferencesRepository(appCtx)
         if (prefsRepo.autoSyncInterval.first() == AutoSyncInterval.MANUAL) return Result.success()
 
-        // On a weak box a full sync next to a playing stream can run the app out of memory, so wait
-        // (with growing back-off) while the app is on screen or playing, but not forever.
+        // On a weak box a full sync next to a playing stream can run the app out of memory: while
+        // the app is on screen or playing, try again later in a separate job (never forced).
         val budget = MemoryBudget.forDevice(appCtx)
-        if (budget == MemoryBudget.LOW && isAppInUse() && runAttemptCount < MAX_POSTPONES) {
-            return Result.retry()
+        if (budget == MemoryBudget.LOW && isAppInUse()) {
+            BackgroundSyncScheduler.postpone(appCtx)
+            return Result.success()
         }
 
         val userId = FirebaseAuth.getInstance().currentUser?.uid ?: return Result.success()
@@ -82,6 +83,5 @@ class CatalogSyncWorker(
     companion object {
         private const val TAG = "LuminaBgSync"
         private const val MAX_RETRIES = 2
-        private const val MAX_POSTPONES = 6
     }
 }

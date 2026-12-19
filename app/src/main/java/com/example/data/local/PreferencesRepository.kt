@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.football.FootballDirectory
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.luminaDataStore: DataStore<Preferences> by preferencesDataStore(name = "lumina_prefs")
@@ -407,6 +408,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setEpgTimeOffsetMinutes(offsetMin: Int) {
         context.luminaDataStore.edit { it[keyEpgTimeOffsetMin] = offsetMin.coerceIn(-1440, 1440) }
+    }
+
+    /** The provider server's time zone (Xtream server_info.timezone), for archive links. */
+    suspend fun serverTimezone(playlistId: String): String =
+        context.luminaDataStore.data.first()[stringPreferencesKey("server_tz_$playlistId")] ?: ""
+
+    suspend fun setServerTimezone(playlistId: String, timezone: String) {
+        context.luminaDataStore.edit { it[stringPreferencesKey("server_tz_$playlistId")] = timezone.trim() }
     }
 
     suspend fun setExtraEpgUrl(url: String) {

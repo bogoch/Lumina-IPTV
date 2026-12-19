@@ -100,6 +100,8 @@ import com.example.ui.providers.CatchupArchiveDialog
 import com.example.ui.providers.CategoryManagerDialog
 import com.example.ui.providers.ProviderSetupDialog
 import com.example.ui.update.AppUpdateHost
+import com.example.ui.components.ReminderStartingCard
+import com.example.data.iptv.ReminderEvents
 import com.example.ui.screens.ChannelQuickActionsDialog
 import com.example.ui.screens.ChannelScheduleDialog
 import com.example.ui.screens.DetailOverlayScreen
@@ -333,6 +335,25 @@ fun LuminaAuthenticatedRoot(
         currentTab = LuminaTab.HOME
     }
 
+    // TV: one Back too many on Home (common right after leaving the player) used to close the app.
+    // Now the first press only warns; a second press within a few seconds exits.
+    var lastHomeBackMs by remember { mutableStateOf(0L) }
+    BackHandler(
+        enabled = effectiveTvMode &&
+            activePlayback == null &&
+            multiViewChannels.isEmpty() &&
+            detailOverlay == DetailOverlayState.None &&
+            currentTab == LuminaTab.HOME
+    ) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastHomeBackMs <= EXIT_CONFIRM_WINDOW_MS) {
+            context.findActivity()?.finish()
+        } else {
+            lastHomeBackMs = now
+            luminaViewModel.showStatus("לחץ שוב על חזור כדי לצאת")
+        }
+    }
+
     CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode) {
     ProvideTvFocusIndication(effectiveTvMode) {
         Box(
@@ -412,6 +433,7 @@ fun LuminaAuthenticatedRoot(
                                         onOpenMovie = luminaViewModel::openMovieDetails,
                                         onOpenSeries = luminaViewModel::openSeriesDetails,
                                         onResumeProgress = luminaViewModel::resumeWatchProgress,
+                                        onRemoveFromHistory = luminaViewModel::removeFromWatchHistory,
                                         onToggleFavorite = luminaViewModel::toggleFavorite,
                                         onNavigateToLive = { currentTab = LuminaTab.LIVE },
                                         onNavigateToMovies = { currentTab = LuminaTab.MOVIES },
@@ -799,6 +821,34 @@ fun LuminaAuthenticatedRoot(
 
             // In-app update prompt (waits while a player is open)
             AppUpdateHost(suppressAutoPrompt = activePlayback != null || multiViewChannels.size >= 2)
+
+            // Reminders: a notification tap opens its channel; an alarm while the app is open shows
+            // a "starting now" card that switches to the channel after a short countdown.
+            val reminderLaunchTarget by ReminderEvents.launchTarget.collectAsStateWithLifecycle()
+            LaunchedEffect(reminderLaunchTarget) {
+                if (reminderLaunchTarget != null) {
+                    ReminderEvents.consumeLaunchTarget()?.let(luminaViewModel::openReminderFromNotification)
+                }
+            }
+            val dueReminder by ReminderEvents.due.collectAsStateWithLifecycle()
+            dueReminder?.let { reminder ->
+                val alreadyWatching = activePlayback?.itemKey == reminder.streamId
+                if (alreadyWatching || !ReminderEvents.isFresh(reminder, System.currentTimeMillis())) {
+                    LaunchedEffect(reminder) { ReminderEvents.clearDue() }
+                } else {
+                    ReminderStartingCard(
+                        reminder = reminder,
+                        onWatchNow = {
+                            ReminderEvents.clearDue()
+                            luminaViewModel.openReminderFromNotification(reminder)
+                        },
+                        onCancel = ReminderEvents::clearDue,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 24.dp, start = 16.dp, end = 16.dp)
+                    )
+                }
+            }
 
             // 5. Cloud-Synced Category Manager Dialog
             if (showCategoryManager) {
@@ -1195,4 +1245,12 @@ internal fun LuminaSideNavigationRail(
             }
         }
     }
+}
+
+private const val EXIT_CONFIRM_WINDOW_MS = 2_500L
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

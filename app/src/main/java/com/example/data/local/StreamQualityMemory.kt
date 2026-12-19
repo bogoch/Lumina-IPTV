@@ -46,6 +46,24 @@ object StreamQualityMemory {
 
     fun key(playlistId: String, streamId: String): String = "$playlistId|$streamId"
 
+    /**
+     * Orders backup sources by what was really measured: streams that played at 720p or better
+     * first (more lines, then higher frame rate), then never-played ones in their given order,
+     * then streams that measured below 720p. Stable, so equal entries keep the caller's order.
+     */
+    fun <T> rankByMeasured(items: List<T>, streamIdOf: (T) -> String, measured: (String) -> MeasuredQuality?): List<T> {
+        fun tier(q: MeasuredQuality?): Int = when {
+            q == null || !q.isKnown -> 1
+            minOf(q.width, q.height) >= 720 -> 0
+            else -> 2
+        }
+        return items.sortedWith(
+            compareBy<T> { tier(measured(streamIdOf(it))) }
+                .thenByDescending { measured(streamIdOf(it))?.let { q -> if (q.isKnown) minOf(q.width, q.height) else 0 } ?: 0 }
+                .thenByDescending { measured(streamIdOf(it))?.frameRate ?: 0 }
+        )
+    }
+
     /** Remembered qualities of one provider, keyed by stream id. */
     fun forPlaylist(entries: Map<String, MeasuredQuality>, playlistId: String): Map<String, MeasuredQuality> {
         val prefix = "$playlistId|"

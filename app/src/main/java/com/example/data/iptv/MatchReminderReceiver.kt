@@ -28,6 +28,15 @@ class MatchReminderReceiver : BroadcastReceiver() {
         val programTitle = intent.getStringExtra(EXTRA_PROGRAM_TITLE).orEmpty().ifBlank { "השידור עומד להתחיל" }
         val streamId = intent.getStringExtra(EXTRA_STREAM_ID).orEmpty()
         val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, programTitle.hashCode())
+        val startTimeMs = intent.getLongExtra(EXTRA_START_TIME_MS, 0L)
+        val reminder = ReminderEvents.Reminder(
+            streamId = streamId,
+            channelName = intent.getStringExtra(EXTRA_CHANNEL_NAME).orEmpty(),
+            programTitle = programTitle,
+            startTimeMs = startTimeMs
+        )
+        // App running (on screen or playing): show the in-app card too.
+        if (streamId.isNotBlank()) ReminderEvents.postDue(reminder)
 
         MatchReminderManager.ensureNotificationChannel(context)
 
@@ -40,8 +49,12 @@ class MatchReminderReceiver : BroadcastReceiver() {
         }
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            action = ACTION_OPEN_REMINDER
             putExtra(EXTRA_STREAM_ID, streamId)
+            putExtra(EXTRA_CHANNEL_NAME, reminder.channelName)
+            putExtra(EXTRA_PROGRAM_TITLE, programTitle)
+            putExtra(EXTRA_START_TIME_MS, startTimeMs)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
@@ -50,13 +63,14 @@ class MatchReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val startsIn = ReminderEvents.startsInText(startTimeMs, System.currentTimeMillis())
         val notification = NotificationCompat.Builder(context, MatchReminderManager.CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("מתחיל בעוד 5 דקות: $programTitle")
+            .setContentTitle("מתחיל $startsIn: $programTitle")
             .setContentText("ערוץ: $channelName • לחץ למעבר מהיר ב-Lumina TV")
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("השידור \"$programTitle\" בערוץ $channelName מתחיל בעוד כ-5 דקות.")
+                    .bigText("השידור \"$programTitle\" בערוץ $channelName מתחיל $startsIn.")
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -73,6 +87,21 @@ class MatchReminderReceiver : BroadcastReceiver() {
         const val EXTRA_PROGRAM_TITLE = "extra_program_title"
         const val EXTRA_STREAM_ID = "extra_stream_id"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+        const val EXTRA_START_TIME_MS = "extra_start_time_ms"
+        const val ACTION_OPEN_REMINDER = "com.example.action.OPEN_REMINDER"
+
+        /** Reads a reminder-notification tap from MainActivity's intent, or null. */
+        fun reminderFromLaunchIntent(intent: Intent?): ReminderEvents.Reminder? {
+            if (intent?.action != ACTION_OPEN_REMINDER) return null
+            val streamId = intent.getStringExtra(EXTRA_STREAM_ID).orEmpty()
+            if (streamId.isBlank()) return null
+            return ReminderEvents.Reminder(
+                streamId = streamId,
+                channelName = intent.getStringExtra(EXTRA_CHANNEL_NAME).orEmpty(),
+                programTitle = intent.getStringExtra(EXTRA_PROGRAM_TITLE).orEmpty(),
+                startTimeMs = intent.getLongExtra(EXTRA_START_TIME_MS, 0L)
+            )
+        }
     }
 }
 
@@ -127,6 +156,7 @@ object MatchReminderManager {
             putExtra(MatchReminderReceiver.EXTRA_PROGRAM_TITLE, programTitle)
             putExtra(MatchReminderReceiver.EXTRA_STREAM_ID, streamId)
             putExtra(MatchReminderReceiver.EXTRA_NOTIFICATION_ID, requestCode)
+            putExtra(MatchReminderReceiver.EXTRA_START_TIME_MS, startTimeMs)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,

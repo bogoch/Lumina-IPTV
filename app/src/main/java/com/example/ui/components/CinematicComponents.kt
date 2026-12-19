@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.widthIn
 import com.example.ui.theme.ObsidianSurfaceHighest
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
@@ -57,6 +58,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -312,7 +315,9 @@ fun HeroSpotlightBanner(
     onFavoriteClick: () -> Unit,
     modifier: Modifier = Modifier,
     // Optional cards shown beside the title (TV home: football centre, reminders).
-    sideContent: (@Composable () -> Unit)? = null
+    sideContent: (@Composable () -> Unit)? = null,
+    // TV home: lets the screen put the remote's focus on "צפה עכשיו" when it opens.
+    playFocusRequester: FocusRequester? = null
 ) {
     val isTv = LocalIsTvMode.current
     // TV: short enough that the first content rows fit on a 540dp-high screen.
@@ -425,6 +430,7 @@ fun HeroSpotlightBanner(
                     Box(
                         modifier = Modifier
                             .testTag("hero_play_button")
+                            .then(if (playFocusRequester != null) Modifier.focusRequester(playFocusRequester) else Modifier)
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
                                 tvScale = 1.06f,
@@ -989,7 +995,9 @@ fun ContinueWatchingCard(
     item: WatchProgress,
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    removeMode: Boolean = false,
+    onLongClick: (() -> Unit)? = null
 ) {
     val isTv = LocalIsTvMode.current
     val width = if (isTv) 260.dp else 216.dp
@@ -1003,6 +1011,7 @@ fun ContinueWatchingCard(
                 tvScale = 1.07f,
                 unfocusedBorderColor = ObsidianGlassBorder,
                 onFocused = onFocused,
+                onLongClick = onLongClick,
                 onClick = onClick
             )
             .background(ObsidianSurface)
@@ -1058,9 +1067,28 @@ fun ContinueWatchingCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "המשך צפייה",
+                    imageVector = if (removeMode) Icons.Filled.Close else Icons.Filled.PlayArrow,
+                    contentDescription = if (removeMode) "הסר מהמשך צפייה: ${item.title}" else "המשך צפייה",
                     tint = PlatinumText
+                )
+            }
+
+            if (removeMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFB91C1C).copy(alpha = 0.35f))
+                )
+                Text(
+                    text = "הסר",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = PlatinumText,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFB91C1C))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
 
