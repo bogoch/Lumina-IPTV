@@ -1,0 +1,18 @@
+# Seeded by /new-project. /night-shift asks its five questions on the first run and fills in the rest.
+mode: nightly            # one branch per night, one PR in the morning (owner prefers one merge card)
+timezone: Asia/Jerusalem
+verify: ["./gradlew :app:testDebugUnitTest", "./gradlew :app:compileDebugKotlin", "GitHub Actions: Build Lumina TV APK on the PR"]
+cannot_verify:
+  - "Running the APK on the TV or phone (no device here): the owner installs the PR's APK"
+  - "Firestore sync against the real project"
+  - "Real IPTV provider streams and EPG (credentials only on the device)"
+  - "Unit tests may not run locally (Robolectric jars blocked): rely on CI"
+main_triggers: ["push to main builds the APK and publishes a GitHub Release that the app offers as an update"]
+never_touch:
+  - "applicationId com.aistudio.luminatv.xqpkzm and namespace com.example"
+  - "signingConfigs in app/build.gradle.kts, keystores, *.jks, *.keystore"
+  - "app/google-services.json, .env*, any secret"
+  - ".github/workflows/*"
+  - "firestore.rules (cannot be deployed anyway) and Firebase project / database name"
+  - "LuminaTV.apk asset name in releases"
+  - "PIN / parental lock, night audio boost (owner said no)"

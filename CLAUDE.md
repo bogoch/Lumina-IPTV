@@ -2,6 +2,9 @@
 
 Android IPTV player for phone, tablet and Android TV. Hebrew (RTL) UI. Personal app, installed by sideloading the APK that CI builds.
 
+## Project files
+- Read `PROJECT.md` (goal, settings, merge mode), `DECISIONS.md` (do not undo a decision without asking; add new ones at the top) and `OPERATIONS.md` (services, secrets' locations, release) before changing anything. `.night-shift/config.yml` holds night-shift defaults.
+
 ## Stack
 - Kotlin, Jetpack Compose + Material 3, Media3 (ExoPlayer: HLS, DASH, OkHttp data source)
 - Room (local DB), DataStore (preferences), Retrofit + Moshi + OkHttp

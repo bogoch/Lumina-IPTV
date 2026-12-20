@@ -1,0 +1,40 @@
+# תפעול
+
+לעתיד, ל־`/portfolio` ול־night-shift. אף פעם לא כותבים כאן ערך של סוד, רק איפה הוא שמור.
+
+## איך מריצים
+- בדיקות: `./gradlew :app:testDebugUnitTest` (רצות ב־CI בכל PR).
+- קומפילציה מקומית בענן (אם יש SDK ב־`~/android-sdk`): `./gradlew :app:compileDebugKotlin`, עם `app/google-services.json` מדומה שלא נכנס לריפו.
+- צילומי מסך: workflow בשם Screenshots רץ בכל PR (Robolectric + Roborazzi), התמונות בלוג העבודה.
+
+## איך משחררים
+- כל push ל־`main` בונה APK מסוג `optimized`, מריץ אותו באמולטור, ומפרסם GitHub Release (`versionCode = 100 + run number`).
+- כל Release כולל `LuminaTV.apk` בשם קבוע ו־`mapping-bN.txt` לפענוח קריסות.
+- האפליקציה בודקת עדכונים בכל פתיחה ומציעה להתקין.
+- חזרה לגרסה קודמת: revert ב־PR, וה־Release הבא מחליף.
+
+## שירותים וחשבונות
+| שירות | למה | חשבון / פרויקט | עלות חודשית | הערות |
+|---|---|---|---|---|
+| GitHub Actions | CI, Release, צילומי מסך | bogoch/Lumina-IPTV | 0 | ריפו ציבורי |
+| Firebase Auth + Firestore | התחברות Google וסנכרון | gen-lang-client-0837912675, מסד בשם מ־`firebase.json` | 0 | נוצר ב־AI Studio; אין ליונתן הרשאת בעלים, חוקים לא ניתנים לשינוי |
+| Firebase Crashlytics | קריסות | אותו פרויקט | 0 | הקונסול לא נגיש; יש דוח תקלות בתוך האפליקציה |
+| Highlightly | נתוני כדורגל לליגת העל | המפתח של יונתן | 0 | 100 בקשות ביום |
+| ESPN, TheSportsDB | לוחות משחקים ותוצאות | בלי חשבון | 0 | ESPN לא רשמי |
+| ספק IPTV | ערוצים ותוכן | של יונתן | של יונתן | פרטים רק באפליקציה |
+
+## סודות
+| שם | איפה שמור | משמש ל | תוקף / סיבוב |
+|---|---|---|---|
+| `DEBUG_KEYSTORE_BASE64` | GitHub secrets | חתימת ה־APK | לא פג; מפתח חדש שובר עדכון במקום. גיבוי מחוץ לריפו: לא ידוע, לבדוק |
+| `GOOGLE_SERVICES_JSON` | GitHub secrets | `app/google-services.json` ב־CI | |
+| `HIGHLIGHTLY_KEY`, `API_FOOTBALL_KEY` | GitHub secrets | בדיקות חד־פעמיות ב־Actions בלבד | |
+| מפתח Highlightly לשימוש | בהגדרות האפליקציה, מסונכרן לחשבון | מרכז הכדורגל | |
+
+## כתובות
+- הורדה קבועה: https://github.com/bogoch/Lumina-IPTV/releases/latest/download/LuminaTV.apk (קוד Downloader: 4892553)
+- Releases: https://github.com/bogoch/Lumina-IPTV/releases
+
+## כיבוי (אם מקפיאים)
+1. לא צריך לעצור כלום מתוזמן (אין workflows מתוזמנים).
+2. להעביר את הריפו לארכיון; האפליקציה המותקנת ממשיכה לעבוד, רק בלי עדכונים.
