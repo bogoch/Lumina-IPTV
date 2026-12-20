@@ -18,3 +18,10 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+# Secrets and signing (never commit)
+.env*
+!.env.example
+*.jks
+*.keystore
+*.p12
+app/google-services.json
