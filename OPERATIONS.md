@@ -26,7 +26,7 @@
 ## סודות
 | שם | איפה שמור | משמש ל | תוקף / סיבוב |
 |---|---|---|---|
-| `DEBUG_KEYSTORE_BASE64` | GitHub secrets | חתימת ה־APK | לא פג; מפתח חדש שובר עדכון במקום. גיבוי מחוץ לריפו: לא ידוע, לבדוק |
+| `DEBUG_KEYSTORE_BASE64` | GitHub secrets | חתימת ה־APK | לא פג; מפתח חדש שובר עדכון במקום. יש גיבוי מחוץ לריפו אצל יונתן (אישר 2026-12-20) |
 | `GOOGLE_SERVICES_JSON` | GitHub secrets | `app/google-services.json` ב־CI | |
 | `HIGHLIGHTLY_KEY`, `API_FOOTBALL_KEY` | GitHub secrets | בדיקות חד־פעמיות ב־Actions בלבד | |
 | מפתח Highlightly לשימוש | בהגדרות האפליקציה, מסונכרן לחשבון | מרכז הכדורגל | |
