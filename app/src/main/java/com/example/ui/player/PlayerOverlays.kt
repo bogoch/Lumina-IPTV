@@ -83,7 +83,6 @@ import com.example.ui.components.formatCount
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.formatTimeLeftHe
 import com.example.ui.components.upNextLabel
-import com.example.data.cloud.MediaContentType
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.LocalIsTvMode
@@ -99,7 +98,6 @@ import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.NextEpisodeInfo
-import com.example.viewmodel.favoriteCompositeKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
