@@ -1,5 +1,8 @@
 package com.example.viewmodel
 
+import com.example.data.football.FootballApiClient
+import com.example.data.football.FootballFixture
+import com.example.data.football.MatchStatusState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,24 +53,33 @@ class GoalPollingTest {
         assertTrue(poll.isCompleted)
     }
 
+    private fun answer(failed: Boolean = false, fixtures: Int = 1) = List(fixtures) {
+        FootballFixture(
+            eventId = "$it", leagueSlug = "eng.1", leagueNameHe = "", homeTeam = "A", awayTeam = "B", homeLogo = "",
+            awayLogo = "", homeScore = "0", awayScore = "0", statusState = MatchStatusState.IN, statusDetail = "", kickoffMs = 0L
+        )
+    }.let { FootballApiClient.ScoreboardDay(it, it, failed) }
+
     @Test
     fun `an earlier request answered after a later one is old`() {
         val answers = NewestAnswer()
         val slow = answers.start()
         val quick = answers.start()
         assertFalse(answers.isOld(quick))
-        answers.accept(quick)
+        answers.accept(quick, answer())
         assertTrue(answers.isOld(slow))
-        answers.accept(slow)
+        answers.accept(slow, answer())
         assertTrue(answers.isOld(slow))
         assertFalse(answers.isOld(answers.start()))
     }
 
     @Test
-    fun `a later request that brought nothing does not make an earlier answer old`() {
-        val answers = NewestAnswer()
-        val slow = answers.start()
-        answers.start()
-        assertFalse(answers.isOld(slow))
+    fun `a later answer that is empty or partly failed does not make an earlier one old`() {
+        for (later in listOf(null, answer(fixtures = 0), answer(failed = true))) {
+            val answers = NewestAnswer()
+            val slow = answers.start()
+            answers.accept(answers.start(), later)
+            assertFalse(answers.isOld(slow))
+        }
     }
 }

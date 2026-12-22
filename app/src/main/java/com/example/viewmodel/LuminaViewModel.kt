@@ -3278,7 +3278,7 @@ class LuminaViewModel(
         val list = day?.fixtures.orEmpty()
         // A later request was answered first: these scores must not replace the newer ones.
         val old = todayRequest != null && todayAnswers.isOld(todayRequest)
-        if (todayRequest != null && list.isNotEmpty()) todayAnswers.accept(todayRequest)
+        if (todayRequest != null) todayAnswers.accept(todayRequest, day)
 
         // Goals in OTHER live matches (never the one being watched). Each score reading keeps
         // the time its data was fetched: a cached answer that only now shows a goal from minutes

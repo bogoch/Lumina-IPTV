@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import com.example.data.football.FootballApiClient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -31,7 +32,9 @@ internal class NewestAnswer {
 
     fun isOld(request: Int): Boolean = request < newest
 
-    fun accept(request: Int) {
+    /** An answer with a league missing does not make an earlier, complete one old: that one may hold a goal. */
+    fun accept(request: Int, answer: FootballApiClient.ScoreboardDay?) {
+        if (answer == null || answer.failed || answer.fixtures.isEmpty()) return
         newest = maxOf(newest, request)
     }
 }
