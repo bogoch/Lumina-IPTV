@@ -503,14 +503,9 @@ class LuminaViewModel(
     /** Today's matches, for the home screen and the goal check, whatever day the hub is on. */
     val todayFootballFixtures: StateFlow<List<FootballFixture>> = footballDays.today
 
-    /** Every match the hub or the home screen may show. */
-    private val listedFixtures = combine(footballDays.shown, footballDays.today) { shown, today ->
-        (shown + today).distinctBy { it.eventId }
-    }.distinctUntilChanged()
-
     /** Keys of the set reminders. A match on screen counts also when it was set from another source. */
     val scheduledReminderKeys: StateFlow<Set<String>> =
-        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, listedFixtures) { keys, records, fixtures ->
+        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, footballDays.withBell) { keys, records, fixtures ->
             AutoReminders.keysWithMatchAliases(keys, records, fixtures)
         }
             .distinctUntilChanged()
@@ -915,7 +910,7 @@ class LuminaViewModel(
      * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(listedFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
+        combine(footballDays.listed, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
             if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
                 emptyMap()
             } else {
@@ -1261,8 +1256,12 @@ class LuminaViewModel(
         safeScope.launch {
             _activePlayback.collect { req ->
                 if (req != null && req.contentType == MediaContentType.LIVE && !req.isCatchup) {
-                    while (_activePlayback.value?.streamUrl == req.streamUrl) {
-                        delay(GOAL_POLL_INTERVAL_MS)
+                    // The shell collects the alert while the app is on screen, picture-in-picture included.
+                    pollGoals(
+                        GOAL_POLL_INTERVAL_MS,
+                        viewers = _activeGoalAlert.subscriptionCount,
+                        watching = { _activePlayback.value?.streamUrl == req.streamUrl }
+                    ) {
                         // Waiting for a second half has its own, steadier poll of the same matches.
                         if (!antiSpoilerModePref.value && matchBreak.awaitedMatchId == null) {
                             safeScope.launch { loadFootballDay(0, silent = true) }
@@ -1469,7 +1468,7 @@ class LuminaViewModel(
     // --- Phone and TV together ---
 
     /** Phone: the TV (app open, same account) starts this, at [positionMs] for a movie/episode. */
-    fun sendToTv(request: PlaybackRequest, positionMs: Long) {
+    fun sendToTv(request: PlaybackRequest, positionMs: Long, isCasting: Boolean = false) {
         safeScope.launch {
             val nowMs = System.currentTimeMillis()
             val type = when (request.contentType) {
@@ -1503,6 +1502,7 @@ class LuminaViewModel(
                 closePlayer()
                 // Watching goes on at the TV: a break must not bring a channel back here.
                 cancelBreak()
+                if (isCasting) com.example.data.cast.Chromecast.stop()
             }
         }
     }
@@ -2733,6 +2733,9 @@ class LuminaViewModel(
             durationMinutes = durationMin,
             serverTimeZone = XtreamClient.resolveServerTimeZone(prefsRepo.serverTimezone(pl.id))
         )
+        previousChannel.onOpen(_activePlayback.value, pl.id, channel.streamId) { id ->
+            liveChannels.value.firstOrNull { it.streamId == id }
+        }
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
         _activePlayback.value = PlaybackRequest(
@@ -3162,25 +3165,24 @@ class LuminaViewModel(
 
     // --- MULTI-VIEW SPLIT-SCREEN PLAYER ---
 
+    private fun leavePlayerForSplitScreen() {
+        multiViewReturn.onOpen(_activePlayback.value)
+        previousChannel.onSplitScreen(_activePlayback.value)
+        _activePlayback.value = null
+    }
+
     fun openMultiView(primaryChannel: CachedChannelEntity? = null) {
         val all = liveChannels.value
         if (all.size < 2) {
             _statusBanner.value = "נדרשים לפחות 2 ערוצים זמינים למצב מסך מפוצל."
             return
         }
-        val currentLive = primaryChannel ?: _activePlayback.value?.let { req ->
-            if (req.contentType == MediaContentType.LIVE && !req.isCatchup) {
-                channelById(req.itemKey)
-            } else {
-                null
-            }
-        }
+        val currentLive = primaryChannel ?: _activePlayback.value.liveChannel(::channelById)
         val first = currentLive ?: all[0]
         val second = all.firstOrNull { it.streamId != first.streamId && it.categoryName == first.categoryName }
             ?: all.firstOrNull { it.streamId != first.streamId }
             ?: all[1]
-        multiViewReturn.onOpen(_activePlayback.value)
-        _activePlayback.value = null
+        leavePlayerForSplitScreen()
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = listOf(first, second)
     }
@@ -3190,8 +3192,7 @@ class LuminaViewModel(
         val candidates = (hub.liveMatches.map { it.channel } + hub.sportsChannels)
             .distinctBy { it.streamId }
         if (candidates.size >= 2) {
-            multiViewReturn.onOpen(_activePlayback.value)
-            _activePlayback.value = null
+            leavePlayerForSplitScreen()
             _detailOverlay.value = DetailOverlayState.None
             _multiViewChannels.value = listOf(candidates[0], candidates[1])
         } else {
@@ -3433,6 +3434,7 @@ class LuminaViewModel(
         val ahead = upcomingDays.load(leagues) { offset ->
             footballApiClient.fetchScoreboardDay(leagues, offset, QuotaUse.CACHE_ONLY)
         }
+        footballDays.publishUpcoming(ahead.fixtures)
         // Today's are already held; fetching them again would restamp what goal alerts read.
         return ahead.copy(fixtures = footballDays.today.value + ahead.fixtures)
     }
@@ -3447,6 +3449,8 @@ class LuminaViewModel(
         // The home card follows today also while the hub is left on another day.
         if (dayOffset != 0) safeScope.launch { loadFootballDay(0, silent = true) }
     }
+
+    private val todayAnswers = NewestAnswer()
 
     /**
      * Loads one day's matches; never changes the day selected in the hub.
@@ -3463,6 +3467,7 @@ class LuminaViewModel(
         if (!silent) _footballLoading.value = true
         val askedAt = SystemClock.elapsedRealtime()
         val loadedOn = footballDays.date()
+        val todayRequest = if (dayOffset == 0) todayAnswers.start() else null
         val leagues = prefsRepo.followedLeagues.first()
         val day = runCatching {
             val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
@@ -3470,37 +3475,37 @@ class LuminaViewModel(
             else footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
         }.getOrNull()
         val list = day?.fixtures.orEmpty()
+        // A later request was answered first: these scores must not replace the newer ones.
+        val old = todayRequest != null && todayAnswers.isOld(todayRequest)
+        if (todayRequest != null) todayAnswers.accept(todayRequest, day)
 
         // Goals in OTHER live matches (never the one being watched). Each score reading keeps
         // the time its data was fetched: a cached answer that only now shows a goal from minutes
         // ago is old news, and a fresh goal can be replayed from just before it.
-        if (dayOffset == 0 && list.isNotEmpty()) {
-            val prevScores = lastKnownFixtureScores
+        if (dayOffset == 0 && !old && list.isNotEmpty()) {
             val nowMs = System.currentTimeMillis()
             val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
-            if (prevScores.isNotEmpty() &&
-                _activePlayback.value != null &&
-                !antiSpoilerModePref.value
-            ) {
-                val goal = com.example.data.football.GoalAlerts.findGoal(list, prevScores, asOf, nowMs) {
-                    isFixtureCurrentlyWatched(it)
-                }
-                if (goal != null) {
-                    val fx = goal.fixture
-                    _activeGoalAlert.value = LiveGoalAlert(
-                        fixture = fx,
-                        scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
-                        scoreText = "${fx.homeScore} - ${fx.awayScore}",
-                        replayFromMs = goal.replayFromMs
-                    )
-                }
+            val check = com.example.data.football.GoalAlerts.check(
+                list, lastKnownFixtureScores, asOf, nowMs,
+                alertsOn = _activePlayback.value != null && !antiSpoilerModePref.value,
+                // The app may have left the screen while this answer was on its way.
+                onScreen = _activeGoalAlert.subscriptionCount.value > 0
+            ) { isFixtureCurrentlyWatched(it) }
+            check.goal?.let { goal ->
+                val fx = goal.fixture
+                _activeGoalAlert.value = LiveGoalAlert(
+                    fixture = fx,
+                    scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
+                    scoreText = "${fx.homeScore} - ${fx.awayScore}",
+                    replayFromMs = goal.replayFromMs
+                )
             }
-            lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
+            lastKnownFixtureScores = check.readings
         }
 
-        if (dayOffset == 0 && list.isNotEmpty()) updateHalfTime(list, askedAt)
+        if (dayOffset == 0 && !old && list.isNotEmpty()) updateHalfTime(list, askedAt)
 
-        footballDays.publish(dayOffset, list, loadedOn)
+        if (!old) footballDays.publish(dayOffset, list, loadedOn)
         // Another tab pressed meanwhile is still loading; its own load turns this off.
         if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
         applyMatchChanges(day?.fresh.orEmpty())
@@ -4213,24 +4218,12 @@ class LuminaViewModel(
                 _statusBanner.value = "הקטלוג עדיין נטען — נסה שוב בעוד רגע."
                 return@launch
             }
-            val curLive = _activePlayback.value?.let { req ->
-                all.firstOrNull { it.streamId == req.itemKey }
-            }
-            val resolution = withContext(Dispatchers.Default) {
-                runCatching {
-                    MatchStreamMatcher.resolveStreamsForFixture(
-                        fixture = fixture,
-                        channels = all,
-                        epgByChannelId = epgByChannelId.value,
-                        favoriteKeys = favoriteKeys.value,
-                        preferIsraeliStreams = preferIsraeliStreamsPref.value
-                    )
-                }.getOrNull()
-            }
+            // Also a hidden channel, when it is the one playing.
+            val curLive = _activePlayback.value.liveChannel(::channelById)
+            val resolution = watchResolutionForPress(fixture, currentWatchLookupStamp())
             val second = resolution?.candidates?.firstOrNull { it.channel.streamId != curLive?.streamId }?.channel
             if (curLive != null && second != null) {
-                multiViewReturn.onOpen(_activePlayback.value)
-                _activePlayback.value = null
+                leavePlayerForSplitScreen()
                 _detailOverlay.value = DetailOverlayState.None
                 _multiViewChannels.value = listOf(curLive, second)
             } else if (second != null) {

@@ -963,7 +963,7 @@ fun LuminaAuthenticatedRoot(
                         }
                     },
                     onStartOverCurrentProgram = luminaViewModel::playStartOverForActiveChannel,
-                    onSendToTv = { pos -> luminaViewModel.sendToTv(playback, pos) },
+                    onSendToTv = { pos, casting -> luminaViewModel.sendToTv(playback, pos, casting) },
                     onResumeLiveFromPause = luminaViewModel::resumeLiveFromPause,
                     onReturnToLive = luminaViewModel::returnToLive,
                     recordingKeys = recordingKeys,
