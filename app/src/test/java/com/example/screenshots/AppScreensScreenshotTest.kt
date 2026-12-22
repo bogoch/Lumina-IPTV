@@ -311,7 +311,8 @@ class AppScreensScreenshotTest {
     @Composable private fun Player(
         isTv: Boolean,
         zapTo: CachedChannelEntity? = null,
-        findNowNext: (String) -> EpgNowNext = this.findNowNext
+        findNowNext: (String) -> EpgNowNext = this.findNowNext,
+        previous: CachedChannelEntity? = null
     ) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val ch = channels[6]
         LuminaPlayerScreen(
@@ -321,6 +322,7 @@ class AppScreensScreenshotTest {
             findNowNext = findNowNext, onChangeAspectRatio = {},
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, zapPreview = zapTo, onPlayNextEpisode = {},
             onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
+            previousChannel = previous,
             onSaveProgress = { _, _, _ -> }, onClose = {}
         )
     }
@@ -431,6 +433,12 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun player_tv() = capture("player_tv") { Player(true) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_hold_ok_hint_tv() = capture("player_hold_ok_hint_tv", beforeCapture = {
+        // The counter is read off the main thread.
+        repeat(40) { Thread.sleep(10); composeRule.mainClock.advanceTimeBy(20) }
+    }) { Player(true, previous = channels[0]) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun player_zap_tv() = capture("player_zap_tv") { Player(true, zapTo = channels[5]) }

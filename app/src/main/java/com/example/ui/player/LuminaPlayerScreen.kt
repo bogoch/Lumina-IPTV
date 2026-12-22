@@ -165,6 +165,7 @@ import com.example.data.football.FootballFixture
 import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.FootballMatchDetails
 import com.example.data.iptv.XtreamClient
+import com.example.data.local.HoldOkHint
 import com.example.data.local.MeasuredQuality
 import com.example.data.local.StreamQualityMemory
 import com.example.data.local.AudioDelayMemory
@@ -910,6 +911,19 @@ fun LuminaPlayerScreen(
 
     LaunchedEffect(showControls) {
         if (!showControls) hudInteractive = false
+    }
+
+    // TV: the first few times the controls are up, they say that holding OK goes back a channel.
+    var showHoldOkHint by remember { mutableStateOf(false) }
+    val canHintHoldOk = isTv && isTrueLive && isHudVisible && nowNext.next != null &&
+        previousChannel != null && previousChannel.streamId != request.itemKey
+    LaunchedEffect(canHintHoldOk) {
+        if (!canHintHoldOk) return@LaunchedEffect
+        showHoldOkHint = HoldOkHint.isNeeded(context)
+        if (showHoldOkHint) {
+            delay(HoldOkHint.READ_MS)
+            HoldOkHint.recordShown(context)
+        }
     }
 
     LaunchedEffect(isTv, hudHoldsFocus, isDrawerOpen, isLocked, isInPipMode) {
@@ -2306,13 +2320,25 @@ fun LuminaPlayerScreen(
                                     )
                                 }
                                 if (nextProg != null) {
-                                    Text(
-                                        text = "הבא בתור (${Bidi.ltr(formatTimeHm(nextProg.startTimeMs))}): ${Bidi.isolate(nextProg.title)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateMutedText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        Text(
+                                            text = "הבא בתור (${Bidi.ltr(formatTimeHm(nextProg.startTimeMs))}): ${Bidi.isolate(nextProg.title)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateMutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (canHintHoldOk && showHoldOkHint) {
+                                            Text(
+                                                text = "לחיצה ארוכה על אישור: לערוץ הקודם",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateMutedText,
+                                                maxLines = 1,
+                                                modifier = Modifier.testTag("player_hold_ok_hint")
+                                            )
+                                        }
+                                    }
                                 } else if (isTv) {
                                     Text(
                                         text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • לחיצה ארוכה על אישור לערוץ הקודם • אישור כאן ללוח שידורים מלא",
