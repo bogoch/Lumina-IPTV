@@ -194,8 +194,9 @@ fun MultiViewPlayerScreen(
         val dsFactory = OkHttpDataSource.Factory(okHttpClient)
         val targetBufferBytes = PlayerMemory.targetBufferBytes(isTv, MemoryBudget.forDevice(context), isMultiView = true)
         List(4) {
-            // Several panes can run out of hardware decoders: fall back to the device's next one.
-            ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+            // Phone: a pane whose decoder fails to start tries the device's next one. Not on a TV:
+            // there it would be a software decoder, too slow next to the other panes.
+            ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(!isTv))
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
                 .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
                 .build()
