@@ -54,8 +54,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -102,6 +104,7 @@ import com.example.ui.components.rememberShellFocus
 import com.example.ui.components.skipDrawWhen
 import com.example.ui.components.FocusReturn
 import com.example.ui.components.LocalFocusReturn
+import com.example.ui.components.Bidi
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.luminaInteractive
@@ -109,6 +112,7 @@ import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.providers.CatchupArchiveDialog
 import com.example.ui.providers.CategoryManagerDialog
+import com.example.ui.providers.HiddenChannelsDialog
 import com.example.ui.providers.ProviderSetupDialog
 import com.example.ui.update.AppUpdateHost
 import com.example.ui.components.ReminderCardHost
@@ -225,6 +229,8 @@ fun LuminaAuthenticatedRoot(
     val playlists by luminaViewModel.playlists.collectAsStateWithLifecycle()
     val activePlaylist by luminaViewModel.activePlaylist.collectAsStateWithLifecycle()
     val pinnedCategories by luminaViewModel.pinnedCategories.collectAsStateWithLifecycle()
+    val hiddenLiveChannels by luminaViewModel.hiddenLiveChannels.collectAsStateWithLifecycle()
+    val hiddenChannels by luminaViewModel.hiddenChannels.collectAsStateWithLifecycle()
     val hiddenCategories by luminaViewModel.hiddenCategories.collectAsStateWithLifecycle()
     val allCatalogCategories by luminaViewModel.allCatalogCategories.collectAsStateWithLifecycle()
     val favoriteKeys by luminaViewModel.favoriteKeys.collectAsStateWithLifecycle()
@@ -301,6 +307,7 @@ fun LuminaAuthenticatedRoot(
     }
     var showProviderDialog by remember { mutableStateOf(false) }
     var editingProvider by remember { mutableStateOf<PlaylistProfile?>(null) }
+    var showHiddenChannels by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showFootballCenter by remember { mutableStateOf(false) }
     // The hub tab picked by hand stays for the next openings, until the app closes.
@@ -375,6 +382,22 @@ fun LuminaAuthenticatedRoot(
             snackbarHostState.showSnackbar(msg)
             luminaViewModel.clearBanners()
         }
+    }
+
+    // A hidden channel: a phone gets an undo button. With a remote it would be out of reach at the
+    // bottom of the screen, so TV says where the channel can be brought back.
+    val hiddenNotice by luminaViewModel.hiddenNotice.collectAsStateWithLifecycle()
+    var lastHiddenChannelId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(hiddenNotice) {
+        val channel = hiddenNotice ?: return@LaunchedEffect
+        val name = Bidi.isolate(channel.name)
+        val result = snackbarHostState.showSnackbar(
+            message = if (effectiveTvMode) "הערוץ $name הוסתר. להחזרה: הגדרות, ערוצים וסנכרון." else "הערוץ $name הוסתר",
+            actionLabel = if (effectiveTvMode) null else "ביטול",
+            duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) luminaViewModel.undoHideChannel(channel)
+        luminaViewModel.consumeHiddenNotice()
     }
 
     // Back press on secondary tabs returns cleanly to HOME
@@ -602,7 +625,10 @@ fun LuminaAuthenticatedRoot(
                                         },
                                         scheduledRemindersCount = scheduledReminders.size,
                                         onOpenMyReminders = { showMyReminders = true },
-                                        onToggleReminder = ::requestOrToggleMatchReminder
+                                        onToggleReminder = ::requestOrToggleMatchReminder,
+                                        hiddenChannelId = lastHiddenChannelId,
+                                        hiddenChannels = hiddenLiveChannels,
+                                        onOpenHiddenChannels = { showHiddenChannels = true }
                                     )
 
                                     LuminaTab.MOVIES -> MoviesScreen(
@@ -659,7 +685,8 @@ fun LuminaAuthenticatedRoot(
                                         onOpenChannelQuickActions = { ch -> quickActionsChannel = ch },
                                         onToggleProgramReminder = ::requestOrToggleMatchReminder,
                                         onOpenMovie = luminaViewModel::openMovieDetails,
-                                        onOpenSeries = luminaViewModel::openSeriesDetails
+                                        onOpenSeries = luminaViewModel::openSeriesDetails,
+                                        hiddenChannelId = lastHiddenChannelId
                                     )
 
                                     LuminaTab.SETTINGS -> SettingsScreen(
@@ -698,6 +725,8 @@ fun LuminaAuthenticatedRoot(
                                         onChangeAutoSyncInterval = luminaViewModel::setAutoSyncInterval,
                                         onToggleAutoSyncWifiOnly = luminaViewModel::setAutoSyncWifiOnly,
                                         onOpenCategoryManager = { showCategoryManager = true },
+                                        hiddenChannelsCount = hiddenChannels.size,
+                                        onOpenHiddenChannels = { showHiddenChannels = true },
                                         onSignOut = {
                                             signOutGoogle(credentialManager, scope)
                                         },
@@ -834,6 +863,7 @@ fun LuminaAuthenticatedRoot(
                     request = playback,
                     contextChannels = zapChannelList,
                     allLiveChannels = liveChannels,
+                    hiddenChannels = hiddenLiveChannels,
                     favoriteKeys = favoriteKeys,
                     aspectRatioMode = aspectRatioPref,
                     isFavorite = favoriteCompositeKey(favType, favKey) in favoriteKeys,
@@ -859,7 +889,7 @@ fun LuminaAuthenticatedRoot(
                     supportsCatchup = remember(liveChannels, playback) {
                         playback.contentType == MediaContentType.LIVE &&
                             !playback.isCatchup &&
-                            liveChannels.any { it.streamId == playback.itemKey && it.tvArchive }
+                            luminaViewModel.channelById(playback.itemKey)?.tvArchive == true
                     },
                     onOpenCatchupArchive = {
                         luminaViewModel.openCatchupArchiveByStreamId(playback.itemKey)
@@ -894,13 +924,13 @@ fun LuminaAuthenticatedRoot(
                     },
                     scheduledReminderKeys = scheduledReminderKeys,
                     onPlayCatchupProgram = { prog ->
-                        val activeCh = liveChannels.firstOrNull { it.streamId == playback.itemKey }
+                        val activeCh = luminaViewModel.channelById(playback.itemKey)
                         if (activeCh != null) {
                             luminaViewModel.playCatchupProgram(activeCh, prog)
                         }
                     },
                     onToggleProgramReminder = { prog ->
-                        val activeCh = liveChannels.firstOrNull { it.streamId == playback.itemKey }
+                        val activeCh = luminaViewModel.channelById(playback.itemKey)
                         if (activeCh != null) {
                             requestOrToggleMatchReminder(activeCh, prog)
                         }
@@ -911,7 +941,7 @@ fun LuminaAuthenticatedRoot(
                     onReturnToLive = luminaViewModel::returnToLive,
                     recordingKeys = recordingKeys,
                     onToggleRecording = { prog ->
-                        liveChannels.firstOrNull { it.streamId == playback.itemKey }
+                        luminaViewModel.channelById(playback.itemKey)
                             ?.let { luminaViewModel.toggleRecording(it, prog) }
                     },
                     preferredAudioLang = preferredAudioLangPref,
@@ -983,6 +1013,15 @@ fun LuminaAuthenticatedRoot(
                     onToggleHide = luminaViewModel::toggleHideCategory,
                     onResetAll = luminaViewModel::resetCategoryPreferences,
                     onDismiss = { showCategoryManager = false }
+                )
+            }
+
+            if (showHiddenChannels) {
+                HiddenChannelsDialog(
+                    channels = hiddenChannels,
+                    onRestore = { luminaViewModel.restoreHiddenChannel(it) },
+                    onRestoreAll = { luminaViewModel.restoreHiddenChannel(null) },
+                    onDismiss = { showHiddenChannels = false }
                 )
             }
 
@@ -1105,6 +1144,12 @@ fun LuminaAuthenticatedRoot(
                         )
                     },
                     onOpenMultiView = { luminaViewModel.openMultiView(ch) },
+                    onHide = {
+                        lastHiddenChannelId = ch.streamId
+                        luminaViewModel.hideChannel(ch)
+                        // Home has no single list to stay in: back to its first button.
+                        if (currentTab == LuminaTab.HOME) restoreFocusToken++
+                    },
                     onDismiss = { quickActionsChannel = null }
                 )
             }

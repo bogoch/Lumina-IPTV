@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import coil.Coil
 import coil.ImageLoader
 import coil.intercept.Interceptor
@@ -45,6 +46,7 @@ import com.example.data.local.CachedEpgEntity
 import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
 import com.example.data.local.DisplayModePreference
+import com.example.data.local.HiddenChannel
 import com.example.ui.LuminaBottomNavigationBar
 import com.example.ui.LuminaSideNavigationRail
 import com.example.ui.LuminaTab
@@ -55,6 +57,9 @@ import com.example.ui.components.forChannel
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.player.SleepTimerDialog
+import com.example.ui.providers.DeleteProviderDialog
+import com.example.ui.providers.HiddenChannelsDialog
+import com.example.ui.screens.ChannelQuickActionsDialog
 import com.example.ui.screens.DetailOverlayScreen
 import com.example.ui.components.NotificationsOffDialog
 import com.example.ui.providers.CatchupArchiveDialog
@@ -130,6 +135,8 @@ class AppScreensScreenshotTest {
     private fun capture(name: String, focusTag: String? = null, beforeCapture: () -> Unit = {}, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         val tv = name.contains("_tv")
+        // A remote on TV and a finger on the phone: buttons show their focus only for a remote.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(!tv)
         composeRule.setContent {
             LuminaTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -266,7 +273,7 @@ class AppScreensScreenshotTest {
         accountInfo = XtreamAccountInfo("Active", "01/06/2027", "1", "2", "Asia/Jerusalem"), syncProgress = SyncProgress(),
         displayModePref = DisplayModePreference.AUTO, isHardwareTv = isTv, cleanChannelNames = true,
         autoSyncInterval = AutoSyncInterval.DAILY, autoSyncWifiOnly = true, lastLocalSyncMs = now - 3_600_000,
-        pinnedCategoriesCount = 3, hiddenCategoriesCount = 12, channelCount = 4210, vodCount = 18342, seriesCount = 2210,
+        pinnedCategoriesCount = 3, hiddenCategoriesCount = 12, hiddenChannelsCount = 5, channelCount = 4210, vodCount = 18342, seriesCount = 2210,
         onAddProvider = {}, onEditProvider = {}, onSelectProvider = {}, onDeleteProvider = {}, onSyncNow = {},
         onRefreshEpg = {}, onChangeDisplayMode = {}, onToggleCleanChannelNames = {}, onChangeAutoSyncInterval = {},
         onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}, initialCategory = category
@@ -344,7 +351,45 @@ class AppScreensScreenshotTest {
             programmeStopAtMs = stopAt, chosenStopAtMs = stopAt)
     }
 
+    @Composable private fun ChannelMenu(isTv: Boolean) = Shell(isTv, LuminaTab.LIVE) {
+        Live(grid = false)
+        ChannelQuickActionsDialog(
+            channel = channels[6], nowNext = findNowNext.forChannel(channels[6]), isFavorite = true, canMultiView = true,
+            onWatchLive = {}, onToggleFavorite = {}, onOpenSchedule = {}, onOpenArchive = {}, onOpenMultiView = {},
+            onHide = {}, onDismiss = {}
+        )
+    }
+
+    @Composable private fun HiddenChannels(isTv: Boolean, count: Int = 5) = Shell(isTv, LuminaTab.SETTINGS) {
+        HiddenChannelsDialog(channels.take(count).map { HiddenChannel(it.streamId, it.name) }, {}, {}, {})
+    }
+
     // ---------- TV (960x540dp) ----------
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun channel_menu_tv() = capture("channel_menu_tv", focusTag = "quick_action_hide") { ChannelMenu(true) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun channel_menu_phone() = capture("channel_menu_phone") { ChannelMenu(false) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun hidden_channels_tv() = capture("hidden_channels_tv", focusTag = "hidden_channel_1") { HiddenChannels(true) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun hidden_channels_phone() = capture("hidden_channels_phone") { HiddenChannels(false) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun delete_provider_phone() = capture("delete_provider_phone") {
+        Shell(false, LuminaTab.SETTINGS) { Settings(false); DeleteProviderDialog("הספק שלי", {}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun delete_provider_tv() = capture("delete_provider_tv", focusTag = "delete_provider_cancel") {
+        Shell(true, LuminaTab.SETTINGS) { Settings(true); DeleteProviderDialog("Best IPTV", {}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun hidden_channels_empty_phone() = capture("hidden_channels_empty_phone") { HiddenChannels(false, count = 0) }
+
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun home_tv() = capture("home_tv") { Shell(true, LuminaTab.HOME) { Home() } }
 

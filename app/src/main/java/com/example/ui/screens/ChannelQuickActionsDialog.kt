@@ -28,6 +28,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,8 +78,10 @@ fun ChannelQuickActionsDialog(
     onOpenArchive: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenMultiView: () -> Unit,
+    onHide: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var confirmHideFavorite by remember(channel.uid) { mutableStateOf(false) }
     val isTv = LocalIsTvMode.current
     val currentProg = nowNext.current
 
@@ -92,8 +101,9 @@ fun ChannelQuickActionsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isTv) 8.dp else 12.dp)
             ) {
                 // Header: Channel logo + name + currently airing show
                 Row(
@@ -248,6 +258,27 @@ fun ChannelQuickActionsDialog(
                         }
                     )
                 }
+
+                // Action 6: Hide (a favourite asks once more, in the same place)
+                QuickActionRowButton(
+                    icon = Icons.Filled.VisibilityOff,
+                    title = if (confirmHideFavorite) "זה ערוץ מועדף. להסתיר בכל זאת?" else "הסתרת הערוץ",
+                    subtitle = when {
+                        confirmHideFavorite -> "לחץ שוב לאישור. הוא יישאר שמור במועדפים"
+                        else -> "אפשר להחזיר בהגדרות, תחת ערוצים וסנכרון"
+                    },
+                    accentColor = if (confirmHideFavorite) CinemaGold else SlateMutedText,
+                    highlightFill = confirmHideFavorite,
+                    testTag = "quick_action_hide",
+                    onClick = {
+                        if (isFavorite && !confirmHideFavorite) {
+                            confirmHideFavorite = true
+                        } else {
+                            onDismiss()
+                            onHide()
+                        }
+                    }
+                )
             }
         }
     }

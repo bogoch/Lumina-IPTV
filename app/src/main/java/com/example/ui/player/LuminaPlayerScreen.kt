@@ -208,6 +208,8 @@ fun LuminaPlayerScreen(
     request: PlaybackRequest,
     contextChannels: List<CachedChannelEntity>,
     allLiveChannels: List<CachedChannelEntity>,
+    /** Hidden from the lists, but one of them can be playing (a reminder, "send to TV"). */
+    hiddenChannels: List<CachedChannelEntity> = emptyList(),
     favoriteKeys: Set<String>,
     aspectRatioMode: AspectRatioMode,
     isFavorite: Boolean,
@@ -559,10 +561,9 @@ fun LuminaPlayerScreen(
     }
 
     // TV Numeric Channel Keypad auto-tune timer (1.3s after last digit)
-    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels) {
+    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels, hiddenChannels) {
         val num = channelDigitBuffer.toIntOrNull() ?: return@remember null
-        allLiveChannels.firstOrNull { it.number == num }
-            ?: allLiveChannels.getOrNull(num - 1)
+        channelForDigits(num, allLiveChannels, hiddenChannels)
     }
 
     LaunchedEffect(channelDigitBuffer) {
@@ -2541,8 +2542,9 @@ fun LuminaPlayerScreen(
 
         // IN-PLAYER FULL 24H CHANNEL SCHEDULE OVERLAY (playback keeps running seamlessly!)
         if (showScheduleDialog && isTrueLive && !isInPipMode) {
-            val activeChannel = remember(allLiveChannels, request.itemKey) {
+            val activeChannel = remember(allLiveChannels, hiddenChannels, request.itemKey) {
                 allLiveChannels.firstOrNull { it.streamId == request.itemKey }
+                    ?: hiddenChannels.firstOrNull { it.streamId == request.itemKey }
             }
             if (activeChannel == null) {
                 // Nothing to show for this stream: don't leave an invisible menu holding the remote.
