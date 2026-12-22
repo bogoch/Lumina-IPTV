@@ -137,11 +137,13 @@ fun MoviesScreen(
 
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
-    var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
-    var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var watchlistOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var unwatchedOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var sortOption by remember { mutableStateOf(MovieSortOption.RECENT) }
+    var pickedCategory by rememberSaveable(activePlaylist.id) { mutableStateOf<String?>(null) }
+    // A category the provider dropped (or that was hidden) since: show everything.
+    val selectedCategory = pickedCategory?.takeIf { it in categories }
+    var favoritesOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var watchlistOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var unwatchedOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var sortOption by rememberSaveable { mutableStateOf(MovieSortOption.RECENT) }
 
     val filtered = remember(
         movies,
@@ -233,7 +235,7 @@ fun MoviesScreen(
                         watchlistOnly = !watchlistOnly
                         if (watchlistOnly) {
                             favoritesOnly = false
-                            selectedCategory = null
+                            pickedCategory = null
                         }
                     },
                     testTag = "movies_filter_watchlist"
@@ -245,9 +247,9 @@ fun MoviesScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             favoritesSelected = favoritesOnly,
-            onSelectAll = { selectedCategory = null; favoritesOnly = false; watchlistOnly = false },
-            onSelectFavorites = { favoritesOnly = true; selectedCategory = null; watchlistOnly = false },
-            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; watchlistOnly = false }
+            onSelectAll = { pickedCategory = null; favoritesOnly = false; watchlistOnly = false },
+            onSelectFavorites = { favoritesOnly = true; pickedCategory = null; watchlistOnly = false },
+            onSelectCategory = { cat -> pickedCategory = cat; favoritesOnly = false; watchlistOnly = false }
         )
 
         if (filtered.isEmpty()) {
@@ -313,10 +315,12 @@ fun SeriesScreen(
 
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
-    var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
-    var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var watchlistOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var sortOption by remember { mutableStateOf(SeriesSortOption.ALPHA) }
+    var pickedCategory by rememberSaveable(activePlaylist.id) { mutableStateOf<String?>(null) }
+    // A category the provider dropped (or that was hidden) since: show everything.
+    val selectedCategory = pickedCategory?.takeIf { it in categories }
+    var favoritesOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var watchlistOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var sortOption by rememberSaveable { mutableStateOf(SeriesSortOption.ALPHA) }
 
     val filtered = remember(seriesList, selectedCategory, favoritesOnly, watchlistOnly, favoriteKeys, watchlistKeys, sortOption) {
         val base = seriesList.filter { s ->
@@ -387,7 +391,7 @@ fun SeriesScreen(
                         watchlistOnly = !watchlistOnly
                         if (watchlistOnly) {
                             favoritesOnly = false
-                            selectedCategory = null
+                            pickedCategory = null
                         }
                     },
                     testTag = "series_filter_watchlist"
@@ -399,9 +403,9 @@ fun SeriesScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             favoritesSelected = favoritesOnly,
-            onSelectAll = { selectedCategory = null; favoritesOnly = false; watchlistOnly = false },
-            onSelectFavorites = { favoritesOnly = true; selectedCategory = null; watchlistOnly = false },
-            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; watchlistOnly = false }
+            onSelectAll = { pickedCategory = null; favoritesOnly = false; watchlistOnly = false },
+            onSelectFavorites = { favoritesOnly = true; pickedCategory = null; watchlistOnly = false },
+            onSelectCategory = { cat -> pickedCategory = cat; favoritesOnly = false; watchlistOnly = false }
         )
 
         if (filtered.isEmpty()) {

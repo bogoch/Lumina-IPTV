@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,10 +139,10 @@ fun EpgGridView(
 ) {
     val isTvGrid = isTv
     val nowMs = remember { System.currentTimeMillis() }
-    var presentationMode by remember(isTv) {
+    var presentationMode by rememberSaveable(isTv) {
         mutableStateOf(if (isTv) EpgPresentationMode.TIMELINE else EpgPresentationMode.CARDS)
     }
-    var liveBroadcastsOnly by remember { mutableStateOf(false) }
+    var liveBroadcastsOnly by rememberSaveable { mutableStateOf(false) }
 
     val liveChannelsFiltered = remember(channels, epgMap, nowMs) {
         channels.filter { ch ->

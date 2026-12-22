@@ -145,18 +145,21 @@ fun LiveTvScreen(
 
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
-    var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
-    var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
+    var pickedCategory by rememberSaveable(activePlaylist.id) { mutableStateOf<String?>(null) }
+    // A category the provider dropped (or that was hidden) since: show everything.
+    val selectedCategory = pickedCategory?.takeIf { it in categories }
+    var favoritesOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
     var isReorderingFavorites by remember(activePlaylist.id) { mutableStateOf(false) }
-    var showEpgGrid by remember { mutableStateOf(false) }
+    var showEpgGrid by rememberSaveable { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val restoreFocusRequester = remember { FocusRequester() }
     fun restoreTargetModifier(streamId: String): Modifier =
         if (isTv && streamId == restoreFocusChannelId) Modifier.focusRequester(restoreFocusRequester) else Modifier
-    // Acts once per player close (token change), not every time this screen or a view opens.
-    var handledRestoreToken by rememberSaveable { mutableIntStateOf(restoreFocusToken) }
+    // Acts once per player close (token change), not every time this screen or a view opens. Not
+    // saveable: coming back to this tab would then act on a player closed on another one.
+    var handledRestoreToken by remember { mutableIntStateOf(restoreFocusToken) }
 
     val activeViewMode = when {
         favoritesOnly && isReorderingFavorites -> LiveViewMode.LIST
@@ -290,9 +293,9 @@ fun LiveTvScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             favoritesSelected = favoritesOnly,
-            onSelectAll = { selectedCategory = null; favoritesOnly = false; isReorderingFavorites = false },
-            onSelectFavorites = { favoritesOnly = true; selectedCategory = null },
-            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; isReorderingFavorites = false }
+            onSelectAll = { pickedCategory = null; favoritesOnly = false; isReorderingFavorites = false },
+            onSelectFavorites = { favoritesOnly = true; pickedCategory = null },
+            onSelectCategory = { cat -> pickedCategory = cat; favoritesOnly = false; isReorderingFavorites = false }
         )
 
         if (favoritesOnly && filteredChannels.size >= 2) {
@@ -342,7 +345,7 @@ fun LiveTvScreen(
                     title = "אין ערוצים בקטגוריה הזו",
                     description = "ייתכן שהספק הזיז את הערוצים לקטגוריה אחרת.",
                     actionLabel = "הצג את כל הקטגוריות",
-                    onAction = { selectedCategory = null }
+                    onAction = { pickedCategory = null }
                 )
                 else -> {
                     if (lastSyncError != null) {

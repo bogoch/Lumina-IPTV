@@ -491,7 +491,9 @@ fun LuminaAuthenticatedRoot(
                                     tabAlpha.animateTo(1f, tween(150, easing = EaseOutStrong))
                                 }
                             }
-                            Box(
+                            KeptTabBox(
+                                tab = currentTab,
+                                playlistId = activePlaylist?.id,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
