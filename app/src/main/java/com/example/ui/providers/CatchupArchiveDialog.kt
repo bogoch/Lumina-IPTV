@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -54,6 +55,7 @@ import coil.compose.AsyncImage
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.ui.components.LuminaFilterPill
+import com.example.ui.components.rememberTvInitialFocus
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.luminaInteractive
 import com.example.ui.theme.CinemaGold
@@ -84,12 +86,17 @@ fun CatchupArchiveDialog(
         is CatchupDialogState.Ready -> state.channel
     }
 
+    // TV: the remote starts on the first time jump; while the archive loads, on "close".
+    val isReady = state is CatchupDialogState.Ready
+    val initialFocus = rememberTvInitialFocus(isReady)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Column(
             modifier = Modifier
+                .then(initialFocus.container)
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 580.dp)
                 .fillMaxHeight(0.84f)
@@ -160,6 +167,7 @@ fun CatchupArchiveDialog(
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("catchup_dialog_close")
+                        .then(if (!isReady) Modifier.focusRequester(initialFocus.requester) else Modifier)
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "סגור", tint = PlatinumText)
                 }
@@ -226,6 +234,10 @@ fun CatchupArchiveDialog(
                                     color = ObsidianSurfaceElevated,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
+                                        .then(
+                                            if (hoursAgo == offsets.first().first) Modifier.focusRequester(initialFocus.requester)
+                                            else Modifier
+                                        )
                                         .luminaInteractive(
                                             shape = RoundedCornerShape(10.dp),
                                             unfocusedBorderColor = CinemaGold.copy(alpha = 0.4f),

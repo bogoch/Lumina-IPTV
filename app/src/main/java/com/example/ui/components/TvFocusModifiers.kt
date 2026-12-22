@@ -67,6 +67,7 @@ fun Modifier.luminaInteractive(
     onClick: () -> Unit
 ): Modifier = composed {
     val isTv = LocalIsTvMode.current
+    val focusReturn = if (isTv) LocalFocusReturn.current else null
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val keyPress = remember { DpadPressState() }
@@ -147,6 +148,7 @@ fun Modifier.luminaInteractive(
                 else -> false
             }
         }
+        .remembersFocus(focusReturn)
         .combinedClickable(
             interactionSource = interactionSource,
             // On TV the ring above is the only focus sign; the ripple's own focus

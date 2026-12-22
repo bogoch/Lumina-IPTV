@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,17 +132,19 @@ fun EpgGridView(
     onPlayCatchup: (CachedChannelEntity, CachedEpgEntity) -> Unit,
     onOpenArchive: (CachedChannelEntity) -> Unit,
     onOpenChannelSchedule: (CachedChannelEntity) -> Unit = {},
-    onLongClickChannel: (CachedChannelEntity) -> Unit = {},
+    /** The channel, and the rows as shown here (its neighbours). */
+    onLongClickChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit = { _, _ -> },
+    rowFocusModifier: (String) -> Modifier = { Modifier },
     onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
     horizontalPadding: Dp,
     isTv: Boolean
 ) {
     val isTvGrid = isTv
     val nowMs = remember { System.currentTimeMillis() }
-    var presentationMode by remember(isTv) {
+    var presentationMode by rememberSaveable(isTv) {
         mutableStateOf(if (isTv) EpgPresentationMode.TIMELINE else EpgPresentationMode.CARDS)
     }
-    var liveBroadcastsOnly by remember { mutableStateOf(false) }
+    var liveBroadcastsOnly by rememberSaveable { mutableStateOf(false) }
 
     val liveChannelsFiltered = remember(channels, epgMap, nowMs) {
         channels.filter { ch ->
@@ -311,7 +314,8 @@ fun EpgGridView(
                 isTv = isTv,
                 onPlayChannel = onPlayChannel,
                 onOpenChannelSchedule = onOpenChannelSchedule,
-                onLongClickChannel = onLongClickChannel,
+                onLongClickChannel = { onLongClickChannel(it, displayedChannels) },
+                rowFocusModifier = rowFocusModifier,
                 onToggleReminder = onToggleReminder
             )
             return
@@ -518,11 +522,12 @@ fun EpgGridView(
                         modifier = Modifier
                             .width(channelColWidth)
                             .fillMaxHeight()
+                            .then(rowFocusModifier(channel.streamId))
                             .luminaInteractive(
                                 shape = RoundedCornerShape(10.dp),
                                 tvScale = 1.02f,
                                 onClick = { onOpenChannelSchedule(channel) },
-                                onLongClick = { onLongClickChannel(channel) }
+                                onLongClick = { onLongClickChannel(channel, displayedChannels) }
                             )
                             .background(ObsidianSurfaceElevated.copy(alpha = 0.65f))
                             .padding(horizontal = 8.dp, vertical = 6.dp)

@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,19 +11,26 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.test.core.app.ApplicationProvider
 import com.example.data.cloud.MediaContentType
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
+import com.example.data.local.HoldOkHint
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.theme.LuminaTheme
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.PlaybackRequest
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +52,7 @@ class PlayerHoldOkTest {
     private var playing by mutableStateOf(channels[0])
     private var previous by mutableStateOf<CachedChannelEntity?>(null)
     private var switches = 0
+    private var guide = EpgNowNext(null, null)
 
     private fun openPlayer() {
         composeRule.mainClock.autoAdvance = false
@@ -57,7 +66,7 @@ class PlayerHoldOkTest {
                         request = PlaybackRequest("p", playing.streamId, MediaContentType.LIVE, playing.name, "", "", ""),
                         contextChannels = channels, allLiveChannels = channels, favoriteKeys = emptySet(),
                         aspectRatioMode = AspectRatioMode.FIT, isFavorite = false,
-                        findNowNext = { EpgNowNext(null, null) },
+                        findNowNext = { guide },
                         onChangeAspectRatio = {}, onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {},
                         onPlayNextEpisode = {}, onOpenMultiView = {},
                         previousChannel = previous,
@@ -105,6 +114,53 @@ class PlayerHoldOkTest {
         pressOk(holdMs = 2_000)
         assertEquals(2, switches)
         assertEquals("a", playing.streamId)
+    }
+
+    private fun programme(title: String, startMs: Long) = CachedEpgEntity(
+        playlistId = "p", channelEpgId = "a", title = title, description = "", startTimeMs = startMs, endTimeMs = startMs + 3_600_000L
+    )
+
+    /** The counter is read off the main thread, so give it real time as well as clock time. */
+    private fun hintShown(): Boolean {
+        repeat(40) {
+            Thread.sleep(10)
+            composeRule.mainClock.advanceTimeBy(20)
+            if (composeRule.onAllNodesWithTag("player_hold_ok_hint", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) return true
+        }
+        return false
+    }
+
+    private fun withGuide() {
+        val now = System.currentTimeMillis()
+        guide = EpgNowNext(programme("עכשיו", now - 60_000L), programme("הבא", now + 3_540_000L))
+    }
+
+    @Test
+    fun guideCard_mentionsHoldingOk_andCountsIt() {
+        withGuide()
+        previous = channels[1]
+        openPlayer()
+        assertTrue(hintShown())
+        composeRule.mainClock.advanceTimeBy(HoldOkHint.READ_MS)
+        val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("player_hints", Context.MODE_PRIVATE)
+        repeat(100) { if (prefs.getInt("hold_ok_shown", 0) == 0) Thread.sleep(10) }
+        assertEquals(1, prefs.getInt("hold_ok_shown", 0))
+    }
+
+    @Test
+    fun guideCard_staysQuietWithoutAPreviousChannel() {
+        withGuide()
+        openPlayer()
+        assertFalse(hintShown())
+    }
+
+    @Test
+    fun guideCard_staysQuietAfterTheFirstTimes() {
+        withGuide()
+        previous = channels[1]
+        runBlocking { repeat(HoldOkHint.MAX_TIMES) { HoldOkHint.recordShown(ApplicationProvider.getApplicationContext()) } }
+        openPlayer()
+        assertFalse(hintShown())
     }
 
     @Test

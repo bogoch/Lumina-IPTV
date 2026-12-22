@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -90,6 +91,7 @@ import com.example.data.iptv.XtreamClient
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.luminaInteractive
+import com.example.ui.components.rememberTvInitialFocus
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
@@ -238,9 +240,14 @@ fun MultiViewPlayerScreen(
         }
     }
 
+    // TV: the remote starts on the first pane. The screens behind stay composed, and focus left on
+    // them would stay there.
+    val initialFocus = rememberTvInitialFocus(Unit)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .then(initialFocus.container)
             .background(Color.Black)
             .safeDrawingPadding()
             .padding(8.dp),
@@ -329,6 +336,7 @@ fun MultiViewPlayerScreen(
         // Responsive 2-Pane Split View OR 4-Pane 2x2 Grid
         BoxWithConstraints(
             modifier = Modifier
+                .focusRequester(initialFocus.requester)
                 .weight(1f)
                 .fillMaxWidth()
         ) {
