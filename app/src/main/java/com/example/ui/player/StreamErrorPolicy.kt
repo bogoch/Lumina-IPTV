@@ -13,9 +13,6 @@ object StreamErrorPolicy {
     /** Passing errors in a row, with no playback between them, before moving to a backup source. */
     const val TRANSIENT_FAILOVER_AFTER = 6
 
-    /** Tries for a link that looks wrong or gone. */
-    private const val PERMANENT_MAX_ATTEMPTS = 3
-
     /** HTTP answers that mean the link itself is wrong or gone. Anything else (403 connection limit,
      *  5xx, 509 bandwidth) is usually a passing provider hiccup and is retried like a network drop. */
     private val PERMANENT_HTTP_STATUS = setOf(400, 401, 404, 410)
@@ -61,29 +58,6 @@ object StreamErrorPolicy {
             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
             .firstOrNull()
             ?.responseCode
-
-    /** Whether a stream ready since [readySinceMs] (0 = never) really played until [playedUntilMs]. */
-    fun wasSteady(readySinceMs: Long, playedUntilMs: Long): Boolean =
-        readySinceMs > 0L && playedUntilMs - readySinceMs >= STEADY_PLAYBACK_MS
-
-    /**
-     * Whether a dropped stream tries the same link again (true) or gives up on it (a backup source,
-     * or the error). [attempts] are the retries so far without steady playback; [failuresInARow]
-     * counts this failure too. A source that keeps failing moves to a backup after a few tries
-     * instead of retrying forever; with no backup it keeps trying.
-     */
-    fun shouldRetry(
-        isLive: Boolean,
-        autoReconnect: Boolean,
-        permanent: Boolean,
-        attempts: Int,
-        failuresInARow: Int,
-        hasUntriedBackup: Boolean
-    ): Boolean {
-        if (!isLive || !autoReconnect) return false
-        val stuck = !permanent && failuresInARow > TRANSIENT_FAILOVER_AFTER && hasUntriedBackup
-        return !stuck && attempts < (if (permanent) PERMANENT_MAX_ATTEMPTS else Int.MAX_VALUE)
-    }
 
     /** A stream the viewer opened plays; a backup the player moved to by itself keeps a pause. */
     fun playAfterLoad(isAutoFailover: Boolean, wasPlaying: Boolean): Boolean = !isAutoFailover || wasPlaying
