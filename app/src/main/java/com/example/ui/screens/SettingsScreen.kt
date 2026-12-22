@@ -190,6 +190,8 @@ fun SettingsScreen(
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     onChangePreferredAudioLang: (PreferredLanguagePref) -> Unit = {},
     onChangePreferredSubtitleLang: (PreferredLanguagePref) -> Unit = {},
+    hiddenChannelsCount: Int = 0,
+    onOpenHiddenChannels: () -> Unit = {},
     initialCategory: SettingsCategory = SettingsCategory.PROVIDERS
 ) {
     val isTv = LocalIsTvMode.current
@@ -590,6 +592,18 @@ fun SettingsScreen(
                                 Text(
                                     text = "נהל קטגוריות ($pinnedCategoriesCount מוצמדות • $hiddenCategoriesCount מוסתרות)"
                                 )
+                            }
+                            OutlinedButton(
+                                onClick = onOpenHiddenChannels,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_hidden_channels_button")
+                            ) {
+                                Icon(Icons.Filled.VisibilityOff, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("ערוצים מוסתרים ($hiddenChannelsCount)")
                             }
                         }
                     }

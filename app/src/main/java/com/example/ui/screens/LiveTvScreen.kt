@@ -84,6 +84,7 @@ import com.example.ui.components.SyncErrorCard
 import com.example.ui.components.SyncProgressBanner
 import com.example.data.iptv.SyncProgress
 import com.example.ui.components.luminaInteractive
+import com.example.ui.components.rememberFocusAfterHide
 import com.example.ui.components.sortChannelsByFavoriteOrder
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.LiveCrimson
@@ -136,7 +137,9 @@ fun LiveTvScreen(
     onRetrySync: () -> Unit = {},
     // TV: after the player closes, put the remote's focus back on the channel just watched.
     restoreFocusChannelId: String? = null,
-    restoreFocusToken: Int = 0
+    restoreFocusToken: Int = 0,
+    /** The channel hidden last from its menu: TV moves the focus to its neighbour. */
+    hiddenChannelId: String? = null
 ) {
     if (activePlaylist == null) {
         EmptyProviderHero(onAddProviderClick = onAddProvider)
@@ -176,6 +179,17 @@ fun LiveTvScreen(
         if (favoritesOnly) sortChannelsByFavoriteOrder(base, favoriteChannelOrder) else base
     }
 
+    val focusAfterHide = rememberFocusAfterHide(filteredChannels, hiddenChannelId, { it.streamId }) { idx ->
+        when (activeViewMode) {
+            LiveViewMode.LIST -> if (listState.layoutInfo.visibleItemsInfo.none { it.index == idx }) listState.scrollToItem(idx)
+            LiveViewMode.GRID -> if (gridState.layoutInfo.visibleItemsInfo.none { it.index == idx }) gridState.scrollToItem(idx)
+            LiveViewMode.EPG -> Unit // the neighbouring row is already on screen
+        }
+    }
+    val openQuickActions: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit = { ch, list ->
+        focusAfterHide.menuOpened(list, ch.streamId) { it.streamId }
+        onOpenChannelQuickActions(ch)
+    }
 
     LaunchedEffect(restoreFocusToken) {
         if (restoreFocusToken == handledRestoreToken) return@LaunchedEffect
@@ -373,7 +387,8 @@ fun LiveTvScreen(
                     onPlayCatchup = onPlayCatchup,
                     onOpenArchive = onOpenArchive,
                     onOpenChannelSchedule = onOpenChannelSchedule,
-                    onLongClickChannel = onOpenChannelQuickActions,
+                    onLongClickChannel = openQuickActions,
+                    rowFocusModifier = focusAfterHide::modifierFor,
                     onToggleReminder = onToggleReminder,
                     horizontalPadding = hPad,
                     isTv = isTv
@@ -395,13 +410,13 @@ fun LiveTvScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(filteredChannels, key = { "grid_${it.uid}" }) { channel ->
-                        Box(restoreTargetModifier(channel.streamId)) {
+                        Box(restoreTargetModifier(channel.streamId).then(focusAfterHide.modifierFor(channel.streamId))) {
                         ChannelLogoGridCard(
                             channel = channel,
                             nowNext = findNowNext.forChannel(channel),
                             isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys,
                             onClick = { onPlayChannel(channel, filteredChannels) },
-                            onLongClick = { onOpenChannelQuickActions(channel) },
+                            onLongClick = { openQuickActions(channel, filteredChannels) },
                             onOpenSchedule = { onOpenChannelSchedule(channel) },
                             onOpenArchive = { onOpenArchive(channel) },
                             onToggleFavorite = { onToggleFavorite(channel) }
@@ -424,13 +439,13 @@ fun LiveTvScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(filteredChannels, key = { _, ch -> ch.uid }) { idx, channel ->
-                        Box(restoreTargetModifier(channel.streamId)) {
+                        Box(restoreTargetModifier(channel.streamId).then(focusAfterHide.modifierFor(channel.streamId))) {
                         ChannelCard(
                             channel = channel,
                             nowNext = findNowNext.forChannel(channel),
                             isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys,
                             onClick = { onPlayChannel(channel, filteredChannels) },
-                            onLongClick = { onOpenChannelQuickActions(channel) },
+                            onLongClick = { openQuickActions(channel, filteredChannels) },
                             onOpenArchive = { onOpenArchive(channel) },
                             onOpenSchedule = { onOpenChannelSchedule(channel) },
                             onToggleFavorite = { onToggleFavorite(channel) },

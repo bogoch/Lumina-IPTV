@@ -130,7 +130,9 @@ fun EpgGridView(
     onPlayCatchup: (CachedChannelEntity, CachedEpgEntity) -> Unit,
     onOpenArchive: (CachedChannelEntity) -> Unit,
     onOpenChannelSchedule: (CachedChannelEntity) -> Unit = {},
-    onLongClickChannel: (CachedChannelEntity) -> Unit = {},
+    /** The channel, and the rows as shown here (its neighbours). */
+    onLongClickChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit = { _, _ -> },
+    rowFocusModifier: (String) -> Modifier = { Modifier },
     onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
     horizontalPadding: Dp,
     isTv: Boolean
@@ -310,7 +312,8 @@ fun EpgGridView(
                 isTv = isTv,
                 onPlayChannel = onPlayChannel,
                 onOpenChannelSchedule = onOpenChannelSchedule,
-                onLongClickChannel = onLongClickChannel,
+                onLongClickChannel = { onLongClickChannel(it, displayedChannels) },
+                rowFocusModifier = rowFocusModifier,
                 onToggleReminder = onToggleReminder
             )
             return
@@ -517,11 +520,12 @@ fun EpgGridView(
                         modifier = Modifier
                             .width(channelColWidth)
                             .fillMaxHeight()
+                            .then(rowFocusModifier(channel.streamId))
                             .luminaInteractive(
                                 shape = RoundedCornerShape(10.dp),
                                 tvScale = 1.02f,
                                 onClick = { onOpenChannelSchedule(channel) },
-                                onLongClick = { onLongClickChannel(channel) }
+                                onLongClick = { onLongClickChannel(channel, displayedChannels) }
                             )
                             .background(ObsidianSurfaceElevated.copy(alpha = 0.65f))
                             .padding(horizontal = 8.dp, vertical = 6.dp)
