@@ -60,6 +60,31 @@ class XtreamClient(
             return cleaned
         }
 
+        /** Link of a movie ([kind] "movie") or an episode ("series"). */
+        fun vodStreamUrl(kind: String, serverUrl: String, username: String, password: String, id: String, ext: String): String =
+            "${normalizeServerUrl(serverUrl)}/$kind/${username.trim()}/${password.trim()}/$id.$ext"
+
+        /**
+         * A saved movie or episode link with the provider's current address and login, or null when
+         * [savedUrl] isn't this provider type's [kind] link for [id].
+         */
+        fun refreshStreamUrl(
+            kind: String,
+            savedUrl: String,
+            id: String,
+            serverUrl: String,
+            username: String,
+            password: String
+        ): String? {
+            if (id.isBlank() || serverUrl.isBlank() || username.isBlank() || password.isBlank()) return null
+            val path = savedUrl.trim().substringBefore('?')
+            val fileName = path.substringAfterLast('/')
+            if (!path.contains("/$kind/") || !fileName.startsWith("$id.")) return null
+            val ext = fileName.removePrefix("$id.")
+            if (ext.isEmpty() || !ext.all { it.isLetterOrDigit() }) return null
+            return vodStreamUrl(kind, serverUrl, username, password, id, ext)
+        }
+
         fun defaultXmltvUrl(serverUrl: String, username: String, password: String): String {
             val base = normalizeServerUrl(serverUrl)
             return "$base/xmltv.php?username=${urlEncode(username)}&password=${urlEncode(password)}"
@@ -413,7 +438,6 @@ class XtreamClient(
         username: String,
         password: String
     ): SeriesDetails {
-        val base = normalizeServerUrl(serverUrl)
         val raw = fetchJsonText(
             serverUrl,
             username,
@@ -450,7 +474,7 @@ class XtreamClient(
                     val epDuration = epInfo?.optString("duration", "") ?: ""
                     val epThumb = epInfo?.optString("movie_image", "")?.ifBlank { series.posterUrl }
                         ?: series.posterUrl
-                    val epStreamUrl = "$base/series/${username.trim()}/${password.trim()}/$epId.$ext"
+                    val epStreamUrl = vodStreamUrl("series", serverUrl, username, password, epId, ext)
 
                     epList.add(
                         SeriesEpisode(

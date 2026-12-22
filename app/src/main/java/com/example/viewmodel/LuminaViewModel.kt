@@ -105,6 +105,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -166,7 +167,7 @@ data class LiveGoalAlert(
 
 sealed interface DetailOverlayState {
     data object None : DetailOverlayState
-    data class Loading(val title: String) : DetailOverlayState
+    data class Loading(val title: String, val itemUid: String) : DetailOverlayState
     data class Movie(val vod: CachedVodEntity, val details: VodDetails) : DetailOverlayState
     data class Series(val series: CachedSeriesEntity, val details: SeriesDetails) : DetailOverlayState
     data class Error(val message: String) : DetailOverlayState
@@ -212,6 +213,7 @@ class LuminaViewModel(
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
         private const val CATALOG_WAIT_MS = 30_000L
+        private const val PROFILE_WAIT_MS = 5_000L
         private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
@@ -842,7 +844,7 @@ class LuminaViewModel(
                 .filter {
                     it.playlistId == plId &&
                         it.contentType == MediaContentType.EPISODE.name &&
-                        it.progressFraction >= 0.88f
+                        (it.progressFraction >= 0.88f || ContinueWatching.isFinished(it))
                 }
                 .map { it.itemKey }
                 .toSet()
@@ -1409,7 +1411,7 @@ class LuminaViewModel(
         }
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
-        _activePlayback.value = PlaybackRequest(
+        val request = PlaybackRequest(
             playlistId = cmd.playlistId,
             itemKey = key,
             contentType = when (cmd.contentType) {
@@ -1427,6 +1429,8 @@ class LuminaViewModel(
             episodeNumber = cmd.episodeNumber.toInt(),
             isCatchup = key.startsWith("catchup_")
         )
+        _activePlayback.value = request
+        loadNextEpisodeFor(request)
         _statusBanner.value = "מנגן מהטלפון: ${cmd.title}"
     }
 
@@ -1800,6 +1804,7 @@ class LuminaViewModel(
                     durationMs = 3_600_000L
                 )
                 cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+                withContext(Dispatchers.IO) { watchNext.remove(progress.itemKey) }
                 _statusBanner.value = "הסרט \"${vod.name}\" סומן כנצפה ✓"
             }
         }
@@ -1836,6 +1841,7 @@ class LuminaViewModel(
                     episodeNumber = episode.episodeNum.toLong()
                 )
                 cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+                withContext(Dispatchers.IO) { watchNext.remove(progress.itemKey) }
             }
         }
     }
@@ -2192,24 +2198,22 @@ class LuminaViewModel(
 
     fun openMovieDetails(vod: CachedVodEntity) {
         val pl = activePlaylist.value ?: return
-        _detailOverlay.value = DetailOverlayState.Loading(vod.name)
         safeScope.launch {
-            val details = catalogRepo.loadVodDetails(pl, vod)
-            _detailOverlay.value = DetailOverlayState.Movie(vod, details)
+            _detailOverlay.showLoaded(DetailOverlayState.Loading(vod.name, vod.uid)) {
+                DetailOverlayState.Movie(vod, catalogRepo.loadVodDetails(pl, vod))
+            }
         }
     }
 
     fun openSeriesDetails(series: CachedSeriesEntity) {
         val pl = activePlaylist.value ?: return
-        _detailOverlay.value = DetailOverlayState.Loading(series.name)
         safeScope.launch {
-            try {
-                val details = catalogRepo.loadSeriesDetails(pl, series)
-                _detailOverlay.value = DetailOverlayState.Series(series, details)
-            } catch (e: Exception) {
-                _detailOverlay.value = DetailOverlayState.Error(
-                    e.localizedMessage ?: "לא ניתן לטעון את פרטי הסדרה."
-                )
+            _detailOverlay.showLoaded(DetailOverlayState.Loading(series.name, series.uid)) {
+                try {
+                    DetailOverlayState.Series(series, catalogRepo.loadSeriesDetails(pl, series))
+                } catch (e: Exception) {
+                    DetailOverlayState.Error(e.localizedMessage ?: "לא ניתן לטעון את פרטי הסדרה.")
+                }
             }
         }
     }
@@ -2359,25 +2363,26 @@ class LuminaViewModel(
             _statusBanner.value = "לערוץ ${channel.name} אין ארכיון אצל הספק."
             return
         }
-        _catchupDialogState.value = CatchupDialogState.Loading(channel)
         safeScope.launch {
-            val nowMs = System.currentTimeMillis()
-            val remotePrograms = catalogRepo.xtreamClient.fetchChannelArchiveEpg(
-                playlistId = pl.id,
-                channel = channel,
-                serverUrl = pl.serverUrl,
-                username = pl.username,
-                password = pl.password
-            )
-            val cachedPast = (epgByChannelId.value[channel.epgChannelId].orEmpty() +
-                epgByChannelId.value[channel.streamId].orEmpty())
-                .filter { it.endTimeMs <= nowMs }
+            _catchupDialogState.showLoaded(CatchupDialogState.Loading(channel)) {
+                val nowMs = System.currentTimeMillis()
+                val remotePrograms = catalogRepo.xtreamClient.fetchChannelArchiveEpg(
+                    playlistId = pl.id,
+                    channel = channel,
+                    serverUrl = pl.serverUrl,
+                    username = pl.username,
+                    password = pl.password
+                )
+                val cachedPast = (epgByChannelId.value[channel.epgChannelId].orEmpty() +
+                    epgByChannelId.value[channel.streamId].orEmpty())
+                    .filter { it.endTimeMs <= nowMs }
 
-            val merged = (remotePrograms + cachedPast)
-                .distinctBy { it.startTimeMs }
-                .sortedByDescending { it.startTimeMs }
+                val merged = (remotePrograms + cachedPast)
+                    .distinctBy { it.startTimeMs }
+                    .sortedByDescending { it.startTimeMs }
 
-            _catchupDialogState.value = CatchupDialogState.Ready(channel, merged)
+                CatchupDialogState.Ready(channel, merged)
+            }
         }
     }
 
@@ -2498,7 +2503,7 @@ class LuminaViewModel(
                 it.contentType == MediaContentType.MOVIE.name &&
                 it.itemKey == vod.streamId
         }
-        val startMs = resumeMs ?: saved?.positionMs ?: 0L
+        val startMs = resumeMs ?: ContinueWatching.resumePositionMs(saved)
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
         _activePlayback.value = PlaybackRequest(
@@ -2518,25 +2523,24 @@ class LuminaViewModel(
         episode: SeriesEpisode,
         allSeasons: Map<Int, List<SeriesEpisode>> = emptyMap()
     ) {
-        val pl = activePlaylist.value ?: return
         val saved = watchHistory.value.firstOrNull {
-            it.playlistId == pl.id &&
+            it.playlistId == series.playlistId &&
                 it.contentType == MediaContentType.EPISODE.name &&
                 it.itemKey == episode.id
         }
-        val nextInfo = findNextEpisode(series, episode, allSeasons)
+        val nextInfo = NextEpisode.after(series, episode.id, episode.seasonNum, allSeasons)
         val seasonLabel = "עונה ${episode.seasonNum} • פרק ${episode.episodeNum}"
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
         _activePlayback.value = PlaybackRequest(
-            playlistId = pl.id,
+            playlistId = series.playlistId,
             itemKey = episode.id,
             contentType = MediaContentType.EPISODE,
             title = series.name,
             subtitle = "$seasonLabel — ${episode.title}",
             posterUrl = episode.thumbnailUrl.ifBlank { series.posterUrl },
             streamUrl = episode.streamUrl,
-            startPositionMs = saved?.positionMs ?: 0L,
+            startPositionMs = ContinueWatching.resumePositionMs(saved),
             seriesId = series.seriesId,
             seasonNumber = episode.seasonNum,
             episodeNumber = episode.episodeNum,
@@ -2544,21 +2548,42 @@ class LuminaViewModel(
         )
     }
 
-    private fun findNextEpisode(
-        series: CachedSeriesEntity,
-        current: SeriesEpisode,
-        allSeasons: Map<Int, List<SeriesEpisode>>
-    ): NextEpisodeInfo? {
-        if (allSeasons.isEmpty()) return null
-        val sortedSeasonKeys = allSeasons.keys.sorted()
-        val currentSeasonEpisodes = allSeasons[current.seasonNum].orEmpty()
-        val curIdx = currentSeasonEpisodes.indexOfFirst { it.id == current.id }
-        if (curIdx >= 0 && curIdx + 1 < currentSeasonEpisodes.size) {
-            return NextEpisodeInfo(series, currentSeasonEpisodes[curIdx + 1], allSeasons)
+    /**
+     * An episode resumed from the history knows its series only by id. Loads the series in the
+     * background and adds the next episode, if that episode is still the one playing.
+     */
+    private fun loadNextEpisodeFor(request: PlaybackRequest) {
+        if (request.contentType != MediaContentType.EPISODE || request.seriesId.isBlank()) return
+        val pl = playlists.value.firstOrNull { it.id == request.playlistId } ?: return
+        if (pl.playlistType != PlaylistType.XTREAM) return
+        safeScope.launch {
+            val next = withContext(Dispatchers.Default) {
+                val series = rawSeriesList.value.firstOrNull {
+                    it.playlistId == request.playlistId && it.seriesId == request.seriesId
+                } ?: CachedSeriesEntity(
+                    uid = "${request.playlistId}_series_${request.seriesId}",
+                    playlistId = request.playlistId,
+                    seriesId = request.seriesId,
+                    name = request.title,
+                    categoryName = "",
+                    posterUrl = request.posterUrl,
+                    backdropUrl = "",
+                    plot = "",
+                    genre = "",
+                    rating = "",
+                    releaseDate = "",
+                    directStreamUrl = ""
+                )
+                try {
+                    NextEpisode.afterId(series, request.itemKey, catalogRepo.loadSeriesDetails(pl, series).seasons)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // The episode plays on, just without a next one.
+                }
+            } ?: return@launch
+            _activePlayback.update { NextEpisode.attach(it, request.playlistId, request.itemKey, next) }
         }
-        val nextSeasonKey = sortedSeasonKeys.firstOrNull { it > current.seasonNum } ?: return null
-        val nextFirstEp = allSeasons[nextSeasonKey]?.firstOrNull() ?: return null
-        return NextEpisodeInfo(series, nextFirstEp, allSeasons)
     }
 
     fun playNextEpisode() {
@@ -2567,6 +2592,50 @@ class LuminaViewModel(
     }
 
     fun resumeWatchProgress(progress: WatchProgress) {
+        if (MediaContentType.fromRaw(progress.contentType) == MediaContentType.LIVE) {
+            startResumed(progress)
+            return
+        }
+        val before = _activePlayback.value
+        safeScope.launch {
+            val current = progress.copy(streamUrl = currentStreamUrl(progress))
+            // Something else was started (or closed) during the lookup.
+            if (_activePlayback.value === before) startResumed(current)
+        }
+    }
+
+    /**
+     * The link of a movie or episode from the history. The saved one holds the provider address
+     * and login of the day it was watched, so it stops working when they change.
+     */
+    private suspend fun currentStreamUrl(progress: WatchProgress): String {
+        val isMovie = MediaContentType.fromRaw(progress.contentType) == MediaContentType.MOVIE
+        // From a launcher card the app may have just started: wait for the profile.
+        val pl = withTimeoutOrNull(PROFILE_WAIT_MS) { playlists.first { it.isNotEmpty() } }
+            ?.firstOrNull { it.id == progress.playlistId }
+        if (pl?.playlistType == PlaylistType.XTREAM) {
+            XtreamClient.refreshStreamUrl(
+                kind = if (isMovie) "movie" else "series",
+                savedUrl = progress.streamUrl,
+                id = progress.itemKey,
+                serverUrl = pl.serverUrl,
+                username = pl.username,
+                password = pl.password
+            )?.let { return it }
+        }
+        if (!isMovie) return progress.streamUrl
+        // The catalog is only as fresh as this device's last sync, so it comes after the profile.
+        val cached = try {
+            catalogRepo.vodStreamUrl(progress.playlistId, progress.itemKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        return cached ?: progress.streamUrl
+    }
+
+    private fun startResumed(progress: WatchProgress) {
         val type = MediaContentType.fromRaw(progress.contentType)
         val matchedChannel = if (type == MediaContentType.LIVE) {
             liveChannels.value.firstOrNull { it.streamId == progress.itemKey }
@@ -2576,7 +2645,7 @@ class LuminaViewModel(
         val epgId = matchedChannel?.epgChannelId.orEmpty()
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
-        _activePlayback.value = PlaybackRequest(
+        val request = PlaybackRequest(
             playlistId = progress.playlistId,
             itemKey = progress.itemKey,
             contentType = type,
@@ -2584,12 +2653,14 @@ class LuminaViewModel(
             subtitle = matchedChannel?.categoryName ?: progress.subtitle,
             posterUrl = matchedChannel?.logoUrl?.ifBlank { progress.posterUrl } ?: progress.posterUrl,
             streamUrl = matchedChannel?.streamUrl?.ifBlank { progress.streamUrl } ?: progress.streamUrl,
-            startPositionMs = if (type == MediaContentType.LIVE) 0L else progress.positionMs,
+            startPositionMs = if (type == MediaContentType.LIVE) 0L else ContinueWatching.resumePositionMs(progress),
             epgChannelId = epgId,
             seriesId = progress.seriesId,
             seasonNumber = progress.seasonNumber.toInt(),
             episodeNumber = progress.episodeNumber.toInt()
         )
+        _activePlayback.value = request
+        loadNextEpisodeFor(request)
         val pl = activePlaylist.value
         if (pl != null && matchedChannel != null) {
             loadShortEpgIfNeeded(pl, matchedChannel)
@@ -2723,7 +2794,7 @@ class LuminaViewModel(
                     it.itemKey == request.itemKey
             }
             // A movie or episode opened for a moment doesn't go into "continue watching".
-            if (!ContinueWatching.shouldSave(request.contentType, positionMs, existing != null)) return@launch
+            if (!ContinueWatching.shouldSave(request.contentType, positionMs, existing)) return@launch
             val progress = WatchProgress(
                 userId = currentUserId,
                 playlistId = request.playlistId,
@@ -2772,9 +2843,11 @@ class LuminaViewModel(
     /** A TV launcher card: resume that movie or episode once the history has loaded. */
     fun resumeHistoryItemByKey(itemKey: String) {
         safeScope.launch {
-            val item = withTimeoutOrNull(CATALOG_WAIT_MS) {
-                watchHistory.first { list -> list.any { it.itemKey == itemKey } }
-            }?.firstOrNull { it.itemKey == itemKey }
+            val history = withTimeoutOrNull(CATALOG_WAIT_MS) {
+                watchHistory.first { ContinueWatching.launcherItem(it, itemKey, null) != null }
+            }.orEmpty()
+            val activeId = withTimeoutOrNull(PROFILE_WAIT_MS) { activePlaylist.filterNotNull().first() }?.id
+            val item = ContinueWatching.launcherItem(history, itemKey, activeId)
             if (item == null) {
                 _statusBanner.value = "הפריט כבר לא נמצא בהמשך צפייה."
                 return@launch

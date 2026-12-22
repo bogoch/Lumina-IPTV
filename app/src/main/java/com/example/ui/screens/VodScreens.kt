@@ -93,6 +93,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.ContinueWatching
 import com.example.viewmodel.DetailOverlayState
 import com.example.viewmodel.favoriteCompositeKey
 
@@ -491,7 +492,8 @@ fun DetailOverlayScreen(
                     vod = state.vod,
                     details = state.details,
                     savedProgress = watchHistory.firstOrNull {
-                        it.contentType == MediaContentType.MOVIE.name && it.itemKey == state.vod.streamId
+                        it.playlistId == state.vod.playlistId &&
+                            it.contentType == MediaContentType.MOVIE.name && it.itemKey == state.vod.streamId
                     },
                     isFav = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in favoriteKeys,
                     isInWatchlist = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in watchlistKeys,
@@ -567,14 +569,15 @@ private fun MovieDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val hasResume = (savedProgress?.positionMs ?: 0L) > 15_000L
+                    val resumeMs = ContinueWatching.resumePositionMs(savedProgress)
+                    val hasResume = resumeMs > 15_000L
                     Box(
                         modifier = Modifier
                             .testTag("movie_detail_play_button")
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
                                 tvScale = 1.06f,
-                                onClick = { onPlay(if (hasResume) savedProgress?.positionMs else 0L) }
+                                onClick = { onPlay(if (hasResume) resumeMs else 0L) }
                             )
                             .background(MaterialTheme.colorScheme.primary)
                             .padding(horizontal = 24.dp, vertical = 13.dp)
@@ -895,7 +898,8 @@ private fun SeriesDetailContent(
         } else {
             items(episodes, key = { "ep_${it.id}" }) { ep ->
                 val epProgress = watchHistory.firstOrNull {
-                    it.contentType == MediaContentType.EPISODE.name && it.itemKey == ep.id
+                    it.playlistId == series.playlistId &&
+                        it.contentType == MediaContentType.EPISODE.name && it.itemKey == ep.id
                 }
                 val isEpWatched = ep.id in watchedEpisodeKeys
                 EpisodeCardRow(
