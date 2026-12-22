@@ -2,6 +2,7 @@ package com.example.ui.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -19,7 +20,11 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun rememberNowNext(request: PlaybackRequest, findNowNext: (String) -> EpgNowNext): EpgNowNext {
     var changedAtMs by remember { mutableLongStateOf(0L) }
-    val nowNext = remember(request, findNowNext, changedAtMs) { nowNextFor(request, findNowNext) }
+    // derivedStateOf: findNowNext stays the same object when the guide changes and reads the
+    // guide's state when called, so a guide that loads later must be noticed through that read.
+    val nowNext by remember(request, findNowNext, changedAtMs) {
+        derivedStateOf { nowNextFor(request, findNowNext) }
+    }
     LaunchedEffect(nowNext) {
         val changeAt = nowNext.nextChangeMs() ?: return@LaunchedEffect
         while (true) {

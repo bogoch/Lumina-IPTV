@@ -1310,7 +1310,9 @@ fun LuminaPlayerScreen(
         // Zapping: the channel being zapped to shows at once; it starts when the presses stop.
         if (zapPreview != null && !isInPipMode) {
             // One lookup in this channel's own programmes; nothing is fetched per press.
-            val zapNowNext = remember(zapPreview, findNowNext) { findNowNext.forChannel(zapPreview) }
+            val zapNowNext by remember(zapPreview, findNowNext) {
+                derivedStateOf { findNowNext.forChannel(zapPreview) }
+            }
             ZapBanner(
                 channel = zapPreview,
                 nowNext = zapNowNext,
