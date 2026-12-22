@@ -1,10 +1,10 @@
 # State 2026-12-22
-## עכשיו (07:36)
+## עכשיו (07:42)
 רץ: ניווט בטלוויזיה ובאגים יומיומיים
-נכנסו: 36 · נכשלו: 0 · מחכים לך: 1
-אחרון שנכנס: כדורגל, נגן ועיצוב (PR 42)
+נכנסו: 41 · נכשלו: 0 · מחכים לך: 1
+אחרון שנכנס: תכונות לנגן (PR 44)
 בריאות: טסטים pass · build pass
-הבא בתור: תכונות נגן (PR 44), הסתרת ערוץ, ווידג'ט
+הבא בתור: הסתרת ערוץ, ווידג'ט, הרעיון הנועז
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -31,3 +31,4 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - F7+S6+B22 · opus · in review (branch 10-channels) · build 208k. Sign-out cleanup not done: no safe way without risking unsynced data
 - D9 · sonnet · review ship, lands with batch 13. F8 widget · sonnet→opus · logic fixes · build 222k, review 188k
 - P1-P9 · opus · building (wt-a, 13-everyday) · discovery: design 189k, bugs 286k
+- 07:42 PR 44 merged (F1, F3-F6, prev channel). M1 moonshot · opus · in review · build 347k. F7+S6 review 244k: S6 split to its own draft PR
