@@ -274,6 +274,7 @@ fun LuminaAuthenticatedRoot(
     val detailOverlay by luminaViewModel.detailOverlay.collectAsStateWithLifecycle()
     val catchupDialogState by luminaViewModel.catchupDialogState.collectAsStateWithLifecycle()
     val searchQuery by luminaViewModel.searchQuery.collectAsStateWithLifecycle()
+    val recentSearches by luminaViewModel.recentSearches.collectAsStateWithLifecycle()
     val searchChannels by luminaViewModel.searchChannelResults.collectAsStateWithLifecycle()
     val searchEpg by luminaViewModel.searchEpgResults.collectAsStateWithLifecycle()
     val searchVod by luminaViewModel.searchVodResults.collectAsStateWithLifecycle()
@@ -673,6 +674,9 @@ fun LuminaAuthenticatedRoot(
                                         scheduledReminderKeys = scheduledReminderKeys,
                                         findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
                                         onQueryChange = luminaViewModel::updateSearchQuery,
+                                        recentSearches = recentSearches,
+                                        onResultOpened = luminaViewModel::rememberSearch,
+                                        onClearRecentSearches = luminaViewModel::clearRecentSearches,
                                         onPlayChannel = { ch -> luminaViewModel.playLiveChannel(ch) },
                                         onToggleChannelFavorite = { ch ->
                                             luminaViewModel.toggleFavorite(

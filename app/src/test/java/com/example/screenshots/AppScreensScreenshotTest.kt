@@ -302,6 +302,18 @@ class AppScreensScreenshotTest {
     @Composable private fun Series() = SeriesScreen(pl, series, series.map { it.categoryName }.distinct(), emptySet(),
         onAddProvider = {}, onOpenCategoryManager = {}, onOpenSeries = {})
 
+    @Composable private fun EmptySearch() = SearchScreen(
+        query = "", channelResults = emptyList(), vodResults = emptyList(), seriesResults = emptyList(), favoriteKeys = emptySet(),
+        findNowNext = findNowNext, onQueryChange = {}, onPlayChannel = {}, onToggleChannelFavorite = {}, onOpenMovie = {}, onOpenSeries = {},
+        recentSearches = listOf("ספורט 5", "The Bear", "כאן 11 HD", "מכבי תל אביב", "HBO", "Real Madrid - ברצלונה")
+    )
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun search_recent_tv() = capture("search_recent_tv", focusTag = "recent_search_The Bear") { Shell(true, LuminaTab.SEARCH) { EmptySearch() } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun search_recent_phone() = capture("search_recent_phone") { Shell(false, LuminaTab.SEARCH) { EmptySearch() } }
+
     @Composable private fun Search() = SearchScreen(
         query = "ספורט", channelResults = channels.filter { it.categoryName == "ספורט" },
         epgResults = listOf(4, 5, 6).map { EpgSearchHit(channels[it], epg.getValue(if (it % 2 == 0) "$it" else "e$it")[0], true) },

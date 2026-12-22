@@ -422,6 +422,22 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[stringSetPreferencesKey("last_episodes")] = keys }
     }
 
+    /** See [RecentSearches]. Per device, not synced. */
+    val recentSearches: Flow<List<String>> = context.luminaDataStore.data.map { prefs ->
+        RecentSearches.decode(prefs[stringPreferencesKey("recent_searches")])
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val key = stringPreferencesKey("recent_searches")
+        context.luminaDataStore.edit {
+            it[key] = RecentSearches.encode(RecentSearches.add(RecentSearches.decode(it[key]), query))
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.luminaDataStore.edit { it.remove(stringPreferencesKey("recent_searches")) }
+    }
+
     suspend fun setSubtitleSize(size: SubtitleSizePref) {
         context.luminaDataStore.edit { it[keySubtitleSize] = size.name }
     }

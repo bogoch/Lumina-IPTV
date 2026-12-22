@@ -1255,6 +1255,19 @@ class LuminaViewModel(
         _searchQuery.value = query
     }
 
+    val recentSearches: StateFlow<List<String>> = prefsRepo.recentSearches
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /** A result was opened: its search is worth offering again. */
+    fun rememberSearch(query: String) {
+        safeScope.launch { prefsRepo.addRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        safeScope.launch { prefsRepo.clearRecentSearches() }
+    }
+
     fun showStatus(message: String) {
         _statusBanner.value = message
     }
