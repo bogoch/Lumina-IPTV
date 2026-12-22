@@ -12,6 +12,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSession
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 
 /**
  * Pauses [players] when the app leaves the screen (Home on the TV remote, switching apps, screen
@@ -74,6 +75,14 @@ fun PauseWhenBackgrounded(
 internal fun Player.rejoinLive() {
     seekToDefaultPosition()
     prepare()
+}
+
+/**
+ * Waits while a call or another app holds the sound. Loading again meanwhile would ask for the
+ * sound back: refused, the player ends up paused; granted, it talks over a voice message.
+ */
+internal suspend fun Player.awaitNotSilenced() {
+    while (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) delay(500L)
 }
 
 /** What the app plays, for the system's audio focus. */

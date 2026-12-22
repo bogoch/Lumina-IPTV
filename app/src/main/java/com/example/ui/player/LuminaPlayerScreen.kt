@@ -715,7 +715,9 @@ fun LuminaPlayerScreen(
             override fun onPlayerError(error: PlaybackException) {
                 val now = SystemClock.elapsedRealtime()
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
-                    latestIsTrueLive && liveWindowRejoins.allow(now)
+                    latestIsTrueLive &&
+                    exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                    liveWindowRejoins.allow(now)
                 ) {
                     exoPlayer.rejoinLive()
                     return
@@ -754,6 +756,7 @@ fun LuminaPlayerScreen(
     LaunchedEffect(isReconnecting, reconnectAttempts, request.streamUrl) {
         if (isReconnecting && reconnectAttempts >= 1) {
             delay((reconnectAttempts * 1500L).coerceAtMost(15_000L))
+            exoPlayer.awaitNotSilenced()
             if (isReconnecting) {
                 exoPlayer.rejoinLive()
             }
