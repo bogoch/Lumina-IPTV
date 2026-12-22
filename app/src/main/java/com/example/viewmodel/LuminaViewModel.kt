@@ -167,7 +167,7 @@ data class LiveGoalAlert(
 
 sealed interface DetailOverlayState {
     data object None : DetailOverlayState
-    data class Loading(val title: String) : DetailOverlayState
+    data class Loading(val title: String, val itemUid: String) : DetailOverlayState
     data class Movie(val vod: CachedVodEntity, val details: VodDetails) : DetailOverlayState
     data class Series(val series: CachedSeriesEntity, val details: SeriesDetails) : DetailOverlayState
     data class Error(val message: String) : DetailOverlayState
@@ -2195,24 +2195,22 @@ class LuminaViewModel(
 
     fun openMovieDetails(vod: CachedVodEntity) {
         val pl = activePlaylist.value ?: return
-        _detailOverlay.value = DetailOverlayState.Loading(vod.name)
         safeScope.launch {
-            val details = catalogRepo.loadVodDetails(pl, vod)
-            _detailOverlay.value = DetailOverlayState.Movie(vod, details)
+            _detailOverlay.showLoaded(DetailOverlayState.Loading(vod.name, vod.uid)) {
+                DetailOverlayState.Movie(vod, catalogRepo.loadVodDetails(pl, vod))
+            }
         }
     }
 
     fun openSeriesDetails(series: CachedSeriesEntity) {
         val pl = activePlaylist.value ?: return
-        _detailOverlay.value = DetailOverlayState.Loading(series.name)
         safeScope.launch {
-            try {
-                val details = catalogRepo.loadSeriesDetails(pl, series)
-                _detailOverlay.value = DetailOverlayState.Series(series, details)
-            } catch (e: Exception) {
-                _detailOverlay.value = DetailOverlayState.Error(
-                    e.localizedMessage ?: "לא ניתן לטעון את פרטי הסדרה."
-                )
+            _detailOverlay.showLoaded(DetailOverlayState.Loading(series.name, series.uid)) {
+                try {
+                    DetailOverlayState.Series(series, catalogRepo.loadSeriesDetails(pl, series))
+                } catch (e: Exception) {
+                    DetailOverlayState.Error(e.localizedMessage ?: "לא ניתן לטעון את פרטי הסדרה.")
+                }
             }
         }
     }
@@ -2362,25 +2360,26 @@ class LuminaViewModel(
             _statusBanner.value = "לערוץ ${channel.name} אין ארכיון אצל הספק."
             return
         }
-        _catchupDialogState.value = CatchupDialogState.Loading(channel)
         safeScope.launch {
-            val nowMs = System.currentTimeMillis()
-            val remotePrograms = catalogRepo.xtreamClient.fetchChannelArchiveEpg(
-                playlistId = pl.id,
-                channel = channel,
-                serverUrl = pl.serverUrl,
-                username = pl.username,
-                password = pl.password
-            )
-            val cachedPast = (epgByChannelId.value[channel.epgChannelId].orEmpty() +
-                epgByChannelId.value[channel.streamId].orEmpty())
-                .filter { it.endTimeMs <= nowMs }
+            _catchupDialogState.showLoaded(CatchupDialogState.Loading(channel)) {
+                val nowMs = System.currentTimeMillis()
+                val remotePrograms = catalogRepo.xtreamClient.fetchChannelArchiveEpg(
+                    playlistId = pl.id,
+                    channel = channel,
+                    serverUrl = pl.serverUrl,
+                    username = pl.username,
+                    password = pl.password
+                )
+                val cachedPast = (epgByChannelId.value[channel.epgChannelId].orEmpty() +
+                    epgByChannelId.value[channel.streamId].orEmpty())
+                    .filter { it.endTimeMs <= nowMs }
 
-            val merged = (remotePrograms + cachedPast)
-                .distinctBy { it.startTimeMs }
-                .sortedByDescending { it.startTimeMs }
+                val merged = (remotePrograms + cachedPast)
+                    .distinctBy { it.startTimeMs }
+                    .sortedByDescending { it.startTimeMs }
 
-            _catchupDialogState.value = CatchupDialogState.Ready(channel, merged)
+                CatchupDialogState.Ready(channel, merged)
+            }
         }
     }
 
