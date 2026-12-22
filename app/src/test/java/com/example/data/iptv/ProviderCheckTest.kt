@@ -1,5 +1,7 @@
 package com.example.data.iptv
 
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.cloud.PlaylistType
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -28,6 +30,23 @@ class ProviderCheckTest {
                 .code(code).message("x").body(body.toResponseBody()).build()
         }.build()
         ProviderCheck.xtream(http, server, "secretuser", "secretpass")
+    }
+
+    @Test
+    fun editingChecksOnlyAChangedLogin() {
+        val saved = PlaylistProfile(id = "p", name = "סלון", serverUrl = "http://provider.test", username = "u", password = "p1")
+        fun needed(
+            profile: PlaylistProfile?, type: PlaylistType = PlaylistType.XTREAM,
+            server: String = "http://provider.test", user: String = "u", pass: String = "p1"
+        ) = ProviderCheck.isNeeded(profile, type, server, user, pass)
+        assertFalse("only the name or the guide link changed", needed(saved))
+        assertFalse("spaces around it are not a change", needed(saved, server = " http://provider.test "))
+        assertTrue(needed(saved, server = "http://other.test"))
+        assertTrue(needed(saved, user = "u2"))
+        assertTrue(needed(saved, pass = "P1"))
+        assertTrue("was an M3U link", needed(saved.copy(type = PlaylistType.M3U_URL.name)))
+        assertTrue("a new provider", needed(null))
+        assertFalse("M3U has no login", needed(null, PlaylistType.M3U_URL))
     }
 
     @Test

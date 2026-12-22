@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -141,6 +143,7 @@ internal fun MomentumBlock(pressure: List<PressureEvent>, palette: TeamPalette) 
 // Shot map
 
 /** Every shot on one half pitch, both teams attacking upwards, filterable by team. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ShotMapBlock(shots: List<MatchShot>, palette: TeamPalette, homeName: String = "", awayName: String = "") {
     var filter by remember { mutableIntStateOf(0) } // 0 all, 1 home, 2 away
@@ -152,7 +155,19 @@ internal fun ShotMapBlock(shots: List<MatchShot>, palette: TeamPalette, homeName
         }
     }
     Column(Modifier.fillMaxWidth()) {
-        SectionTitle("מפת בעיטות") {
+        // Not SectionTitle: where two long team names don't fit beside the title, they go below it.
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "מפת בעיטות",
+                style = MaterialTheme.typography.titleSmall,
+                color = PlatinumText,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.CenterVertically)
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilterChip("הכל", filter == 0) { filter = 0 }
                 FilterChip(homeName.ifBlank { "בית" }, filter == 1, palette.home) { filter = 1 }
@@ -240,7 +255,7 @@ private fun FilterChip(label: String, selected: Boolean, dot: Color? = null, onC
             color = if (selected) PlatinumText else SlateMutedText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 72.dp)
+            modifier = Modifier.widthIn(max = 120.dp)
         )
     }
 }

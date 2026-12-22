@@ -62,7 +62,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +111,7 @@ import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.ObsidianSurfaceHighest
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.ui.components.luminaSwitchColors
 
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -633,7 +633,7 @@ fun FootballCenterDialog(
                                         Switch(
                                             checked = antiSpoilerMode,
                                             onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
-                                            colors = SwitchDefaults.colors(
+                                            colors = luminaSwitchColors(
                                                 checkedThumbColor = PlatinumText,
                                                 checkedTrackColor = PitchGreen
                                             )
@@ -661,7 +661,7 @@ fun FootballCenterDialog(
                                         Switch(
                                             checked = preferIsraeliStreams,
                                             onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
-                                            colors = SwitchDefaults.colors(
+                                            colors = luminaSwitchColors(
                                                 checkedThumbColor = PlatinumText,
                                                 checkedTrackColor = ElectricSapphire
                                             )

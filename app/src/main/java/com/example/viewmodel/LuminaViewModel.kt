@@ -189,7 +189,8 @@ sealed interface DetailOverlayState {
     data class Loading(val title: String, val itemUid: String) : DetailOverlayState
     data class Movie(val vod: CachedVodEntity, val details: VodDetails) : DetailOverlayState
     data class Series(val series: CachedSeriesEntity, val details: SeriesDetails) : DetailOverlayState
-    data class Error(val message: String) : DetailOverlayState
+    /** [series]: the page to load again on "try again". */
+    data class Error(val message: String, val series: CachedSeriesEntity? = null) : DetailOverlayState
 }
 
 sealed interface CatchupDialogState {
@@ -212,7 +213,7 @@ class LuminaViewModel(
     /** Android TV home screen "continue watching" row. */
     private val watchNext: WatchNextPublisher = WatchNextPublisher.None,
     /** Turns the morning summary job on or off. */
-    private val applyMorningSummary: (Boolean) -> Unit = {},
+    private val applyMorningSummary: suspend (Boolean) -> Unit = {},
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -264,7 +265,7 @@ class LuminaViewModel(
                 override fun cancel(key: String) = MatchReminderManager.cancelReminder(appCtx, key)
             }
             val watchNext = AndroidWatchNextPublisher.createIfTv(appCtx)
-            val morning: (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
+            val morning: suspend (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
             return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
@@ -981,28 +982,13 @@ class LuminaViewModel(
      */
     val searchEpgResults: StateFlow<List<EpgSearchHit>> =
         combine(liveChannels, epgByChannelId, _searchQuery) { channels, epgMap, rawQuery ->
-            val q = rawQuery.trim().lowercase()
-            if (q.length < 2 || channels.isEmpty() || epgMap.isEmpty()) return@combine emptyList()
-            val nowMs = System.currentTimeMillis()
-            val hits = ArrayList<EpgSearchHit>(32)
-            for (ch in channels) {
-                val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
-                    ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
-                    ?: continue
-                for (prog in progs) {
-                    if (prog.endTimeMs <= nowMs) continue
-                    val titleLow = prog.title.lowercase()
-                    val descLow = prog.description.lowercase()
-                    if (titleLow.contains(q) || descLow.contains(q)) {
-                        val isLive = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
-                        hits.add(EpgSearchHit(channel = ch, program = prog, isLiveNow = isLive))
-                    }
-                }
-            }
-            hits.sortedWith(
-                compareByDescending<EpgSearchHit> { it.isLiveNow }
-                    .thenBy { it.program.startTimeMs }
-            ).take(40)
+            val playlistId = channels.firstOrNull()?.playlistId ?: return@combine emptyList()
+            val favourites = favoriteKeys.value
+            EpgSearch.find(
+                channels, epgMap, rawQuery, System.currentTimeMillis(),
+                isFavorite = { favoriteCompositeKey(MediaContentType.LIVE, it) in favourites },
+                measured = StreamQualityMemory.forPlaylist(StreamQualityMemory.all.value, playlistId)
+            )
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -2131,7 +2117,7 @@ class LuminaViewModel(
     }
 
     /**
-     * Saves the provider, makes it the active one and syncs it. A new Xtream login is tried first
+     * Saves the provider, makes it the active one and syncs it. A new or changed Xtream login is tried first
      * (unless [skipCheck]), so a typo doesn't replace a working provider. Cancelling the returned
      * job stops the check; once saving has begun it runs to the end.
      */
@@ -2147,7 +2133,8 @@ class LuminaViewModel(
         skipCheck: Boolean = false,
         onComplete: (ProviderSaveResult) -> Unit = {}
     ): Job = safeScope.launch {
-        if (editingId.isBlank() && type == PlaylistType.XTREAM && !skipCheck) {
+        val saved = playlists.value.firstOrNull { it.id == editingId && editingId.isNotBlank() }
+        if (!skipCheck && ProviderCheck.isNeeded(saved, type, serverUrl, username, password)) {
             val check = ProviderCheck.xtream(catalogRepo.xtreamClient.okHttpClient, serverUrl, username, password)
             val problem = when (check) {
                 ProviderCheck.Ok -> null
@@ -2464,8 +2451,10 @@ class LuminaViewModel(
             _detailOverlay.showLoaded(DetailOverlayState.Loading(series.name, series.uid)) {
                 try {
                     DetailOverlayState.Series(series, catalogRepo.loadSeriesDetails(pl, series))
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    DetailOverlayState.Error(e.localizedMessage ?: "לא ניתן לטעון את פרטי הסדרה.")
+                    DetailOverlayState.Error(SyncErrorText.seriesDetails(e), series)
                 }
             }
         }
@@ -4006,7 +3995,7 @@ class LuminaViewModel(
         }
     }
 
-    fun addParallelMatchToMultiView(fixture: FootballFixture) {
+    fun addParallelMatchToMultiView(fixture: FootballFixture, isCasting: Boolean = false) {
         safeScope.launch {
             val all = liveChannels.value
             if (all.size < 2) {
@@ -4026,6 +4015,8 @@ class LuminaViewModel(
             } else {
                 openSportsMultiView()
             }
+            // The split screen took over from the player that was casting: free the provider's connection.
+            if (isCasting && _multiViewChannels.value.isNotEmpty()) com.example.data.cast.Chromecast.stop()
         }
     }
 

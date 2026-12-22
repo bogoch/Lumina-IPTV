@@ -8,7 +8,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.MainActivity
@@ -17,12 +19,15 @@ import com.example.data.iptv.MatchReminderManager
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.LuminaDatabase
 import com.example.data.local.PreferencesRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** "הערב בטלוויזיה": a morning notification on the phone with tonight's picks on the viewer's channels. */
@@ -88,18 +93,61 @@ object MorningSummary {
             if (parts.size < 4) null else Channel(parts[1], parts[2], parts[3])
         }
 
+    /**
+     * May a run at [nowMs] send? Not before [SEND_AT] (a job set in another time zone, or before the
+     * clock moved, can be early), not once the evening began, and once a day ([lastSentDay]).
+     */
+    fun shouldSend(nowMs: Long, lastSentDay: Long?, zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        val now = ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMs), zone)
+        return now.toLocalTime() >= SEND_AT &&
+            nowMs < tonightWindow(nowMs, zone).first &&
+            now.toLocalDate().toEpochDay() != lastSentDay
+    }
+
+    /**
+     * A daily job whose next run is exactly the next [SEND_AT]. Only an absolute time does that: an
+     * initial delay counts from when the job was first enqueued, also when the job is updated later.
+     */
+    private fun request(nowMs: Long, id: UUID? = null): PeriodicWorkRequest =
+        PeriodicWorkRequestBuilder<MorningSummaryWorker>(24, TimeUnit.HOURS)
+            .setNextScheduleTimeOverride(nowMs + delayToNextSendMs(nowMs))
+            .apply { if (id != null) setId(id) }
+            .build()
+
     /** On when the setting is on, never on a TV (nobody reads TV notifications in the morning). */
-    fun apply(context: Context, enabled: Boolean) {
+    suspend fun apply(context: Context, enabled: Boolean, nowMs: Long = System.currentTimeMillis()) {
         val wm = WorkManager.getInstance(context)
         val isTv = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         if (!enabled || isTv) {
             wm.cancelUniqueWork(WORK_NAME)
             return
         }
-        val request = PeriodicWorkRequestBuilder<MorningSummaryWorker>(24, TimeUnit.HOURS)
-            .setInitialDelay(delayToNextSendMs(System.currentTimeMillis()), TimeUnit.MILLISECONDS)
-            .build()
-        wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
+        // A run that is due or running now is left alone, or opening the app a moment after 9:00
+        // would push today's summary to tomorrow. It sets the next run itself.
+        val isDue = withContext(Dispatchers.IO) { wm.getWorkInfosForUniqueWork(WORK_NAME).get() }.any {
+            it.state == WorkInfo.State.RUNNING ||
+                (it.state == WorkInfo.State.ENQUEUED && it.nextScheduleTimeMillis <= nowMs)
+        }
+        if (!isDue) wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request(nowMs))
+    }
+
+    /** One run of the job [workId]. */
+    internal suspend fun run(ctx: Context, workId: UUID, nowMs: Long) {
+        val prefs = PreferencesRepository(ctx)
+        if (!prefs.morningSummaryEnabled.first()) return
+        // By id: a job cancelled meanwhile stays cancelled.
+        withContext(Dispatchers.IO) { WorkManager.getInstance(ctx).updateWork(request(nowMs, workId)).get() }
+        if (!shouldSend(nowMs, prefs.morningSummarySentDay())) return
+        val (playlistId, channels) = prefs.tonightChannels() ?: return
+        if (channels.isEmpty()) return
+        val (start, end) = tonightWindow(nowMs)
+        val keys = channels.flatMap { listOf(it.streamId, it.epgChannelId) }.filter { it.isNotBlank() }.distinct()
+        val dao = LuminaDatabase.getInstance(ctx).iptvDao()
+        val programs = keys.chunked(500).flatMap { dao.epgForChannelsInRange(playlistId, it, start, end) }
+        val lines = compose(channels, programs.groupBy { it.channelEpgId }, start, end)
+        if (lines.isEmpty()) return
+        prefs.setMorningSummarySentDay(java.time.Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay())
+        notify(ctx, lines)
     }
 
     internal fun notify(context: Context, lines: List<String>) {
@@ -127,17 +175,7 @@ object MorningSummary {
 
 class MorningSummaryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val ctx = applicationContext
-        val prefs = PreferencesRepository(ctx)
-        if (!prefs.morningSummaryEnabled.first()) return Result.success()
-        val (playlistId, channels) = prefs.tonightChannels() ?: return Result.success()
-        if (channels.isEmpty()) return Result.success()
-        val (start, end) = MorningSummary.tonightWindow(System.currentTimeMillis())
-        val keys = channels.flatMap { listOf(it.streamId, it.epgChannelId) }.filter { it.isNotBlank() }.distinct()
-        val dao = LuminaDatabase.getInstance(ctx).iptvDao()
-        val programs = keys.chunked(500).flatMap { dao.epgForChannelsInRange(playlistId, it, start, end) }
-        val lines = MorningSummary.compose(channels, programs.groupBy { it.channelEpgId }, start, end)
-        if (lines.isNotEmpty()) MorningSummary.notify(ctx, lines)
+        MorningSummary.run(applicationContext, id, System.currentTimeMillis())
         return Result.success()
     }
 }

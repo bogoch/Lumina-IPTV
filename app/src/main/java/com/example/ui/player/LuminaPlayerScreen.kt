@@ -241,7 +241,8 @@ fun LuminaPlayerScreen(
     onOpenParallelFixture: (FootballFixture) -> Unit = {},
     shownFixtureWatchTarget: FixtureWatchTarget? = null,
     onWatchShownFixture: () -> Unit = {},
-    onAddParallelToMultiView: (FootballFixture) -> Unit = {},
+    /** The match, and whether a Chromecast plays this stream (it stops when the split screen opens). */
+    onAddParallelToMultiView: (FootballFixture, Boolean) -> Unit = { _, _ -> },
     previousChannel: CachedChannelEntity? = null,
     onSwitchPreviousChannel: () -> Unit = {},
     favoriteChannelOrder: List<String> = emptyList(),
@@ -1775,7 +1776,7 @@ fun LuminaPlayerScreen(
                                         unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.6f),
                                         onClick = {
                                             onDismissGoalAlert()
-                                            onAddParallelToMultiView(alert.fixture)
+                                            onAddParallelToMultiView(alert.fixture, cast.isActive)
                                         }
                                     )
                             ) {
@@ -2623,7 +2624,7 @@ fun LuminaPlayerScreen(
                 },
                 onAddParallelToMultiView = { fx ->
                     showMatchStatsDrawer = false
-                    onAddParallelToMultiView(fx)
+                    onAddParallelToMultiView(fx, cast.isActive)
                 },
                 onClose = { showMatchStatsDrawer = false },
                 watchTarget = shownFixtureWatchTarget,
@@ -2714,7 +2715,11 @@ fun LuminaPlayerScreen(
                     ).show()
                 }) else null,
                 onOpenCatchup = onOpenCatchupArchive,
-                onOpenMultiView = onOpenMultiView,
+                onOpenMultiView = {
+                    // The split screen closes this player: the Chromecast must not hold the connection.
+                    onOpenMultiView()
+                    cast.stopWithPlayer()
+                },
                 onOpenBackupStreams = { showBackupDialog = true },
                 onOpenSleepTimer = { showSleepTimerDialog = true },
                 onLockScreen = {
