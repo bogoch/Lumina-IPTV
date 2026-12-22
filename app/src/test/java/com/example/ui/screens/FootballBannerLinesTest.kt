@@ -20,7 +20,13 @@ class FootballBannerLinesTest {
     fun `live match keeps teams and score on separate lines`() {
         val (teams, detail) = footballBannerLines(live, liveCount = 3, hideScore = false)
         assertEquals(Bidi.pair(live.homeNameHe, live.awayNameHe), teams)
-        assertEquals("${Bidi.pair("0", "5")} · ${Bidi.ltr("82'")} · ${Bidi.ltr("+2")} חיים", detail)
+        assertEquals("${Bidi.pair("0", "5")} · ${Bidi.ltr("82'")} · עוד 2 משחקים חיים", detail)
+    }
+
+    @Test
+    fun `one other live match is counted in words`() {
+        val detail = footballBannerLines(live, liveCount = 2, hideScore = false).second
+        assertEquals("${Bidi.pair("0", "5")} · ${Bidi.ltr("82'")} · עוד משחק חי אחד", detail)
     }
 
     @Test

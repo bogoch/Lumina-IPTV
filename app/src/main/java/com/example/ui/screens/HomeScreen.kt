@@ -1237,7 +1237,8 @@ internal fun footballBannerLines(fixture: FootballFixture, liveCount: Int, hideS
     val detail = listOfNotNull(
         if (hideScore) "בשידור חי" else Bidi.pair(fixture.homeScore, fixture.awayScore),
         fixture.statusDetail.takeIf { !hideScore && it.isNotBlank() }?.let { Bidi.ltr(it) },
-        if (others > 0) "${Bidi.ltr("+$others")} חיים" else null
+        // In words: "+2 חיים" reads as two more lives.
+        if (others > 0) "עוד ${heCount(others, "משחק חי אחד", "משחקים חיים")}" else null
     ).joinToString(" · ")
     return Bidi.pair(fixture.homeNameHe, fixture.awayNameHe) to detail
 }
