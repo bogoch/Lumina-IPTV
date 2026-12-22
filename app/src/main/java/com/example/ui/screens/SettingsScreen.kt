@@ -97,6 +97,7 @@ import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
 import com.example.data.local.SubtitleStylePrefs
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.providers.DeleteProviderDialog
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.SyncProgressBanner
 import com.example.ui.components.luminaInteractive
@@ -203,6 +204,18 @@ fun SettingsScreen(
     val show: (SettingsCategory) -> Boolean = { settingsSectionVisible(it, isTv, selected) }
     val listState = rememberLazyListState()
     LaunchedEffect(selected) { listState.scrollToItem(0) }
+
+    var confirmDelete by remember { mutableStateOf<PlaylistProfile?>(null) }
+    confirmDelete?.let { pl ->
+        DeleteProviderDialog(
+            providerName = pl.name,
+            onConfirm = {
+                confirmDelete = null
+                onDeleteProvider(pl)
+            },
+            onDismiss = { confirmDelete = null }
+        )
+    }
 
     Row(modifier = Modifier.fillMaxSize()) {
         if (isTv) {
@@ -1295,7 +1308,7 @@ fun SettingsScreen(
                             Icon(Icons.Filled.Edit, contentDescription = "ערוך ספק", tint = SlateMutedText)
                         }
                         IconButton(
-                            onClick = { onDeleteProvider(pl) },
+                            onClick = { confirmDelete = pl },
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = "מחק ספק", tint = LiveCrimson)

@@ -52,6 +52,7 @@ import com.example.ui.components.forChannel
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.player.SleepTimerDialog
+import com.example.ui.providers.DeleteProviderDialog
 import com.example.ui.providers.HiddenChannelsDialog
 import com.example.ui.screens.ChannelQuickActionsDialog
 import com.example.ui.screens.DetailOverlayScreen
@@ -346,6 +347,16 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun hidden_channels_phone() = capture("hidden_channels_phone") { HiddenChannels(false) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun delete_provider_phone() = capture("delete_provider_phone") {
+        Shell(false, LuminaTab.SETTINGS) { Settings(false); DeleteProviderDialog("הספק שלי", {}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun delete_provider_tv() = capture("delete_provider_tv", focusTag = "delete_provider_cancel") {
+        Shell(true, LuminaTab.SETTINGS) { Settings(true); DeleteProviderDialog("Best IPTV", {}, {}) }
+    }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun hidden_channels_empty_phone() = capture("hidden_channels_empty_phone") { HiddenChannels(false, count = 0) }
