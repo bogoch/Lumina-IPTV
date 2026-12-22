@@ -848,7 +848,7 @@ fun LuminaPlayerScreen(
     // Next-Episode countdown trigger & auto-advance
     // derivedStateOf: the position ticks every second, and reading it here directly would
     // recompose the whole player screen each second. Now only a change of the result does.
-    val showNextEpisodeCard by remember(request) {
+    val showNextEpisodeCard by remember(request, cast) {
         derivedStateOf {
             request.nextEpisode != null &&
                 !nextEpisodeDismissed &&
