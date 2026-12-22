@@ -22,6 +22,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -247,13 +249,36 @@ class AppScreensScreenshotTest {
         }
     }
 
-    @Composable private fun Home() = HomeScreen(
+    @Composable private fun Home(recordings: List<com.example.data.cloud.RemoteCommands.Recording> = emptyList()) = HomeScreen(
         activePlaylist = pl, syncProgress = SyncProgress(), channels = channels, vodMovies = movies,
         seriesList = series, favoriteKeys = favKeys, watchHistory = history, epgMap = epg, findNowNext = findNowNext,
         onAddProvider = {}, onPlayChannel = {}, onOpenMovie = {}, onOpenSeries = {}, onResumeProgress = {},
         onToggleFavorite = { _, _, _, _, _, _ -> }, onNavigateToLive = {}, onNavigateToMovies = {}, onNavigateToSeries = {},
-        sportsHub = sportsHub, footballFixtures = SampleFootball.fixtures, scheduledRemindersCount = 2
+        sportsHub = sportsHub, footballFixtures = SampleFootball.fixtures, scheduledRemindersCount = 2,
+        recordings = recordings
     )
+
+    /** Home with one recording of each kind, scrolled to them. */
+    private fun homeRecordings(name: String, isTv: Boolean) = capture(name, beforeCapture = {
+        // By key: performScrollToNode waits for ever while the test's clock is stopped.
+        val list = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        val index = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]("home_recordings")
+        list.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(index) }
+        composeRule.mainClock.advanceTimeBy(600)
+    }) {
+        val hour = 3_600_000L
+        Shell(isTv, LuminaTab.HOME) {
+            Home(listOf(-3 * hour to -hour, -hour to hour, 26 * hour to 27 * hour, 74 * hour to 75 * hour).mapIndexed { i, (from, to) ->
+                com.example.data.cloud.RemoteCommands.Recording("$i", now + from, now + to, showTitles[i], channelNames[i].first)
+            })
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun home_recordings_phone() = homeRecordings("home_recordings_phone", false)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun home_recordings_tv() = homeRecordings("home_recordings_tv", true)
 
     @Composable private fun Live(grid: Boolean) = LiveTvScreen(
         activePlaylist = pl, channels = channels, categories = channelNames.map { it.second }.distinct(),
