@@ -23,6 +23,11 @@ class XtreamClient(
     val okHttpClient: OkHttpClient = defaultIptvOkHttpClient()
 ) {
     companion object {
+        /** Category of items whose own category is unknown. */
+        const val DEFAULT_LIVE_CATEGORY = "כללי"
+        const val DEFAULT_VOD_CATEGORY = "סרטים"
+        const val DEFAULT_SERIES_CATEGORY = "סדרות"
+
         const val USER_AGENT = "LuminaTV/1.0 (Android; IPTV Player)"
 
         /**
@@ -229,40 +234,52 @@ class XtreamClient(
     }
 
     /**
-     * Category names by id. Throws when the list can't be loaded, so the whole section fails and the
-     * cached one stays, instead of being saved again with every item under the default category.
+     * Category names by id. When the list can't be loaded and [required] is set (there are saved
+     * category names to lose), it throws, so the whole section fails and the cached one stays.
+     * Otherwise it is empty and every item goes under the default category: a provider whose
+     * category list never works must still sync.
      */
     private suspend fun fetchCategoryMap(
         serverUrl: String,
         username: String,
         password: String,
-        action: String
+        action: String,
+        required: Boolean
     ): Map<String, String> {
-        val map = HashMap<String, String>()
-        streamList(serverUrl, username, password, action, "category_id", CATEGORY_KEYS, allowNoItems = true) { obj, _ ->
-            val id = obj["category_id"].orEmpty()
-            val name = obj["category_name"].orEmpty().trim()
-            if (id.isNotBlank() && name.isNotBlank()) {
-                map[id] = name
+        return try {
+            val map = HashMap<String, String>()
+            streamList(serverUrl, username, password, action, "category_id", CATEGORY_KEYS, allowNoItems = true) { obj, _ ->
+                val id = obj["category_id"].orEmpty()
+                val name = obj["category_name"].orEmpty().trim()
+                if (id.isNotBlank() && name.isNotBlank()) {
+                    map[id] = name
+                }
             }
+            map
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (required) throw e
+            emptyMap()
         }
-        return map
     }
 
     suspend fun fetchLiveChannels(
         playlistId: String,
         serverUrl: String,
         username: String,
-        password: String
+        password: String,
+        /** Fail when the category list can't be loaded, instead of using the default category. */
+        requireCategories: Boolean = true
     ): List<CachedChannelEntity> {
         val base = normalizeServerUrl(serverUrl)
-        val categories = fetchCategoryMap(serverUrl, username, password, "get_live_categories")
+        val categories = fetchCategoryMap(serverUrl, username, password, "get_live_categories", requireCategories)
         val result = ArrayList<CachedChannelEntity>()
         streamList(serverUrl, username, password, "get_live_streams", "stream_id", LIVE_KEYS) { obj, i ->
             val streamId = obj["stream_id"].orEmpty()
             if (streamId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Channel $streamId" }
-            val catName = categories[obj["category_id"].orEmpty()] ?: "כללי"
+            val catName = categories[obj["category_id"].orEmpty()] ?: DEFAULT_LIVE_CATEGORY
             val logo = obj["stream_icon"].orEmpty().trim()
             val epgId = obj["epg_channel_id"].orEmpty().trim()
             val num = obj["num"]?.toIntOrNull() ?: (i + 1)
@@ -294,16 +311,18 @@ class XtreamClient(
         playlistId: String,
         serverUrl: String,
         username: String,
-        password: String
+        password: String,
+        /** Fail when the category list can't be loaded, instead of using the default category. */
+        requireCategories: Boolean = true
     ): List<CachedVodEntity> {
         val base = normalizeServerUrl(serverUrl)
-        val categories = fetchCategoryMap(serverUrl, username, password, "get_vod_categories")
+        val categories = fetchCategoryMap(serverUrl, username, password, "get_vod_categories", requireCategories)
         val result = ArrayList<CachedVodEntity>()
         streamList(serverUrl, username, password, "get_vod_streams", "stream_id", VOD_KEYS) { obj, _ ->
             val streamId = obj["stream_id"].orEmpty()
             if (streamId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Movie $streamId" }
-            val catName = categories[obj["category_id"].orEmpty()] ?: "סרטים"
+            val catName = categories[obj["category_id"].orEmpty()] ?: DEFAULT_VOD_CATEGORY
             val poster = obj["stream_icon"].orEmpty().trim()
             val ext = obj["container_extension"].orEmpty().ifBlank { "mp4" }
             val rating = obj["rating"].orEmpty().take(5)
@@ -332,15 +351,17 @@ class XtreamClient(
         playlistId: String,
         serverUrl: String,
         username: String,
-        password: String
+        password: String,
+        /** Fail when the category list can't be loaded, instead of using the default category. */
+        requireCategories: Boolean = true
     ): List<CachedSeriesEntity> {
-        val categories = fetchCategoryMap(serverUrl, username, password, "get_series_categories")
+        val categories = fetchCategoryMap(serverUrl, username, password, "get_series_categories", requireCategories)
         val result = ArrayList<CachedSeriesEntity>()
         streamList(serverUrl, username, password, "get_series", "series_id", SERIES_KEYS) { obj, _ ->
             val seriesId = obj["series_id"].orEmpty()
             if (seriesId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Series $seriesId" }
-            val catName = categories[obj["category_id"].orEmpty()] ?: "סדרות"
+            val catName = categories[obj["category_id"].orEmpty()] ?: DEFAULT_SERIES_CATEGORY
 
             result.add(
                 CachedSeriesEntity(

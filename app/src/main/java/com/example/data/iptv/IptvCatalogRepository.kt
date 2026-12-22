@@ -136,11 +136,13 @@ class IptvCatalogRepository(
                     )
 
                     onProgress(SyncProgress(true, "טוען ערוצי שידור חי...", 0.30f))
+                    // A failed category list only fails a section that has category names to lose.
                     val liveChannels = xtreamClient.fetchLiveChannels(
                         profile.id,
                         profile.serverUrl,
                         profile.username,
-                        profile.password
+                        profile.password,
+                        requireCategories = dao.hasNamedChannelCategories(profile.id, XtreamClient.DEFAULT_LIVE_CATEGORY)
                     )
 
                     // Live-only: an empty list (not null) also clears movies/series cached before.
@@ -150,7 +152,8 @@ class IptvCatalogRepository(
                             profile.id,
                             profile.serverUrl,
                             profile.username,
-                            profile.password
+                            profile.password,
+                            requireCategories = dao.hasNamedVodCategories(profile.id, XtreamClient.DEFAULT_VOD_CATEGORY)
                         )
                     }.onFailure { rethrowIfCancelled(it) }.getOrNull()
 
@@ -160,7 +163,8 @@ class IptvCatalogRepository(
                             profile.id,
                             profile.serverUrl,
                             profile.username,
-                            profile.password
+                            profile.password,
+                            requireCategories = dao.hasNamedSeriesCategories(profile.id, XtreamClient.DEFAULT_SERIES_CATEGORY)
                         )
                     }.onFailure { rethrowIfCancelled(it) }.getOrNull()
 

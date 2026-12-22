@@ -52,6 +52,16 @@ interface IptvDao {
     @Query("DELETE FROM cached_series WHERE playlistId = :playlistId")
     suspend fun deleteSeriesForPlaylist(playlistId: String)
 
+    // --- REAL CATEGORY NAMES (anything but the default one) ---
+    @Query("SELECT EXISTS(SELECT 1 FROM cached_channels WHERE playlistId = :playlistId AND categoryName != :defaultName)")
+    suspend fun hasNamedChannelCategories(playlistId: String, defaultName: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM cached_vod WHERE playlistId = :playlistId AND categoryName != :defaultName)")
+    suspend fun hasNamedVodCategories(playlistId: String, defaultName: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM cached_series WHERE playlistId = :playlistId AND categoryName != :defaultName)")
+    suspend fun hasNamedSeriesCategories(playlistId: String, defaultName: String): Boolean
+
     // --- EPG PROGRAMS ---
     @Query(
         """
