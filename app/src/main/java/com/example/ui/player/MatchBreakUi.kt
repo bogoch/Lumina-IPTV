@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +40,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -45,6 +50,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -54,11 +60,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.ui.components.Bidi
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.luminaInteractive
 import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.CinemaGoldContainer
 import com.example.ui.theme.EaseOutStrong
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
@@ -73,6 +82,8 @@ import com.example.viewmodel.BreakTarget
 import com.example.viewmodel.BreakUi
 import com.example.viewmodel.HalfTimeOffer
 import com.example.viewmodel.MatchBreak
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 // "הפסקה": one motif for all of it, a dial that empties as the time to return comes closer.
 
@@ -87,7 +98,10 @@ internal fun toChannelText(name: String): String {
 
 private fun TextStyle.steadyDigits() = copy(fontFeatureSettings = "tnum")
 
-/** A ring showing [fraction] of the time, clockwise from the top. Drawn only, never re-laid out. */
+/**
+ * A ring showing [fraction] of the time, clockwise from the top. Drawn only, never re-laid out.
+ * With [ticks] it is made of that many separate marks, so small numbers can be counted.
+ */
 @Composable
 private fun BreakDial(
     fraction: Float,
@@ -96,9 +110,9 @@ private fun BreakDial(
     modifier: Modifier = Modifier,
     color: Color = CinemaGold,
     track: Color = ObsidianGlassBorder,
-    content: @Composable () -> Unit = {}
+    ticks: Int = 0,
+    content: @Composable BoxScope.() -> Unit = {}
 ) {
-    val shown = animateFloatAsState(fraction.coerceIn(0f, 1f), tween(300, easing = EaseOutStrong), label = "breakDial")
     Box(
         modifier = modifier
             .size(size)
@@ -106,17 +120,106 @@ private fun BreakDial(
                 val w = stroke.toPx()
                 val arc = Size(this.size.width - w, this.size.height - w)
                 val at = Offset(w / 2f, w / 2f)
-                drawArc(track, 0f, 360f, useCenter = false, topLeft = at, size = arc, style = Stroke(w))
-                if (shown.value > 0f) {
-                    drawArc(
-                        color, -90f, 360f * shown.value, useCenter = false, topLeft = at, size = arc,
-                        style = Stroke(w, cap = StrokeCap.Round)
-                    )
+                val shown = fraction.coerceIn(0f, 1f)
+                if (ticks > 0) {
+                    val step = 360f / ticks
+                    val gap = step * 0.34f
+                    repeat(ticks) { i ->
+                        drawArc(
+                            if (i < (shown * ticks).roundToInt()) color else track,
+                            -90f + i * step + gap / 2f, step - gap, useCenter = false, topLeft = at, size = arc,
+                            style = Stroke(w)
+                        )
+                    }
+                } else {
+                    drawArc(track, 0f, 360f, useCenter = false, topLeft = at, size = arc, style = Stroke(w))
+                    if (shown > 0f) {
+                        drawArc(
+                            color, -90f, 360f * shown, useCenter = false, topLeft = at, size = arc,
+                            style = Stroke(w, cap = StrokeCap.Round)
+                        )
+                    }
                 }
             },
-        contentAlignment = Alignment.Center
-    ) { content() }
+        contentAlignment = Alignment.Center,
+        content = content
+    )
 }
+
+/**
+ * The return card's dial: the channel's logo in the middle, where the viewer is going, and the
+ * seconds on a small badge over the ring. Without a logo the seconds take the middle.
+ */
+@Composable
+private fun ReturnDial(ui: BreakUi, seconds: Int, size: Dp, accent: Color) {
+    var logoFailed by remember(ui.target.logoUrl) { mutableStateOf(false) }
+    val hasLogo = ui.target.logoUrl.isNotBlank() && !logoFailed
+    val digits = if (size >= 100.dp) MaterialTheme.typography.displayLarge else MaterialTheme.typography.displaySmall
+    // Eases for a moment each second, only while this card is up.
+    val shown by animateFloatAsState(
+        seconds * 1000f / MatchBreak.RETURN_COUNTDOWN_MS, tween(300, easing = EaseOutStrong), label = "returnDial"
+    )
+    BreakDial(fraction = shown, size = size, stroke = 6.dp, color = accent, track = ObsidianSurfaceHighest) {
+        Box(
+            modifier = Modifier.size(size - 24.dp).background(ObsidianCanvas, CircleShape).clip(CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (hasLogo) {
+                AsyncImage(
+                    model = ui.target.logoUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    onError = { logoFailed = true },
+                    // The square inside the circle, so a wide logo is never cut by it.
+                    modifier = Modifier.size((size - 24.dp) * 0.7f)
+                )
+            } else {
+                Text("$seconds", style = digits.steadyDigits(), color = PlatinumText)
+            }
+        }
+        if (hasLogo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(y = 9.dp)
+                    .background(ObsidianSurface, RoundedCornerShape(50))
+                    .padding(3.dp)
+                    .background(accent, RoundedCornerShape(50))
+                    .widthIn(min = 34.dp)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "$seconds",
+                    style = MaterialTheme.typography.titleMedium.steadyDigits(),
+                    fontWeight = FontWeight.Bold,
+                    color = ObsidianCanvas
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Half-time cards stand on the pitch: the halfway line runs through the round sign at the card's
+ * start, which becomes the centre circle. [centerFromStart] is the middle of that sign.
+ */
+private fun Modifier.halfwayLine(centerFromStart: Dp): Modifier = drawBehind {
+    val fromStart = centerFromStart.toPx()
+    val x = if (layoutDirection == LayoutDirection.Rtl) size.width - fromStart else fromStart
+    drawLine(PitchGreen.copy(alpha = 0.32f), Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
+}
+
+/** The cards' surface: dark, tinted at the side of the round sign by what the card is about. */
+private fun Modifier.breakCardSurface(tint: Color, border: Color, signCenter: Dp, pitch: Boolean): Modifier =
+    clip(RoundedCornerShape(28.dp))
+        .background(ObsidianSurface)
+        .drawBehind {
+            val x = if (layoutDirection == LayoutDirection.Rtl) size.width - signCenter.toPx() else signCenter.toPx()
+            drawRect(Brush.radialGradient(listOf(tint, Color.Transparent), Offset(x, size.height / 2f), size.height * 1.5f))
+        }
+        .then(if (pitch) Modifier.halfwayLine(signCenter) else Modifier)
+        .border(1.dp, border, RoundedCornerShape(28.dp))
 
 /** The small sign in the chip and in the controls: a draining dial, or a ball while at half-time. */
 @Composable
@@ -191,7 +294,7 @@ internal fun BreakPill(state: State<BreakUi?>, focusRequester: FocusRequester, o
     ) {
         if (ui == null) {
             Icon(Icons.Filled.Timer, contentDescription = null, tint = CinemaGold, modifier = Modifier.size(16.dp))
-            Text("חזור לכאן בעוד…", style = MaterialTheme.typography.labelLarge, color = PlatinumText, maxLines = 1)
+            Text("הפסקה", style = MaterialTheme.typography.labelLarge, color = PlatinumText, maxLines = 1)
         } else {
             BreakSign(ui, size = 16.dp)
             BreakWhereAndWhen(ui, nameMaxWidth = 160.dp)
@@ -243,12 +346,12 @@ internal fun BreakChooserDialog(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MatchBreak.MINUTE_CHOICES.forEachIndexed { i, minutes ->
+                MatchBreak.MINUTE_CHOICES.forEach { minutes ->
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("break_minutes_$minutes")
-                            .then(if (i == 0 && !away) Modifier.focusRequester(firstFocus) else Modifier)
+                            .then(if (minutes == USUAL_AD_BREAK_MIN && !away) Modifier.focusRequester(firstFocus) else Modifier)
                             .luminaInteractive(shape = RoundedCornerShape(20.dp), onClick = { onChoose(minutes) })
                             .background(ObsidianSurfaceElevated)
                             .padding(top = 14.dp, bottom = 12.dp)
@@ -256,12 +359,13 @@ internal fun BreakChooserDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // The dials compare the choices at a glance: 15 is the full circle.
+                        // One mark per minute: 2, 3 and 5 differ at a glance, 15 is the full circle.
                         BreakDial(
                             fraction = minutes / MatchBreak.MINUTE_CHOICES.last().toFloat(),
                             size = 56.dp,
                             stroke = 4.dp,
-                            track = ObsidianSurfaceHighest
+                            track = ObsidianSurfaceHighest,
+                            ticks = MatchBreak.MINUTE_CHOICES.last()
                         ) {
                             Text("$minutes", style = MaterialTheme.typography.headlineMedium, color = PlatinumText)
                         }
@@ -329,7 +433,16 @@ fun BreakReturnCard(
             runCatching { returnFocus.requestFocus() }
         }
     }
-    val spoken = "חוזר ${toChannelText(ui.target.channelName)} בעוד ${MatchBreak.RETURN_COUNTDOWN_MS / 1000} שניות"
+    var acceptsOk by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(STRAY_OK_MS)
+        acceptsOk = true
+    }
+    val match = ui.match
+    val accent = if (match != null) PitchGreen else CinemaGold
+    val dialSize = if (isTv) 124.dp else 84.dp
+    val cardPadding = if (isTv) 24.dp else 18.dp
+    val spoken = (if (match != null) "המחצית השנייה מתחילה. " else "") + "חוזר ${toChannelText(ui.target.channelName)} בעוד ${MatchBreak.RETURN_COUNTDOWN_MS / 1000} שניות"
     Row(
         modifier = modifier
             .testTag("break_return_card")
@@ -337,13 +450,18 @@ fun BreakReturnCard(
                 alpha = appear.value
                 translationY = (appear.value - 1f) * 32.dp.toPx()
             }
-            .widthIn(max = if (isTv) 540.dp else 440.dp)
+            .widthIn(max = if (isTv) 580.dp else 440.dp)
             .fillMaxWidth()
-            .background(ObsidianSurface.copy(alpha = 0.97f), RoundedCornerShape(28.dp))
-            .border(1.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
+            .breakCardSurface(
+                tint = if (match != null) PitchGreenContainer else CinemaGoldContainer.copy(alpha = 0.7f),
+                border = accent.copy(alpha = 0.5f),
+                signCenter = cardPadding + dialSize / 2,
+                pitch = match != null
+            )
             .onPreviewKeyEvent { event ->
                 // Two buttons side by side, "return" on the right. Handled here so the remote
                 // cannot wander from the card to the player's own buttons behind it.
+                if (event.key.isOkKey() && !acceptsOk) return@onPreviewKeyEvent true
                 if (event.key !in ARROWS) return@onPreviewKeyEvent false
                 if (event.type == KeyEventType.KeyDown) {
                     if (event.key == Key.DirectionLeft) runCatching { stayFocus.requestFocus() }
@@ -351,24 +469,14 @@ fun BreakReturnCard(
                 }
                 true
             }
-            .padding(if (isTv) 22.dp else 18.dp),
+            .padding(cardPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (isTv) 22.dp else 16.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 24.dp else 16.dp)
     ) {
-        BreakDial(
-            fraction = seconds * 1000f / MatchBreak.RETURN_COUNTDOWN_MS,
-            size = if (isTv) 92.dp else 72.dp,
-            stroke = if (isTv) 6.dp else 5.dp
-        ) {
-            Text(
-                text = "$seconds",
-                style = (if (isTv) MaterialTheme.typography.displayLarge else MaterialTheme.typography.displaySmall).steadyDigits(),
-                color = PlatinumText
-            )
-        }
+        ReturnDial(ui, seconds, dialSize, accent)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "חוזר ${toChannelText(ui.target.channelName)}",
+                text = if (match != null) "המחצית השנייה מתחילה" else "חוזר ${toChannelText(ui.target.channelName)}",
                 style = if (isTv) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
                 color = PlatinumText,
                 maxLines = 2,
@@ -380,13 +488,14 @@ fun BreakReturnCard(
             )
             Text(
                 text = when {
-                    ui.halfTime -> "המחצית השנייה מתחילה"
+                    match != null -> Bidi.pair(match.homeName, match.awayName) + " · " + Bidi.isolate(ui.target.channelName)
                     !nowTitle.isNullOrBlank() -> "עכשיו: ${Bidi.isolate(nowTitle)}"
                     else -> "הזמן שבחרת עבר"
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (ui.halfTime) PitchGreen else SlateMutedText,
-                maxLines = 1,
+                color = if (match != null) PlatinumText.copy(alpha = 0.86f) else SlateMutedText,
+                // Long team names go to a second line rather than losing the channel.
+                maxLines = if (match != null) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             Row(
@@ -398,7 +507,7 @@ fun BreakReturnCard(
                     KeyHint("חזור", "כדי להישאר כאן")
                 } else {
                     BreakButton(
-                        "חזור עכשיו", CinemaGold, ObsidianCanvas,
+                        "חזור עכשיו", accent, ObsidianCanvas,
                         Modifier.focusRequester(returnFocus).testTag("break_return_now"), onReturnNow
                     )
                     BreakButton(
@@ -410,6 +519,12 @@ fun BreakReturnCard(
         }
     }
 }
+
+/** Where the chooser starts: the likely length of an ad break. */
+private const val USUAL_AD_BREAK_MIN = 3
+
+/** An OK pressed this soon after a card appeared was meant for what was there before it. */
+internal const val STRAY_OK_MS = 700L
 
 private val ARROWS = setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
 
@@ -446,9 +561,14 @@ internal fun HalfTimeOfferCard(
             .testTag("half_time_offer")
             .widthIn(max = if (isTv) 520.dp else 440.dp)
             .fillMaxWidth()
-            .background(ObsidianSurface.copy(alpha = 0.94f), RoundedCornerShape(28.dp))
-            .border(1.dp, PitchGreen.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
+            .breakCardSurface(
+                tint = PitchGreenContainer.copy(alpha = 0.8f),
+                border = PitchGreen.copy(alpha = 0.45f),
+                signCenter = (if (isTv) 20.dp else 16.dp) + 24.dp,
+                pitch = true
+            )
             .padding(if (isTv) 20.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Box(

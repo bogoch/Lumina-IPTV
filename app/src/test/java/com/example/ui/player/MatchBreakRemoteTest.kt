@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import com.example.data.cloud.MediaContentType
 import com.example.data.iptv.ReminderEvents
 import com.example.data.local.AspectRatioMode
+import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.ReminderCardHost
 import com.example.ui.theme.LuminaTheme
@@ -53,9 +54,10 @@ class MatchBreakRemoteTest {
 
     private val ui = mutableStateOf<BreakUi?>(null)
     private val offer = mutableStateOf<HalfTimeOffer?>(null)
+    private val previous = mutableStateOf<CachedChannelEntity?>(null)
     private val log = mutableListOf<String>()
 
-    private fun returning() = BreakUi(BreakTarget("p", "5", "ספורט 5"), false, true, 7, 10, false)
+    private fun returning() = BreakUi(BreakTarget("p", "5", "ספורט 5"), null, true, 7, 10, false)
 
     @Composable
     private fun Tv(content: @Composable () -> Unit) = LuminaTheme {
@@ -71,7 +73,7 @@ class MatchBreakRemoteTest {
             findNowNext = { EpgNowNext(null, null) }, onChangeAspectRatio = {},
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = { log += "zap $it" },
             onPlayNextEpisode = {}, onOpenMultiView = {}, onSaveProgress = { _, _, _ -> }, onClose = { log += "close" },
-            breakUi = ui, onStartBreak = { log += "start $it" }, halfTimeOffer = offer.value,
+            breakUi = ui, previousChannel = previous.value, onSwitchPreviousChannel = { log += "previous" }, onStartBreak = { log += "start $it" }, halfTimeOffer = offer.value,
             onAcceptHalfTimeOffer = { log += "accept"; offer.value = null },
             onDismissHalfTimeOffer = { log += "dismiss"; offer.value = null }
         )
@@ -110,12 +112,12 @@ class MatchBreakRemoteTest {
         press(listOf(Key.DirectionDown))
         rule.onNodeWithTag("player_break_pill").assertIsFocused()
         press(listOf(Key.DirectionCenter))
-        rule.onNodeWithTag("break_minutes_2").assertIsFocused()
+        rule.onNodeWithTag("break_minutes_3").assertIsFocused()
         press(listOf(Key.DirectionLeft, Key.DirectionCenter))
-        assertEquals(listOf("start 3"), log)
+        assertEquals(listOf("start 5"), log)
         rule.onAllNodesWithTag("break_chooser").assertCountEquals(0)
         press(listOf(Key.DirectionUp))
-        assertEquals("free to change channels at once", listOf("start 3", "zap 1"), log)
+        assertEquals("free to change channels at once", listOf("start 5", "zap 1"), log)
     }
 
     @Test
@@ -139,10 +141,75 @@ class MatchBreakRemoteTest {
         show { Player() }
         hideControls()
         offer.change(HalfTimeOffer("m", "5", "א", "ב"))
+        rule.mainClock.advanceTimeBy(300)
         rule.onAllNodesWithTag("half_time_offer").assertCountEquals(1)
         press(listOf(Key.DirectionCenter))
         assertEquals(listOf("accept"), log)
         rule.onAllNodesWithTag("player_break_pill").assertCountEquals(0)
+    }
+
+    private fun holdOk() {
+        rule.onRoot().performKeyInput {
+            keyDown(Key.DirectionCenter)
+            advanceEventTime(2_000)
+            keyUp(Key.DirectionCenter)
+        }
+        rule.mainClock.advanceTimeBy(500)
+    }
+
+    private fun previousIsKnown() {
+        previous.value = CachedChannelEntity("u7", "p", "7", 7, "ערוץ 7", "", "", "", "")
+    }
+
+    @Test
+    fun holdingOkOnTheOfferAcceptsItAndNothingElse() {
+        previousIsKnown()
+        show { Player() }
+        hideControls()
+        offer.change(HalfTimeOffer("m", "5", "א", "ב"))
+        rule.mainClock.advanceTimeBy(300)
+        holdOk()
+        assertEquals("not the previous channel, not twice", listOf("accept"), log)
+        rule.onAllNodesWithTag("player_break_pill").assertCountEquals(0)
+    }
+
+    @Test
+    fun holdingOkWithoutAnOfferGoesToThePreviousChannel() {
+        previousIsKnown()
+        show { Player() }
+        hideControls()
+        holdOk()
+        assertEquals(listOf("previous"), log)
+    }
+
+    @Test
+    fun okPressedJustAsTheOfferAppearsOpensTheControls() {
+        show { Player() }
+        hideControls()
+        offer.change(HalfTimeOffer("m", "5", "א", "ב"))
+        press(listOf(Key.DirectionCenter))
+        assertTrue(log.isEmpty())
+        rule.onAllNodesWithTag("player_break_pill").assertCountEquals(1)
+    }
+
+    @Test
+    fun okPressedJustAsTheReturnCardAppearsDoesNothing() {
+        show { Player() }
+        ui.change(returning())
+        press(listOf(Key.DirectionCenter))
+        assertTrue(log.isEmpty())
+        press(listOf(Key.DirectionCenter))
+        assertEquals(listOf("return"), log)
+    }
+
+    @Test
+    fun awayFromThePreviousChannelOnePillLeadsBack() {
+        previousIsKnown()
+        show { Player() }
+        rule.onAllNodesWithTag("player_previous_channel_recall").assertCountEquals(1)
+        ui.change(BreakUi(BreakTarget("p", "7", "ערוץ 7"), null, false, 100, 120, atHome = false))
+        rule.onAllNodesWithTag("player_previous_channel_recall").assertCountEquals(0)
+        rule.onAllNodesWithTag("player_break_pill").assertCountEquals(1)
     }
 
     @Test

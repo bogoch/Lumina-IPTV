@@ -19,10 +19,13 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.LayoutDirection
@@ -99,6 +102,23 @@ class AppScreensScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    /** A made-up channel logo in the usual shape: wide, with a see-through background. */
+    private fun wideLogo(ctx: android.content.Context): android.graphics.drawable.Drawable {
+        val b = android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(b)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.color = 0xFFE5322D.toInt()
+        canvas.drawRoundRect(0f, 20f, 160f, 180f, 36f, 36f, paint)
+        paint.color = android.graphics.Color.WHITE
+        paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        paint.textAlign = android.graphics.Paint.Align.CENTER
+        paint.textSize = 140f
+        canvas.drawText("5", 80f, 150f, paint)
+        paint.textSize = 84f
+        canvas.drawText("ספורט", 285f, 130f, paint)
+        return android.graphics.drawable.BitmapDrawable(ctx.resources, b)
+    }
+
     @Before
     fun fakeImages() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -112,6 +132,9 @@ class AppScreensScreenshotTest {
                 add(object : Interceptor {
                     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                         val key = chain.request.data.toString()
+                        if (key == WIDE_LOGO) {
+                            return SuccessResult(wideLogo(ctx), chain.request, DataSource.MEMORY)
+                        }
                         val c = palette[abs(key.hashCode()) % palette.size]
                         val d = GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
@@ -415,110 +438,127 @@ class AppScreensScreenshotTest {
     fun player_sleep_timer_tv() = capture("player_sleep_timer_tv") { SleepTimer(true) }
 
     // ---------- "הפסקה" ----------
+    private val halfTimeOffer = com.example.viewmodel.HalfTimeOffer("1", "6", "הפועל באר שבע", "יובנטוס")
     private val awayChip = com.example.viewmodel.BreakUi(
-        com.example.viewmodel.BreakTarget("p1", "6", "ספורט 5"), halfTime = false, returning = false,
+        com.example.viewmodel.BreakTarget("p1", "6", "ספורט 5", logoUrl = WIDE_LOGO), match = null, returning = false,
         secondsLeft = 160, totalSeconds = 300, atHome = false
     )
-    private val halfTimeOffer = com.example.viewmodel.HalfTimeOffer("1", "6", "הפועל באר שבע", "יובנטוס")
+    private val waitingForHalf = awayChip.copy(match = halfTimeOffer, secondsLeft = null)
+    private val returning = awayChip.copy(returning = true, secondsLeft = 7, totalSeconds = 10)
+    private val returningHalf = returning.copy(match = halfTimeOffer)
 
-    /** The player on another channel, with a break running; the video is a flat picture. */
+    /** The player's controls with a break; the test player has no picture, so the video is black. */
     @Composable private fun BreakPlayer(
-        isTv: Boolean,
-        ui: com.example.viewmodel.BreakUi?,
-        channel: CachedChannelEntity = channels[1],
-        offer: com.example.viewmodel.HalfTimeOffer? = null,
-        nowTitle: String? = "הליגה האירופית: הפועל באר שבע - יובנטוס"
+        isTv: Boolean, ui: com.example.viewmodel.BreakUi?, channel: CachedChannelEntity = channels[1]
     ) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
-        val state = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(ui) }
-        Box(Modifier.fillMaxSize()) {
-            LuminaPlayerScreen(
-                request = PlaybackRequest("p1", channel.streamId, MediaContentType.LIVE, channel.name, channel.categoryName, channel.logoUrl, "", epgChannelId = channel.epgChannelId),
-                contextChannels = channels, allLiveChannels = channels, favoriteKeys = favKeys,
-                aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
-                findNowNext = findNowNext, onChangeAspectRatio = {},
-                onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
-                onOpenMultiView = {}, onSaveProgress = { _, _, _ -> }, onClose = {}, supportsCatchup = true,
-                previousChannel = channels[6], breakUi = state, halfTimeOffer = offer
-            )
-            if (ui?.returning == true) {
-                com.example.ui.player.BreakReturnCard(
-                    state, { nowTitle }, {}, {},
-                    Modifier.align(androidx.compose.ui.Alignment.TopCenter)
-                        .padding(top = 24.dp, start = 16.dp, end = 16.dp)
-                )
-            }
-        }
+        val state = androidx.compose.runtime.remember { mutableStateOf(ui) }
+        LuminaPlayerScreen(
+            request = PlaybackRequest("p1", channel.streamId, MediaContentType.LIVE, channel.name, channel.categoryName, channel.logoUrl, "", epgChannelId = channel.epgChannelId),
+            contextChannels = channels, allLiveChannels = channels, favoriteKeys = favKeys,
+            aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
+            findNowNext = findNowNext, onChangeAspectRatio = {},
+            onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
+            onOpenMultiView = {}, onSaveProgress = { _, _, _ -> }, onClose = {}, supportsCatchup = true,
+            previousChannel = channels[6], breakUi = state
+        )
     }
 
-    private fun breakShot(name: String, tap: String? = null, hideControls: Boolean = false, content: @Composable () -> Unit) {
-        composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            LuminaTheme {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    ProvideTvFocusIndication(name.contains("_tv")) { content() }
+    /**
+     * What stands over the video, on a bright pitch in daylight: the hardest picture for it. Placed
+     * as in the player and the shell.
+     */
+    private fun overPitch(
+        name: String,
+        ui: com.example.viewmodel.BreakUi? = null,
+        offer: com.example.viewmodel.HalfTimeOffer? = null
+    ) = capture(name) {
+        val tv = name.contains("_tv")
+        CompositionLocalProvider(LocalIsTvMode provides tv) {
+            val state = androidx.compose.runtime.remember { mutableStateOf(ui) }
+            Box(Modifier.fillMaxSize().drawBehind {
+                val stripe = size.width / 9f
+                repeat(9) { i ->
+                    drawRect(
+                        if (i % 2 == 0) Color(0xFF6FBF4B) else Color(0xFF85D45E),
+                        Offset(i * stripe, 0f), Size(stripe + 1f, size.height)
+                    )
+                }
+                val line = Stroke(size.minDimension * 0.008f)
+                drawRect(Color.White, Offset(size.width * 0.03f, size.height * 0.05f), Size(size.width * 0.94f, size.height * 0.9f), style = line)
+                drawLine(Color.White, Offset(size.width / 2f, size.height * 0.05f), Offset(size.width / 2f, size.height * 0.95f), line.width)
+                drawCircle(Color.White, size.minDimension * 0.22f, style = line)
+            }) {
+                val top = Modifier.align(Alignment.TopCenter).padding(top = 24.dp, start = 16.dp, end = 16.dp)
+                when {
+                    offer != null -> com.example.ui.player.HalfTimeOfferCard(offer, {}, {}, top)
+                    ui?.returning == true -> com.example.ui.player.BreakReturnCard(
+                        state, { "הליגה האירופית: הפועל באר שבע - יובנטוס" }, {}, {}, top
+                    )
+                    else -> com.example.ui.player.BreakChip(
+                        state,
+                        Modifier.align(Alignment.TopEnd).padding(top = if (tv) 24.dp else 12.dp, end = if (tv) 36.dp else 12.dp)
+                    )
                 }
             }
         }
-        composeRule.mainClock.advanceTimeBy(1200)
-        if (hideControls) {
-            composeRule.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.3f, height * 0.7f)) }
+    }
+
+    private fun chooser(name: String, isTv: Boolean, ui: com.example.viewmodel.BreakUi?, channel: CachedChannelEntity) =
+        capture(name, beforeCapture = {
+            composeRule.onNodeWithTag("player_break_pill", useUnmergedTree = true).performClick()
             composeRule.mainClock.advanceTimeBy(1200)
-        }
-        if (tap != null) {
-            composeRule.onNodeWithTag(tap, useUnmergedTree = true).performClick()
-            composeRule.mainClock.advanceTimeBy(1200)
-        }
-        captureScreenRoboImage("build/screenshots/$name.png")
-    }
-
-    private fun returning(halfTime: Boolean) =
-        awayChip.copy(returning = true, secondsLeft = 7, totalSeconds = 10, halfTime = halfTime)
+        }) { BreakPlayer(isTv, ui, channel) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun break_chip_tv() = breakShot("break_chip_tv", hideControls = true) { BreakPlayer(true, awayChip) }
+    fun break_controls_tv() = capture("break_controls_tv") { BreakPlayer(true, null, channels[6]) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun break_controls_tv() = breakShot("break_controls_tv") { BreakPlayer(true, null, channels[6]) }
+    fun break_controls_away_tv() = capture("break_controls_away_tv") { BreakPlayer(true, awayChip) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun break_controls_away_tv() = breakShot("break_controls_away_tv") { BreakPlayer(true, awayChip) }
+    fun break_chooser_tv() = chooser("break_chooser_tv", true, null, channels[6])
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun break_chooser_tv() = breakShot("break_chooser_tv", tap = "player_break_pill") { BreakPlayer(true, null, channels[6]) }
+    fun break_chooser_away_tv() = chooser("break_chooser_away_tv", true, awayChip, channels[1])
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun break_chooser_away_tv() = breakShot("break_chooser_away_tv", tap = "player_break_pill") { BreakPlayer(true, awayChip) }
+    fun break_chip_tv() = overPitch("break_chip_tv", awayChip)
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun break_return_tv() = breakShot("break_return_tv") { BreakPlayer(true, returning(false)) }
+    fun break_return_tv() = overPitch("break_return_tv", returning)
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun break_half_time_tv() = breakShot("break_half_time_tv", hideControls = true) { BreakPlayer(true, null, channels[6], halfTimeOffer) }
+    fun break_return_half_tv() = overPitch("break_return_half_tv", returningHalf)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun break_half_time_tv() = overPitch("break_half_time_tv", offer = halfTimeOffer)
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
-    fun break_chip_phone() = breakShot("break_chip_phone", hideControls = true) {
-        BreakPlayer(false, awayChip.copy(halfTime = true, secondsLeft = null))
-    }
+    fun break_controls_phone() = capture("break_controls_phone") { BreakPlayer(false, awayChip) }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
-    fun break_controls_phone() = breakShot("break_controls_phone") { BreakPlayer(false, awayChip) }
+    fun break_chooser_phone() = chooser("break_chooser_phone", false, null, channels[6])
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
-    fun break_chooser_phone() = breakShot("break_chooser_phone", tap = "player_break_pill") { BreakPlayer(false, null, channels[6]) }
+    fun break_chip_phone() = overPitch("break_chip_phone", waitingForHalf)
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
-    fun break_return_phone() = breakShot("break_return_phone") {
-        BreakPlayer(false, returning(true).copy(target = com.example.viewmodel.BreakTarget("p1", "13", "Sky Sports Main Event UHD")))
-    }
+    fun break_return_phone() = overPitch(
+        "break_return_phone",
+        returning.copy(target = com.example.viewmodel.BreakTarget("p1", "13", "Sky Sports Main Event UHD"))
+    )
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
-    fun break_half_time_phone() = breakShot("break_half_time_phone", hideControls = true) { BreakPlayer(false, null, channels[6], halfTimeOffer) }
+    fun break_return_half_phone() = overPitch("break_return_half_phone", returningHalf)
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun break_half_time_phone() = overPitch("break_half_time_phone", offer = halfTimeOffer)
 
     @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
-    fun break_return_phone_land() = breakShot("break_return_phone_land") { BreakPlayer(false, returning(false)) }
+    fun break_return_half_phone_land() = overPitch("break_return_half_phone_land", returningHalf)
 
     @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
-    fun break_controls_phone_land() = breakShot("break_controls_phone_land") { BreakPlayer(false, awayChip) }
+    fun break_controls_phone_land() = capture("break_controls_phone_land") { BreakPlayer(false, awayChip) }
 
     // ---------- Phone portrait ----------
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
@@ -551,3 +591,5 @@ class AppScreensScreenshotTest {
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun player_zap_phone() = capture("player_zap_phone") { Player(false, zapTo = channels[5]) }
 }
+
+private const val WIDE_LOGO = "http://logo/wide"

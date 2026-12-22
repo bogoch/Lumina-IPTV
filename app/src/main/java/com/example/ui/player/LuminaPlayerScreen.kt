@@ -322,6 +322,8 @@ fun LuminaPlayerScreen(
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showBreakDialog by remember { mutableStateOf(false) }
     val breakActive by remember(breakUi) { derivedStateOf { breakUi.value != null } }
+    // Where it returns, when the viewer is away from it. Both change only with the channel.
+    val breakAwayFrom by remember(breakUi) { derivedStateOf { breakUi.value?.takeIf { !it.atHome }?.target?.streamId } }
     // The return card (drawn by the shell, over the player) is up and holds the remote.
     val breakReturning by remember(breakUi) { derivedStateOf { breakUi.value?.returning == true } }
     var showCastPicker by remember { mutableStateOf(false) }
@@ -959,9 +961,13 @@ fun LuminaPlayerScreen(
         !isHudVisible && !isDrawerOpen && !isLocked && !isInPipMode && !isAudioOnlyMode && !showCastPicker &&
         !breakReturning && errorText == null && !isReconnecting && playerNotice == null &&
         zapPreview == null && (activeGoalAlert == null || antiSpoilerMode) && !holdOffers
+    // An OK pressed just as it appears was meant for the controls, and still opens them.
+    var offerTakesOk by remember(showHalfTimeOffer, halfTimeOffer?.eventId) { mutableStateOf(false) }
     LaunchedEffect(showHalfTimeOffer, halfTimeOffer?.eventId) {
         if (showHalfTimeOffer) {
-            delay(20_000L)
+            delay(STRAY_OK_MS)
+            offerTakesOk = true
+            delay(20_000L - STRAY_OK_MS)
             onDismissHalfTimeOffer()
         }
     }
@@ -1113,7 +1119,7 @@ fun LuminaPlayerScreen(
                 if (keyEvent.key.isOkKey()) {
                     val repeatCount = keyEvent.nativeKeyEvent.repeatCount
                     if (repeatCount == 0) okPress.reset()
-                    when (resolveOkKey(repeatCount, keyState, errorText != null, showNextEpisodeCard, showHalfTimeOffer)) {
+                    when (resolveOkKey(repeatCount, keyState, errorText != null, showNextEpisodeCard, offerTakesOk)) {
                         // A playback error is on screen and the controls are not: OK retries.
                         OkRoute.RETRY -> {
                             retryPlayback()
@@ -2233,7 +2239,9 @@ fun LuminaPlayerScreen(
                         val nextProg = nowNext.next
 
                         // Instant 1-Tap Previous Channel Recall + 1-Tap "התחל מהתחלה" (Start Over) shortcut row
-                        val showPrevPill = previousChannel != null && previousChannel.streamId != request.itemKey
+                        // Not while the break's own pill already leads to that channel.
+                        val showPrevPill = previousChannel != null && previousChannel.streamId != request.itemKey &&
+                            previousChannel.streamId != breakAwayFrom
                         val showStartOverPill = supportsCatchup && curProg != null
                         // Wraps on a narrow phone instead of cutting names.
                         FlowRow(

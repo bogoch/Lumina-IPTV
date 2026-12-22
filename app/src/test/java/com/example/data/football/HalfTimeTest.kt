@@ -102,6 +102,26 @@ class HalfTimeTest {
     }
 
     @Test
+    fun aSlowOldReadingIsIgnored() {
+        val tracker = HalfTimeTracker()
+        val playing = listOf(juve.copy(isHalfTime = false))
+        assertTrue(tracker.read(listOf(juve), 25_000L, now, askedAtMs = 20_000L))
+        assertFalse("asked before, landed after", tracker.read(playing, 30_000L, now, askedAtMs = 0L))
+        assertTrue(tracker.startedAtMs("1") != null)
+        assertTrue(tracker.read(playing, 45_000L, now, askedAtMs = 40_000L))
+        assertNull(tracker.startedAtMs("1"))
+    }
+
+    @Test
+    fun anOldPlayingReadingDoesNotMeanHalfTimeJustBegan() {
+        val clock = 100 * min
+        val tracker = HalfTimeTracker()
+        tracker.read(listOf(juve.copy(isHalfTime = false)), clock - 20 * min, now)
+        tracker.read(listOf(juve), clock, kickoff + 55 * min)
+        assertEquals(clock - 8 * min, tracker.startedAtMs("1"))
+    }
+
+    @Test
     fun aBreakSeenInTheMiddleIsDatedFromTheKickoff() {
         val clock = 100 * min
         fun startWith(wall: Long, kick: Long = kickoff) = HalfTimeTracker().run {

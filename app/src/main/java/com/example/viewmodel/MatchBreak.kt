@@ -6,7 +6,8 @@ data class BreakTarget(
     val streamId: String,
     val channelName: String,
     /** The guide's id of the channel, when it is not kept under the stream id. */
-    val epgChannelId: String = ""
+    val epgChannelId: String = "",
+    val logoUrl: String = ""
 )
 
 /** What is on the screen, as far as a break cares. */
@@ -32,7 +33,8 @@ data class HalfTimeOffer(
 /** What the player and the card show; [secondsLeft] is null while waiting for the second half. */
 data class BreakUi(
     val target: BreakTarget,
-    val halfTime: Boolean,
+    /** Set when the break is this match's half-time. */
+    val match: HalfTimeOffer?,
     /** True: the return card with its countdown. False: the quiet chip. */
     val returning: Boolean,
     val secondsLeft: Int?,
@@ -40,14 +42,18 @@ data class BreakUi(
     val totalSeconds: Int,
     /** The viewer is still on the channel the break was started from. */
     val atHome: Boolean
-)
+) {
+    val halfTime: Boolean get() = match != null
+}
 
 /**
  * "הפסקה": the viewer leaves a channel for the ads or for half-time, and is brought back.
  *
  * Away -> (time is up / second half) -> Returning, a [RETURN_COUNTDOWN_MS] card -> the channel.
  *
- * - Coming back by hand, closing the player, or another provider ends it quietly.
+ * - Coming back by hand or another provider ends it quietly.
+ * - Closing the player to pick a channel from the menus keeps it for [CLOSED_KEEP_MS]. Nothing ever
+ *   starts by itself with the player closed: a return that comes due then is dropped.
  * - Never leaving the channel ends it quietly too: there is nothing to return from.
  * - In the background the clock goes on but nothing happens; on return the card starts from the top.
  * - While a reminder card is up the return waits, so there are never two cards.
@@ -67,11 +73,15 @@ class MatchBreak {
     private var deadlineMs = 0L
     private var totalMs = 0L
 
+    /** When the player was closed; null while something plays. */
+    private var closedAtMs: Long? = null
+
     /** When the return became due, to give up on one that is long past. */
     private var dueSinceMs: Long? = null
 
     // Half-time only.
-    private var matchId: String? = null
+    private var match: HalfTimeOffer? = null
+    private val matchId: String? get() = match?.eventId
     private var halfTimeStartedMs = 0L
     private var halfTimeSeenMs = 0L
     private var secondHalfStarted = false
@@ -89,9 +99,9 @@ class MatchBreak {
         deadlineMs = nowMs + totalMs
     }
 
-    fun startHalfTime(home: BreakTarget, eventId: String, halfTimeStartedAtMs: Long, nowMs: Long) {
+    fun startHalfTime(home: BreakTarget, offer: HalfTimeOffer, halfTimeStartedAtMs: Long, nowMs: Long) {
         begin(home)
-        matchId = eventId
+        match = offer
         halfTimeStartedMs = halfTimeStartedAtMs
         halfTimeSeenMs = nowMs
         deadlineMs = halfTimeStartedAtMs + HALF_TIME_FALLBACK_MS
@@ -112,7 +122,8 @@ class MatchBreak {
         target = null
         hasLeft = false
         dueSinceMs = null
-        matchId = null
+        closedAtMs = null
+        match = null
         halfTimeStartedMs = 0L
         halfTimeSeenMs = 0L
         secondHalfStarted = false
@@ -121,11 +132,17 @@ class MatchBreak {
     }
 
     /** What plays now changed. */
-    fun onWatching(now: Watching) {
+    fun onWatching(now: Watching, nowMs: Long) {
         watching = now
         val home = target ?: return
+        if (now == Watching.Nothing) {
+            if (phase == Phase.RETURNING) cancel() else closedAtMs = closedAtMs ?: nowMs
+            return
+        }
+        // Left closed for long, and the app was in the background so no tick said so.
+        if (closedTooLong(nowMs)) return cancel()
+        closedAtMs = null
         when {
-            now == Watching.Nothing -> cancel()
             !isHome(now, home) -> hasLeft = true
             hasLeft -> cancel()
         }
@@ -170,7 +187,9 @@ class MatchBreak {
         if (!foreground) return null
         when (phase) {
             Phase.IDLE -> Unit
-            Phase.AWAY -> if (isDue(nowMs)) {
+            Phase.AWAY -> if (closedAtMs != null) {
+                if (isDue(nowMs) || closedTooLong(nowMs)) cancel()
+            } else if (isDue(nowMs)) {
                 val since = dueSinceMs ?: (if (matchId == null) deadlineMs else minOf(deadlineMs, nowMs)).also { dueSinceMs = it }
                 when {
                     !hasLeft || nowMs - since > GIVE_UP_MS -> cancel()
@@ -188,6 +207,8 @@ class MatchBreak {
     /** "חזור עכשיו", from the card or from the chooser. Ends the break. */
     fun returnNow(): BreakTarget? = target.also { cancel() }
 
+    private fun closedTooLong(nowMs: Long) = closedAtMs?.let { nowMs - it > CLOSED_KEEP_MS } == true
+
     private fun isDue(nowMs: Long): Boolean {
         if (matchId == null) return nowMs >= deadlineMs
         if (secondHalfStarted) return true
@@ -202,7 +223,7 @@ class MatchBreak {
         val waitingForSecondHalf = phase == Phase.AWAY && matchId != null
         return BreakUi(
             target = home,
-            halfTime = matchId != null,
+            match = match,
             returning = phase == Phase.RETURNING,
             secondsLeft = if (waitingForSecondHalf) null
             else ((deadlineMs - nowMs + 999L) / 1000L).toInt().coerceAtLeast(0),
@@ -222,6 +243,9 @@ class MatchBreak {
         const val HALF_TIME_FALLBACK_MS = 16 * 60_000L
         const val HALF_TIME_LONGEST_MS = 20 * 60_000L
         private const val HALF_TIME_FRESH_MS = 60_000L
+
+        /** Time to pick another channel from the menus. */
+        const val CLOSED_KEEP_MS = 3 * 60_000L
 
         /** Due this long ago (the app was away): the viewer has moved on, no card. */
         const val GIVE_UP_MS = 15 * 60_000L

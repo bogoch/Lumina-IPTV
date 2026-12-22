@@ -2881,7 +2881,7 @@ class LuminaViewModel(
             }.distinctUntilChanged().collectLatest { now ->
                 // Going to split screen empties the player a moment before the channels are set.
                 if (now == Watching.Nothing) delay(100L)
-                matchBreak.onWatching(now)
+                matchBreak.onWatching(now, SystemClock.elapsedRealtime())
                 _halfTimeOffer.update { offer -> offer?.takeIf { now == Watching.Channel(it.streamId) } }
                 publishBreak()
             }
@@ -2904,7 +2904,7 @@ class LuminaViewModel(
         val req = _activePlayback.value?.takeIf { it.contentType == MediaContentType.LIVE && !it.isCatchup } ?: return null
         breakZapContext = _zapContextChannels.value
         breakZapAnchor = zapAnchor
-        return BreakTarget(req.playlistId, req.itemKey, req.title, req.epgChannelId)
+        return BreakTarget(req.playlistId, req.itemKey, req.title, req.epgChannelId, req.posterUrl)
     }
 
     /** "חזור לכאן בעוד…" */
@@ -2920,7 +2920,7 @@ class LuminaViewModel(
         _halfTimeOffer.value = null
         val target = breakTargetNow()?.takeIf { it.streamId == offer.streamId } ?: return
         val now = SystemClock.elapsedRealtime()
-        matchBreak.startHalfTime(target, offer.eventId, halfTimeTracker.startedAtMs(offer.eventId) ?: now, now)
+        matchBreak.startHalfTime(target, offer, halfTimeTracker.startedAtMs(offer.eventId) ?: now, now)
         publishBreak()
         breakPollJob?.cancel()
         breakPollJob = safeScope.launch {
@@ -2989,10 +2989,14 @@ class LuminaViewModel(
     private fun returnToBreakChannel(target: BreakTarget) {
         val context = breakZapContext
         val anchor = breakZapAnchor?.takeIf { it.playingId == target.streamId }
+        val leaving = _activePlayback.value
+        val leavingMulti = _multiViewChannels.value
         safeScope.launch {
             val channel = findBreakChannel(target)
-            // Closed, or another provider, while looking the channel up.
-            if (_activePlayback.value == null && _multiViewChannels.value.isEmpty()) return@launch
+            // The lookup can wait for the catalog. Closed, or another channel chosen meanwhile: the
+            // viewer's last word counts.
+            if (_activePlayback.value !== leaving || _multiViewChannels.value != leavingMulti) return@launch
+            if (leaving == null && leavingMulti.isEmpty()) return@launch
             if (activePlaylist.value?.id != target.playlistId) return@launch
             if (channel == null) {
                 showBreakChannelGone(target)
@@ -3004,10 +3008,10 @@ class LuminaViewModel(
     }
 
     /** New readings of today's matches: the second half we wait for, or half-time on this channel. */
-    private suspend fun updateHalfTime(fixtures: List<FootballFixture>) {
+    private suspend fun updateHalfTime(fixtures: List<FootballFixture>, askedAtMs: Long) {
         val clock = SystemClock.elapsedRealtime()
         val wall = System.currentTimeMillis()
-        halfTimeTracker.read(fixtures, clock, wall)
+        if (!halfTimeTracker.read(fixtures, clock, wall, askedAtMs)) return
         matchBreak.awaitedMatchId?.let { id ->
             fixtures.firstOrNull { it.eventId == id }?.let { matchBreak.onMatch(id, it.isHalfTime, it.isLive, clock) }
             publishBreak()
@@ -3307,6 +3311,7 @@ class LuminaViewModel(
         userInitiated: Boolean = false
     ) {
         if (!silent) _footballLoading.value = true
+        val askedAt = SystemClock.elapsedRealtime()
         val loadedOn = footballDays.date()
         val leagues = prefsRepo.followedLeagues.first()
         val day = runCatching {
@@ -3343,7 +3348,7 @@ class LuminaViewModel(
             lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
         }
 
-        if (dayOffset == 0 && list.isNotEmpty()) updateHalfTime(list)
+        if (dayOffset == 0 && list.isNotEmpty()) updateHalfTime(list, askedAt)
 
         footballDays.publish(dayOffset, list, loadedOn)
         // Another tab pressed meanwhile is still loading; its own load turns this off.
@@ -3801,7 +3806,7 @@ class LuminaViewModel(
         val existingBackups = currentBackupChannels.value
         val anchor = ZapNavigator.anchorAfterSwitch(zapAnchor, _activePlayback.value?.itemKey, channel.streamId)
         _activePlayback.value?.itemKey?.let { from ->
-            matchBreak.onBackupSource(from, BreakTarget(channel.playlistId, channel.streamId, channel.name, channel.epgChannelId))
+            matchBreak.onBackupSource(from, BreakTarget(channel.playlistId, channel.streamId, channel.name, channel.epgChannelId, channel.logoUrl))
             _halfTimeOffer.update { if (it?.streamId == from) it.copy(streamId = channel.streamId) else it }
         }
         previousChannel.keepDuring { playLiveChannel(channel, preserveContext = true) }

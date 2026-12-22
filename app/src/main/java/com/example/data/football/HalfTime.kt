@@ -68,28 +68,44 @@ object HalfTime {
  * on the caller's monotonic clock; [read] also needs the wall clock, to compare with the kickoff.
  */
 class HalfTimeTracker {
-    private val playing = HashSet<String>()
+    /** When each match was last read as being played. */
+    private val playedAt = HashMap<String, Long>()
     private val startedAt = HashMap<String, Long>()
 
-    fun read(fixtures: List<FootballFixture>, clockMs: Long, wallMs: Long) {
+    private var lastAskedAtMs = Long.MIN_VALUE
+
+    /**
+     * [askedAtMs]: when this reading was requested. Loads overlap and a slow one can land after a
+     * newer one; it is then ignored, and the answer is false: do not use it for anything else.
+     */
+    fun read(fixtures: List<FootballFixture>, clockMs: Long, wallMs: Long, askedAtMs: Long = clockMs): Boolean {
+        if (askedAtMs < lastAskedAtMs) return false
+        lastAskedAtMs = askedAtMs
         for (fx in fixtures) {
             if (!HalfTime.hasLiveStatus(fx)) continue
             when {
                 fx.isHalfTime -> startedAt.getOrPut(fx.eventId) {
-                    if (fx.eventId in playing) clockMs else clockMs - HalfTime.guessedAgeMs(fx.kickoffMs, wallMs)
+                    val sawItBegin = playedAt[fx.eventId]?.let { clockMs - it <= RECENT_READING_MS } == true
+                    if (sawItBegin) clockMs else clockMs - HalfTime.guessedAgeMs(fx.kickoffMs, wallMs)
                 }
                 fx.isLive -> {
-                    playing += fx.eventId
+                    playedAt[fx.eventId] = clockMs
                     startedAt -= fx.eventId
                 }
                 else -> {
-                    playing -= fx.eventId
+                    playedAt -= fx.eventId
                     startedAt -= fx.eventId
                 }
             }
         }
+        return true
     }
 
     /** When half-time of [eventId] began; null when it is not at half-time. */
     fun startedAtMs(eventId: String): Long? = startedAt[eventId]
+
+    private companion object {
+        /** Readings come every 20 s; after a longer gap half-time may have begun long before. */
+        const val RECENT_READING_MS = 90_000L
+    }
 }

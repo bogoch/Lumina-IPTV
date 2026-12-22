@@ -11,19 +11,20 @@ class MatchBreakTest {
     private val min = 60_000L
     private val sport5 = BreakTarget("p1", "5", "ספורט 5")
     private val home = Watching.Channel("5")
+    private val offer = HalfTimeOffer("m1", "5", "א", "ב")
     private val news = Watching.Channel("12")
 
     /** On sport 5 at time 0, about to leave. */
-    private fun atHome() = MatchBreak().apply { onWatching(home) }
+    private fun atHome() = MatchBreak().apply { onWatching(home, 0L) }
 
     private fun away(minutes: Int = 3) = atHome().apply {
         startTimer(sport5, minutes, 0L)
-        onWatching(news)
+        onWatching(news, 0L)
     }
 
     private fun awayAtHalfTime(startedAt: Long = 0L) = atHome().apply {
-        startHalfTime(sport5, "m1", startedAt, 0L)
-        onWatching(news)
+        startHalfTime(sport5, offer, startedAt, 0L)
+        onWatching(news, 0L)
     }
 
     @Test
@@ -43,7 +44,7 @@ class MatchBreakTest {
     @Test
     fun theChipCountsDown() {
         val b = away()
-        assertEquals(BreakUi(sport5, halfTime = false, returning = false, secondsLeft = 160, totalSeconds = 180, atHome = false), b.ui(20 * sec))
+        assertEquals(BreakUi(sport5, match = null, returning = false, secondsLeft = 160, totalSeconds = 180, atHome = false), b.ui(20 * sec))
         assertEquals("rounded up, so 0:00 is never shown early", 160, b.ui(20 * sec + 1)?.secondsLeft)
         assertNull(MatchBreak().ui(0L))
     }
@@ -61,7 +62,7 @@ class MatchBreakTest {
     @Test
     fun comingBackByHandCancels() {
         val b = away()
-        b.onWatching(home)
+        b.onWatching(home, 0L)
         assertFalse(b.isActive)
         assertNull(b.tick(10 * min))
     }
@@ -70,15 +71,15 @@ class MatchBreakTest {
     fun comingBackByHandWhileTheCardIsUpCancels() {
         val b = away()
         b.tick(3 * min)
-        b.onWatching(home)
+        b.onWatching(home, 0L)
         assertNull(b.tick(4 * min))
     }
 
     @Test
     fun zappingOnKeepsTheBreak() {
         val b = away()
-        b.onWatching(Watching.Channel("13"))
-        b.onWatching(Watching.Other)
+        b.onWatching(Watching.Channel("13"), 0L)
+        b.onWatching(Watching.Other, 0L)
         b.tick(3 * min)
         assertEquals(sport5, b.tick(4 * min))
     }
@@ -87,7 +88,7 @@ class MatchBreakTest {
     fun neverLeavingEndsQuietly() {
         val b = atHome()
         b.startTimer(sport5, 2, 0L)
-        b.onWatching(home)
+        b.onWatching(home, 0L)
         assertTrue(b.isActive)
         assertEquals(true, b.ui(0L)?.atHome)
         assertNull(b.tick(2 * min))
@@ -95,9 +96,57 @@ class MatchBreakTest {
     }
 
     @Test
-    fun closingThePlayerCancels() {
+    fun aChannelPickedFromTheMenusKeepsTheBreak() {
+        val b = atHome()
+        b.startTimer(sport5, 3, 0L)
+        b.onWatching(Watching.Nothing, 10 * sec)
+        assertNull(b.tick(60 * sec))
+        b.onWatching(news, 61 * sec)
+        b.tick(3 * min)
+        assertTrue(b.isReturning)
+        assertEquals(sport5, b.tick(4 * min))
+    }
+
+    @Test
+    fun aReturnDueWithThePlayerClosedIsDropped() {
+        val b = away(minutes = 2)
+        b.onWatching(Watching.Nothing, 1 * min)
+        assertNull(b.tick(2 * min))
+        assertFalse(b.isActive)
+    }
+
+    @Test
+    fun thePlayerClosedForLongCancels() {
+        val b = away(minutes = 15)
+        b.onWatching(Watching.Nothing, 0L)
+        b.tick(3 * min)
+        assertTrue(b.isActive)
+        b.tick(3 * min + 1)
+        assertFalse(b.isActive)
+
+        val unseen = away(minutes = 15)
+        unseen.onWatching(Watching.Nothing, 0L)
+        unseen.onBackground()
+        unseen.onWatching(news, 5 * min)
+        assertFalse(unseen.isActive)
+    }
+
+    @Test
+    fun closingWhileTheCardIsUpCancels() {
         val b = away()
-        b.onWatching(Watching.Nothing)
+        b.tick(3 * min)
+        b.onWatching(Watching.Nothing, 3 * min)
+        assertFalse(b.isActive)
+    }
+
+    @Test
+    fun closingAndOpeningTheSameChannelIsNotLeavingIt() {
+        val b = atHome()
+        b.startTimer(sport5, 2, 0L)
+        b.onWatching(Watching.Nothing, 10 * sec)
+        b.onWatching(home, 20 * sec)
+        assertEquals(true, b.ui(20 * sec)?.atHome)
+        assertNull(b.tick(2 * min))
         assertFalse(b.isActive)
     }
 
@@ -127,9 +176,9 @@ class MatchBreakTest {
         val b = atHome()
         b.startTimer(sport5, 2, 0L)
         b.onBackupSource("5", backup)
-        b.onWatching(Watching.Channel("55"))
+        b.onWatching(Watching.Channel("55"), 0L)
         assertEquals(true, b.ui(0L)?.atHome)
-        b.onWatching(news)
+        b.onWatching(news, 0L)
         assertEquals(backup, b.returnNow())
     }
 
@@ -137,7 +186,7 @@ class MatchBreakTest {
     fun backupOfAnotherChannelWhileAwayChangesNothing() {
         val b = away()
         b.onBackupSource("12", BreakTarget("p1", "121", "קשת גיבוי"))
-        b.onWatching(Watching.Channel("121"))
+        b.onWatching(Watching.Channel("121"), 0L)
         assertEquals(sport5, b.returnNow())
     }
 
@@ -234,7 +283,7 @@ class MatchBreakTest {
     @Test
     fun acceptingHalfTimeAndStayingEndsQuietly() {
         val b = atHome()
-        b.startHalfTime(sport5, "m1", 0L, 0L)
+        b.startHalfTime(sport5, offer, 0L, 0L)
         b.onMatch("m1", halfTime = false, live = true, nowMs = 15 * min)
         assertNull(b.tick(15 * min))
         assertFalse(b.isActive)
