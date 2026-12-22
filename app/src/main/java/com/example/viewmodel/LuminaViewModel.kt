@@ -3017,7 +3017,8 @@ class LuminaViewModel(
         val leagues = prefsRepo.followedLeagues.first()
         val day = runCatching {
             val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
-            footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
+            if (dayOffset == 0) footballApiClient.fetchToday(leagues, quota)
+            else footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
         }.getOrNull()
         val list = day?.fixtures.orEmpty()
 

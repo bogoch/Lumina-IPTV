@@ -12,7 +12,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
-import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 
@@ -307,7 +307,8 @@ object FootballDirectory {
  */
 class FootballApiClient(
     private val okHttpClient: OkHttpClient = XtreamClient.defaultIptvOkHttpClient(),
-    highlightlyKey: () -> String = { "" }
+    highlightlyKey: () -> String = { "" },
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
     /** Israeli Premier League live data, with the viewer's own free key (see [HighlightlyClient]). */
     val highlightly = HighlightlyClient(okHttpClient, highlightlyKey, { h, a -> buildStatRows(h, a) })
@@ -320,6 +321,11 @@ class FootballApiClient(
 
     companion object {
         const val STAT_POSSESSION = "החזקת כדור"
+
+        /** Until this hour yesterday's late matches may still be playing. */
+        private const val LATE_MATCH_UNTIL_HOUR = 4
+        /** A match "live" for longer than this is an old cached answer. */
+        private const val LONGEST_MATCH_MS = 4 * 3_600_000L
     }
 
     /** Per match: when the score last read for it was fetched from its source (see [dataAsOfMs]). */
@@ -351,6 +357,27 @@ class FootballApiClient(
      */
     data class ScoreboardDay(val fixtures: List<FootballFixture>, val fresh: List<FootballFixture>)
 
+    /**
+     * Today's matches, and in the first hours after midnight also the ones from yesterday that are
+     * still being played. They come from the same sources and under the same [quota].
+     */
+    suspend fun fetchToday(leagueSlugs: Set<String>, quota: QuotaUse = QuotaUse.CACHE_ONLY): ScoreboardDay {
+        val now = clock()
+        val hour = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
+        if (hour >= LATE_MATCH_UNTIL_HOUR) return fetchScoreboardDay(leagueSlugs, 0, quota)
+        return coroutineScope {
+            val today = async { fetchScoreboardDay(leagueSlugs, 0, quota) }
+            val yesterday = async { fetchScoreboardDay(leagueSlugs, -1, quota) }
+            fun List<FootballFixture>.stillPlaying() = filter { it.isLive && now - it.kickoffMs < LONGEST_MATCH_MS }
+            val day = today.await()
+            val late = yesterday.await()
+            ScoreboardDay(
+                fixtures = (late.fixtures.stillPlaying() + day.fixtures).distinctBy { it.eventId }.sortedBy { !it.isLive },
+                fresh = (late.fresh.stillPlaying() + day.fresh).distinctBy { it.eventId }
+            )
+        }
+    }
+
     suspend fun fetchScoreboardDay(
         leagueSlugs: Set<String>,
         dayOffset: Int = 0,
@@ -360,8 +387,12 @@ class FootballApiClient(
         val targetSlugs = leagueSlugs.ifEmpty { FootballDirectory.defaultFollowedLeagueSlugs }
             .map { FootballDirectory.canonicalLeagueSlug(it) }
             .toSet()
-        val targetDateMs = System.currentTimeMillis() + dayOffset * 24L * 3_600_000L
-        val dateStr = synchronized(dateParamFormat) { dateParamFormat.format(Date(targetDateMs)) }
+        // By calendar day: just after midnight on a clock-change night, 24 hours back is not yesterday.
+        val targetDate = Calendar.getInstance().apply {
+            timeInMillis = clock()
+            add(Calendar.DAY_OF_YEAR, dayOffset)
+        }.time
+        val dateStr = synchronized(dateParamFormat) { dateParamFormat.format(targetDate) }
 
         val all = coroutineScope {
             targetSlugs.map { slug ->
