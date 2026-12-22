@@ -493,6 +493,14 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[booleanPreferencesKey("morning_summary")] = enabled }
     }
 
+    /** The day (days since 1970) the last morning summary was shown, so a day never gets two. */
+    suspend fun morningSummarySentDay(): Long? =
+        context.luminaDataStore.data.first()[longPreferencesKey("morning_summary_sent_day")]
+
+    suspend fun setMorningSummarySentDay(epochDay: Long) {
+        context.luminaDataStore.edit { it[longPreferencesKey("morning_summary_sent_day")] = epochDay }
+    }
+
     /** The channels the morning summary looks at (favourites, then recent), saved by the app. */
     suspend fun tonightChannels(): Pair<String, List<com.example.data.sync.MorningSummary.Channel>>? {
         val prefs = context.luminaDataStore.data.first()

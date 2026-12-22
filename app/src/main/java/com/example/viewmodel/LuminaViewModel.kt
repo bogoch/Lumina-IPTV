@@ -212,7 +212,7 @@ class LuminaViewModel(
     /** Android TV home screen "continue watching" row. */
     private val watchNext: WatchNextPublisher = WatchNextPublisher.None,
     /** Turns the morning summary job on or off. */
-    private val applyMorningSummary: (Boolean) -> Unit = {},
+    private val applyMorningSummary: suspend (Boolean) -> Unit = {},
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -264,7 +264,7 @@ class LuminaViewModel(
                 override fun cancel(key: String) = MatchReminderManager.cancelReminder(appCtx, key)
             }
             val watchNext = AndroidWatchNextPublisher.createIfTv(appCtx)
-            val morning: (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
+            val morning: suspend (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
             return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
