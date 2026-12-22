@@ -52,7 +52,8 @@ internal object RefreshRateMatch {
 
 /**
  * The real frame rate, from the times of the frames shown. Live channels (MPEG-TS) don't declare
- * one. Uses the median gap, so dropped frames don't change it. Written by the playback thread.
+ * one. Averages the gaps close to the median: dropped frames are left out, and times rounded to
+ * whole milliseconds (MKV) even out. Written by the playback thread.
  */
 internal class FrameRateMeter {
     private val gapsUs = ArrayList<Long>(FRAMES)
@@ -69,7 +70,11 @@ internal class FrameRateMeter {
         lastUs = presentationTimeUs
         if (isFirst || gap !in 1L..MAX_GAP_US) return
         gapsUs += gap
-        if (gapsUs.size == FRAMES) fps = 1_000_000f / gapsUs.sorted()[FRAMES / 2]
+        if (gapsUs.size == FRAMES) {
+            val median = gapsUs.sorted()[FRAMES / 2]
+            val usual = gapsUs.filter { abs(it - median) <= median / 4 }
+            fps = 1_000_000f * usual.size / usual.sum()
+        }
     }
 
     private companion object {

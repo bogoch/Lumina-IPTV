@@ -64,6 +64,21 @@ class RefreshRateMatchTest {
         assertNull(measure(List(30) { 40_000L }))
     }
 
+    /** Frame times rounded to whole milliseconds, as MKV files store them. */
+    private fun roundedGaps(fps: Double): List<Long> {
+        val times = List(62) { i -> Math.round(i * 1000.0 / fps) * 1000L }
+        return times.zipWithNext { a, b -> b - a }
+    }
+
+    @Test
+    fun timesRoundedToMillisecondsStillGiveTheRealRate() {
+        val film = measure(roundedGaps(23.976))!!
+        assertEquals(23.976f, film, 0.03f)
+        assertEquals(7, pick(hd60, film, modes - hd24))
+        assertEquals(60f, measure(roundedGaps(60.0))!!, 0.1f)
+        assertNull(pick(hd60, measure(roundedGaps(60.0))!!))
+    }
+
     @Test
     fun droppedFramesAndJumpsDoNotChangeTheMeasure() {
         val gaps = List(80) { i -> if (i % 10 == 0) 80_000L else if (i == 33) -900_000L else if (i == 34) 5_000_000L else 40_000L }
