@@ -57,7 +57,7 @@ class PlayerHoldOkTest {
                         request = PlaybackRequest("p", playing.streamId, MediaContentType.LIVE, playing.name, "", "", ""),
                         contextChannels = channels, allLiveChannels = channels, favoriteKeys = emptySet(),
                         aspectRatioMode = AspectRatioMode.FIT, isFavorite = false,
-                        nowNext = EpgNowNext(null, null), findNowNext = { EpgNowNext(null, null) },
+                        findNowNext = { EpgNowNext(null, null) },
                         onChangeAspectRatio = {}, onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {},
                         onPlayNextEpisode = {}, onOpenMultiView = {},
                         previousChannel = previous,

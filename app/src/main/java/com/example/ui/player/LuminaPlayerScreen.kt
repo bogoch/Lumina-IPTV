@@ -41,6 +41,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -209,7 +210,6 @@ fun LuminaPlayerScreen(
     favoriteKeys: Set<String>,
     aspectRatioMode: AspectRatioMode,
     isFavorite: Boolean,
-    nowNext: EpgNowNext,
     findNowNext: (String) -> EpgNowNext,
     onChangeAspectRatio: (AspectRatioMode) -> Unit,
     onToggleFavorite: () -> Unit,
@@ -278,6 +278,7 @@ fun LuminaPlayerScreen(
     val setAutoPip = LocalAutoPipSetter.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val isTrueLive = request.contentType == MediaContentType.LIVE && !request.isCatchup
+    val nowNext = rememberNowNext(request, findNowNext)
     // Read by the long-lived player listener: one holder, reset when the stream changes.
     val livePausedAt = remember { mutableLongStateOf(0L) }
     // Set right before a pause the viewer didn't ask for (cast, sleep timer, external player),
@@ -1329,28 +1330,37 @@ fun LuminaPlayerScreen(
                 playerNotice = null
             }
         }
-        AnimatedVisibility(
+        PlayerNotice(
+            text = playerNotice,
             visible = playerNotice != null && !isInPipMode,
-            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
-            exit = fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .safeDrawingPadding()
-                .padding(top = 24.dp)
-        ) {
-            Surface(
-                color = ObsidianSurface.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(50),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.65f))
-            ) {
-                Text(
-                    text = playerNotice.orEmpty(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = PlatinumText,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                )
+            borderColor = CinemaGold.copy(alpha = 0.65f)
+        )
+
+        // A new programme started on this channel: a quiet line for 4 seconds, only over a clean picture.
+        val isPictureClean = !showControls && !isDrawerOpen && !showCastPicker && !isAudioOnlyMode && !isInPipMode &&
+            zapPreview == null && errorText == null && !isReconnecting && playerNotice == null &&
+            (activeGoalAlert == null || antiSpoilerMode)
+        val programmeStarts = remember { ProgrammeStartTracker() }
+        var startedProgramme by remember(request.itemKey) { mutableStateOf<String?>(null) }
+        LaunchedEffect(request.itemKey, nowNext.current) {
+            val started = programmeStarts.onGuide(
+                "${request.playlistId}|${request.itemKey}",
+                nowNext.current.takeIf { isTrueLive },
+                System.currentTimeMillis()
+            ) ?: return@LaunchedEffect
+            if (isPictureClean) startedProgramme = started
+        }
+        LaunchedEffect(startedProgramme) {
+            if (startedProgramme != null) {
+                delay(4_000L)
+                startedProgramme = null
             }
         }
+        PlayerNotice(
+            text = startedProgramme?.let { "התחיל: ${Bidi.isolate(it)}" },
+            visible = startedProgramme != null && isPictureClean,
+            borderColor = ObsidianGlassBorder
+        )
 
         // Audio-Only Background Listening Overlay (Phone)
         if (isAudioOnlyMode && !isInPipMode) {
@@ -2645,6 +2655,37 @@ fun LuminaPlayerScreen(
             TracksSelectionDialog(
                 player = exoPlayer,
                 onDismiss = { showTracksDialog = false }
+            )
+        }
+    }
+}
+
+/** A short message at the top of the picture. Keeps its text while fading out. */
+@Composable
+private fun BoxScope.PlayerNotice(text: String?, visible: Boolean, borderColor: Color) {
+    var shownText by remember { mutableStateOf("") }
+    if (text != null) shownText = text
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+        exit = fadeOut(tween(150)),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .safeDrawingPadding()
+            .padding(top = 24.dp, start = 24.dp, end = 24.dp)
+    ) {
+        Surface(
+            color = ObsidianSurface.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(50),
+            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
+        ) {
+            Text(
+                text = shownText,
+                style = MaterialTheme.typography.labelLarge,
+                color = PlatinumText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
             )
         }
     }
