@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -254,6 +255,7 @@ class LuminaViewModel(
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
         private const val WATCH_LOOKUP_TTL_MS = 5L * 60_000L
         private const val GOAL_POLL_INTERVAL_MS = 20_000L
+        private const val HALF_TIME_OFFER_WINDOW_MS = 9L * 60_000L
         /** A goal replay still applies when the channel is picked from the list within this time. */
         private const val GOAL_REPLAY_PICK_WINDOW_MS = 2L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
@@ -335,6 +337,22 @@ class LuminaViewModel(
     /** "Watch the goal" pressed on a goal alert: the match and where its archive replay starts. */
     private data class PendingGoalReplay(val eventId: String, val replayFromMs: Long, val atMs: Long)
     @Volatile private var pendingGoalReplay: PendingGoalReplay? = null
+
+    // "הפסקה": leave a channel for the ads or half-time and be brought back. Main thread only.
+    // Declared before init, whose first coroutine already reads it.
+    private val matchBreak = MatchBreak()
+    private val halfTimeTracker = com.example.data.football.HalfTimeTracker()
+    /** The zap list and backup anchor of the channel left, restored on return. */
+    private var breakZapContext: List<CachedChannelEntity>? = null
+    private var breakZapAnchor: ZapAnchor? = null
+    private var breakPollJob: Job? = null
+    private var breakOnScreen = false
+    private val offeredHalfTimes = HashSet<String>()
+    private val _breakUi = MutableStateFlow<BreakUi?>(null)
+    /** The running break, once a second; null when there is none. */
+    val breakUi: StateFlow<BreakUi?> = _breakUi.asStateFlow()
+    private val _halfTimeOffer = MutableStateFlow<HalfTimeOffer?>(null)
+    val halfTimeOffer: StateFlow<HalfTimeOffer?> = _halfTimeOffer.asStateFlow()
 
     val displayModePref: StateFlow<DisplayModePreference> = prefsRepo.displayMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DisplayModePreference.AUTO)
@@ -1277,6 +1295,8 @@ class LuminaViewModel(
             }
         }
 
+        startBreakTracking()
+
         // Goal polling while watching live TV, only when spoiler mode is off. Every 20 s: with the
         // sources' own delay, a goal used to reach the viewer a minute or two late.
         safeScope.launch {
@@ -1288,7 +1308,8 @@ class LuminaViewModel(
                         viewers = _activeGoalAlert.subscriptionCount,
                         watching = { _activePlayback.value?.streamUrl == req.streamUrl }
                     ) {
-                        if (!antiSpoilerModePref.value) {
+                        // Waiting for a second half has its own, steadier poll of the same matches.
+                        if (!antiSpoilerModePref.value && matchBreak.awaitedMatchId == null) {
                             safeScope.launch { loadFootballDay(0, silent = true) }
                         }
                     }
@@ -1542,6 +1563,8 @@ class LuminaViewModel(
                 System.currentTimeMillis() - nowMs < CAST_HANDOVER_MS
             ) {
                 closePlayer()
+                // Watching goes on at the TV: a break must not bring a channel back here.
+                cancelBreak()
                 if (isCasting) com.example.data.cast.Chromecast.stop()
             }
         }
@@ -1580,6 +1603,8 @@ class LuminaViewModel(
             _statusBanner.value = "התקבל שידור מהטלפון, אבל בטלוויזיה פעיל ספק אחר."
             return
         }
+        // Sent on purpose: a break from before must not switch away from it.
+        cancelBreak()
         val key = cmd.itemKey.removePrefix(RemoteCommands.CAST_PREFIX)
         if (cmd.contentType == "LIVE" && !key.startsWith("catchup_")) {
             val channels = withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }.orEmpty()
@@ -2025,6 +2050,8 @@ class LuminaViewModel(
      * the catalog, and a little for the guide) or from the in-app "starting now" card.
      */
     fun openReminderFromNotification(reminder: ReminderEvents.Reminder) {
+        // On to the reminder's programme: no pulling back from it.
+        cancelBreak()
         safeScope.launch {
             withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }
             val record = prefsRepo.scheduledReminderRecords.first()
@@ -3102,6 +3129,179 @@ class LuminaViewModel(
         }
     }
 
+    // --- "הפסקה": LEAVE FOR THE ADS OR HALF-TIME AND COME BACK ---
+
+    private fun startBreakTracking() {
+        safeScope.launch {
+            combine(_activePlayback, _multiViewChannels) { req, multi ->
+                when {
+                    multi.isNotEmpty() -> Watching.Other
+                    req == null -> Watching.Nothing
+                    req.contentType != MediaContentType.LIVE -> Watching.Other
+                    // Its archive ("start over", a long pause) is still that channel.
+                    else -> Watching.Channel(
+                        if (req.isCatchup) req.itemKey.removePrefix("catchup_").substringBeforeLast('_') else req.itemKey
+                    )
+                }
+            }.distinctUntilChanged().collectLatest { now ->
+                // Going to split screen empties the player a moment before the channels are set.
+                if (now == Watching.Nothing) delay(100L)
+                matchBreak.onWatching(now, SystemClock.elapsedRealtime())
+                _halfTimeOffer.update { offer -> offer?.takeIf { now == Watching.Channel(it.streamId) } }
+                publishBreak()
+            }
+        }
+        safeScope.launch {
+            activePlaylist.collect {
+                matchBreak.onProvider(it?.id)
+                publishBreak()
+            }
+        }
+    }
+
+    private fun publishBreak() {
+        _breakUi.value = matchBreak.ui(SystemClock.elapsedRealtime())
+    }
+
+    private fun breakTargetNow(): BreakTarget? {
+        // Already away: a new choice only changes the time, not where to return.
+        matchBreak.returnTarget?.takeIf { matchBreak.ui(0L)?.atHome == false }?.let { return it }
+        val req = _activePlayback.value?.takeIf { it.contentType == MediaContentType.LIVE && !it.isCatchup } ?: return null
+        breakZapContext = _zapContextChannels.value
+        breakZapAnchor = zapAnchor
+        return BreakTarget(req.playlistId, req.itemKey, req.title, req.epgChannelId, req.posterUrl)
+    }
+
+    /** "חזור לכאן בעוד…" */
+    fun startBreak(minutes: Int) {
+        val target = breakTargetNow() ?: return
+        _halfTimeOffer.value = null
+        matchBreak.startTimer(target, minutes, SystemClock.elapsedRealtime())
+        publishBreak()
+    }
+
+    fun acceptHalfTimeOffer() {
+        val offer = _halfTimeOffer.value ?: return
+        _halfTimeOffer.value = null
+        val target = breakTargetNow()?.takeIf { it.streamId == offer.streamId } ?: return
+        val now = SystemClock.elapsedRealtime()
+        matchBreak.startHalfTime(target, offer, halfTimeTracker.startedAtMs(offer.eventId) ?: now, now)
+        publishBreak()
+        breakPollJob?.cancel()
+        breakPollJob = safeScope.launch {
+            while (matchBreak.awaitedMatchId != null) {
+                delay(GOAL_POLL_INTERVAL_MS)
+                if (breakOnScreen && matchBreak.awaitedMatchId != null) loadFootballDay(0, silent = true)
+            }
+        }
+    }
+
+    fun dismissHalfTimeOffer() {
+        _halfTimeOffer.value = null
+    }
+
+    fun cancelBreak() {
+        matchBreak.cancel()
+        publishBreak()
+    }
+
+    fun returnFromBreakNow() {
+        val target = matchBreak.returnNow()
+        publishBreak()
+        if (target != null) returnToBreakChannel(target)
+    }
+
+    /** The app came to the screen or left it. Off screen the clock goes on, but nothing starts. */
+    fun setBreakOnScreen(onScreen: Boolean) {
+        breakOnScreen = onScreen
+        if (onScreen) {
+            matchBreak.onForeground(SystemClock.elapsedRealtime())
+            if (matchBreak.awaitedMatchId != null) safeScope.launch { loadFootballDay(0, silent = true) }
+        } else {
+            matchBreak.onBackground()
+        }
+    }
+
+    /** Called a few times a second while a break runs and the app is on screen. */
+    fun tickBreak(otherCardShowing: Boolean) {
+        val wasReturning = matchBreak.isReturning
+        val target = matchBreak.tick(SystemClock.elapsedRealtime(), cardAllowed = !otherCardShowing)
+        publishBreak()
+        if (target != null) {
+            returnToBreakChannel(target)
+        } else if (matchBreak.isReturning && !wasReturning) {
+            // A channel that is gone from the provider: say so now, not after a countdown to nothing.
+            val home = matchBreak.returnTarget ?: return
+            safeScope.launch {
+                if (findBreakChannel(home) == null && matchBreak.returnTarget == home) {
+                    cancelBreak()
+                    showBreakChannelGone(home)
+                }
+            }
+        }
+    }
+
+    private suspend fun findBreakChannel(target: BreakTarget): CachedChannelEntity? {
+        // The catalog can be empty for a moment while it is being replaced.
+        val channels = withTimeoutOrNull(GUIDE_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }.orEmpty()
+        return withContext(Dispatchers.Default) {
+            channels.firstOrNull { it.streamId == target.streamId }
+                // Hidden from the lists, but it was playing (a reminder, "send to TV").
+                ?: channelById(target.streamId)
+        }
+    }
+
+    private fun showBreakChannelGone(target: BreakTarget) {
+        _statusBanner.value = "הערוץ ${com.example.ui.components.Bidi.isolate(target.channelName)} כבר לא ברשימה, נשארים כאן."
+    }
+
+    private fun returnToBreakChannel(target: BreakTarget) {
+        val context = breakZapContext
+        val anchor = breakZapAnchor?.takeIf { it.playingId == target.streamId }
+        val leaving = _activePlayback.value
+        val leavingMulti = _multiViewChannels.value
+        safeScope.launch {
+            val channel = findBreakChannel(target)
+            // The lookup can wait for the catalog. Closed, or another channel chosen meanwhile: the
+            // viewer's last word counts.
+            if (_activePlayback.value !== leaving || _multiViewChannels.value != leavingMulti) return@launch
+            if (leaving == null && leavingMulti.isEmpty()) return@launch
+            if (activePlaylist.value?.id != target.playlistId) return@launch
+            if (channel == null) {
+                showBreakChannelGone(target)
+                return@launch
+            }
+            playLiveChannel(channel, contextChannels = context)
+            zapAnchor = anchor
+        }
+    }
+
+    /** New readings of today's matches: the second half we wait for, or half-time on this channel. */
+    private suspend fun updateHalfTime(fixtures: List<FootballFixture>, askedAtMs: Long) {
+        val clock = SystemClock.elapsedRealtime()
+        val wall = System.currentTimeMillis()
+        if (!halfTimeTracker.read(fixtures, clock, wall, askedAtMs)) return
+        matchBreak.awaitedMatchId?.let { id ->
+            fixtures.firstOrNull { it.eventId == id }?.let { matchBreak.onMatch(id, it.isHalfTime, it.isLive, clock) }
+            publishBreak()
+        }
+        _halfTimeOffer.update { offer -> offer?.takeIf { halfTimeTracker.startedAtMs(it.eventId) != null } }
+
+        if (matchBreak.isActive || _halfTimeOffer.value != null || fixtures.none { it.isHalfTime }) return
+        val req = _activePlayback.value?.takeIf { it.contentType == MediaContentType.LIVE && !it.isCatchup } ?: return
+        val programs = currentPlaybackPrograms()
+        val chosenId = _activeMatchFixture.value?.eventId
+            ?.takeIf { !activeMatchAutoDetected && req.itemKey in activeMatchChannelIds }
+        val match = withContext(Dispatchers.Default) {
+            com.example.data.football.HalfTime.confirmedOnChannel(fixtures, programs, req.title, chosenId, wall)
+        } ?: return
+        if (_activePlayback.value !== req || matchBreak.isActive) return
+        val startedAt = halfTimeTracker.startedAtMs(match.eventId) ?: return
+        // Too close to the second half to be worth leaving; and each match is offered once.
+        if (clock - startedAt > HALF_TIME_OFFER_WINDOW_MS || !offeredHalfTimes.add(match.eventId)) return
+        _halfTimeOffer.value = HalfTimeOffer(match.eventId, req.itemKey, match.homeNameHe, match.awayNameHe)
+    }
+
     // --- MULTI-VIEW SPLIT-SCREEN PLAYER ---
 
     private fun leavePlayerForSplitScreen() {
@@ -3419,6 +3619,7 @@ class LuminaViewModel(
         userInitiated: Boolean = false
     ) {
         if (!silent) _footballLoading.value = true
+        val askedAt = SystemClock.elapsedRealtime()
         val loadedOn = footballDays.date()
         val todayRequest = if (dayOffset == 0) todayAnswers.start() else null
         val leagues = prefsRepo.followedLeagues.first()
@@ -3456,7 +3657,9 @@ class LuminaViewModel(
             lastKnownFixtureScores = check.readings
         }
 
+        // First, so an older answer can't be published while the half-time check waits.
         if (!old) footballDays.publish(dayOffset, list, loadedOn)
+        if (dayOffset == 0 && !old && list.isNotEmpty()) updateHalfTime(list, askedAt)
         // Another tab pressed meanwhile is still loading; its own load turns this off.
         if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
         applyMatchChanges(day?.fresh.orEmpty())
@@ -3938,6 +4141,10 @@ class LuminaViewModel(
     fun switchToBackupChannel(channel: CachedChannelEntity) {
         val existingBackups = currentBackupChannels.value
         val anchor = ZapNavigator.anchorAfterSwitch(zapAnchor, _activePlayback.value?.itemKey, channel.streamId)
+        _activePlayback.value?.itemKey?.let { from ->
+            matchBreak.onBackupSource(from, BreakTarget(channel.playlistId, channel.streamId, channel.name, channel.epgChannelId, channel.logoUrl))
+            _halfTimeOffer.update { if (it?.streamId == from) it.copy(streamId = channel.streamId) else it }
+        }
         previousChannel.keepDuring { playLiveChannel(channel, preserveContext = true) }
         zapAnchor = anchor
         _matchBackupChannels.value = existingBackups

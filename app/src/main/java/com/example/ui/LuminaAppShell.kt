@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -66,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,6 +89,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -109,6 +112,7 @@ import com.example.ui.components.Bidi
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.luminaInteractive
+import com.example.ui.player.BreakReturnCard
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.providers.CatchupArchiveDialog
@@ -289,6 +293,28 @@ fun LuminaAuthenticatedRoot(
     val preferredAudioLangPref by luminaViewModel.preferredAudioLangPref.collectAsStateWithLifecycle()
     val preferredSubtitleLangPref by luminaViewModel.preferredSubtitleLangPref.collectAsStateWithLifecycle()
     val activeGoalAlert by luminaViewModel.activeGoalAlert.collectAsStateWithLifecycle()
+    // Not "by": it changes every second, and only the small parts that show it may recompose.
+    val breakUi = luminaViewModel.breakUi.collectAsStateWithLifecycle()
+    val breakActive by remember { derivedStateOf { breakUi.value != null } }
+    val breakReturning by remember { derivedStateOf { breakUi.value?.returning == true } }
+    val halfTimeOffer by luminaViewModel.halfTimeOffer.collectAsStateWithLifecycle()
+    var reminderCardShowing by remember { mutableStateOf(false) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(breakActive, lifecycleOwner) {
+        if (!breakActive) return@LaunchedEffect
+        // Runs while the app is on screen, picture-in-picture included; stops behind the launcher.
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            luminaViewModel.setBreakOnScreen(true)
+            try {
+                while (true) {
+                    luminaViewModel.tickBreak(otherCardShowing = reminderCardShowing)
+                    kotlinx.coroutines.delay(250L)
+                }
+            } finally {
+                luminaViewModel.setBreakOnScreen(false)
+            }
+        }
+    }
     val cloudError by luminaViewModel.cloudError.collectAsStateWithLifecycle()
     val statusBanner by luminaViewModel.statusBanner.collectAsStateWithLifecycle()
 
@@ -964,6 +990,14 @@ fun LuminaAuthenticatedRoot(
                     activeGoalAlert = activeGoalAlert,
                     onDismissGoalAlert = luminaViewModel::dismissGoalAlert,
                     onWatchGoal = luminaViewModel::watchGoalFromAlert,
+                    breakUi = breakUi,
+                    onStartBreak = luminaViewModel::startBreak,
+                    onReturnFromBreak = luminaViewModel::returnFromBreakNow,
+                    onCancelBreak = luminaViewModel::cancelBreak,
+                    halfTimeOffer = halfTimeOffer,
+                    onAcceptHalfTimeOffer = luminaViewModel::acceptHalfTimeOffer,
+                    onDismissHalfTimeOffer = luminaViewModel::dismissHalfTimeOffer,
+                    holdOffers = reminderCardShowing,
                     onSaveProgress = luminaViewModel::savePlaybackProgress,
                     onClose = luminaViewModel::closePlayer
                 )
@@ -1038,6 +1072,9 @@ fun LuminaAuthenticatedRoot(
                 } else {
                     ReminderCardHost(
                         reminder = reminder,
+                        // Never beside the return card: whichever came first is answered first.
+                        held = breakReturning,
+                        onShowingChange = { reminderCardShowing = it },
                         onWatchNow = {
                             ReminderEvents.clearDue()
                             luminaViewModel.openReminderFromNotification(reminder)
@@ -1048,6 +1085,26 @@ fun LuminaAuthenticatedRoot(
                             .padding(top = 24.dp, start = 16.dp, end = 16.dp)
                     )
                 }
+            }
+
+            // "הפסקה" is over: a ten second card, then back to the channel. In picture-in-picture
+            // there is no room to answer, so it just returns.
+            if (breakReturning && !com.example.ui.components.LocalIsInPipMode.current) {
+                BreakReturnCard(
+                    state = breakUi,
+                    findNowTitle = { home ->
+                        luminaViewModel.findNowNextForChannel(home.streamId, epgByChannel, fallbackKey = home.epgChannelId)
+                            .current?.title
+                    },
+                    onReturnNow = luminaViewModel::returnFromBreakNow,
+                    onStay = luminaViewModel::cancelBreak,
+                    // Split screen has its own focus and nothing to give it back: OK stays its key.
+                    takesFocus = multiViewChannels.isEmpty(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .safeDrawingPadding()
+                        .padding(top = 24.dp, start = 16.dp, end = 16.dp)
+                )
             }
 
             // 5. Cloud-Synced Category Manager Dialog
