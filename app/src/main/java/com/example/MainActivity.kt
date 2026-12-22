@@ -30,6 +30,8 @@ import com.example.data.iptv.ReminderEvents
 import com.example.ui.components.CrashReportDialog
 import kotlinx.coroutines.launch
 import com.example.data.cloud.authStateFlow
+import com.example.ui.AppShortcut
+import com.example.ui.AppShortcutEvents
 import com.example.ui.LowMemoryImageLoader
 import com.example.ui.LuminaAuthenticatedRoot
 import com.example.ui.auth.AuthScreen
@@ -53,7 +55,7 @@ class MainActivity : ComponentActivity() {
         com.example.data.local.StreamQualityMemory.attach(applicationContext)
         pendingCrashReport = CrashLog.takePendingReport(this)
         // Opened from a reminder notification: play that channel once the catalog is ready.
-        if (savedInstanceState == null) handleReminderIntent(intent)
+        if (savedInstanceState == null) handleLaunchIntent(intent)
         // Alarms are cleared by a force-stop or a reboot; restore saved reminders.
         lifecycleScope.launch { runCatching { MatchReminderManager.rescheduleAll(applicationContext) } }
         enableEdgeToEdge(
@@ -93,10 +95,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleReminderIntent(intent)
+        handleLaunchIntent(intent)
     }
 
-    private fun handleReminderIntent(intent: Intent?) {
+    private fun handleLaunchIntent(intent: Intent?) {
+        AppShortcut.from(intent)?.let { shortcut ->
+            // Signed out: just the sign-in screen, and nothing starts by itself after it.
+            if (Firebase.auth.currentUser != null) AppShortcutEvents.post(shortcut)
+            intent?.action = Intent.ACTION_MAIN
+            return
+        }
         // A card in the TV launcher's "continue watching" row (Watch Next).
         com.example.data.tv.WatchNextEvents.itemKeyFrom(intent, MatchReminderReceiver.launchToken(this))?.let { key ->
             com.example.data.tv.WatchNextEvents.post(key)

@@ -163,6 +163,13 @@ class ContinueWatchingTest {
     }
 
     @Test
+    fun theLastChannelShortcutHasNoFirstChannelToFallBackOn() {
+        assertEquals(null, ContinueWatching.lastChannel(channels, "", "", emptyList()))
+        assertEquals(null, ContinueWatching.lastChannel(channels, "gone", "pl", emptyList()))
+        assertEquals("2", ContinueWatching.lastChannel(channels, "2", "pl", emptyList())?.streamId)
+    }
+
+    @Test
     fun recordsWithoutAProviderStillMatch() {
         assertEquals("2", autoPlay("2", ""))
         assertEquals("3", autoPlay(history = listOf(item(MediaContentType.LIVE, 0L, key = "3", pl = ""))))

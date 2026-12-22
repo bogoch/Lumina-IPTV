@@ -985,6 +985,20 @@ fun LuminaAuthenticatedRoot(
                 com.example.data.tv.WatchNextEvents.consume()
                 luminaViewModel.resumeHistoryItemByKey(key)
             }
+            val shortcut by AppShortcutEvents.pending.collectAsStateWithLifecycle()
+            LaunchedEffect(shortcut) {
+                val chosen = shortcut ?: return@LaunchedEffect
+                luminaViewModel.onShortcutOpened()
+                AppShortcutEvents.consume()
+                when (chosen) {
+                    AppShortcut.LAST_CHANNEL -> luminaViewModel.playLastChannel()
+                    AppShortcut.FOOTBALL -> {
+                        showFootballCenter = true
+                        luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true)
+                    }
+                    AppShortcut.SEARCH -> currentTab = LuminaTab.SEARCH
+                }
+            }
             val reminderLaunchTarget by ReminderEvents.launchTarget.collectAsStateWithLifecycle()
             LaunchedEffect(reminderLaunchTarget) {
                 if (reminderLaunchTarget != null) {

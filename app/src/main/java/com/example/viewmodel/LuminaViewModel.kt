@@ -65,6 +65,7 @@ import com.example.data.local.HiddenChannelSet
 import com.example.data.local.LuminaDatabase
 import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.PreferencesRepository
+import com.example.ui.AppShortcutEvents
 import com.example.data.local.ScheduledReminderRecord
 import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
@@ -1182,7 +1183,7 @@ class LuminaViewModel(
                 if (!hasTriggeredAutoPlay && channels.isNotEmpty()) {
                     hasTriggeredAutoPlay = true
                     val autoPlayEnabled = prefsRepo.autoPlayLastChannel.first()
-                    if (autoPlayEnabled && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
+                    if (autoPlayEnabled && !openedByShortcut && AppShortcutEvents.pending.value == null && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
                         val targetChannel = ContinueWatching.autoPlayChannel(
                             channels = channels,
                             lastChannelId = prefsRepo.lastWatchedChannelId.first(),
@@ -2914,6 +2915,35 @@ class LuminaViewModel(
             null
         }
         return cached ?: progress.streamUrl
+    }
+
+    /** Opened from an icon shortcut: that is what the viewer wants to see, not auto-play. */
+    private var openedByShortcut = false
+
+    fun onShortcutOpened() {
+        openedByShortcut = true
+    }
+
+    /** The "last channel" icon shortcut. On a cold start it waits for the channels. */
+    fun playLastChannel() {
+        val before = _activePlayback.value
+        safeScope.launch {
+            val channels = withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }.orEmpty()
+            val lastId = prefsRepo.lastWatchedChannelId.first()
+            val lastPlaylistId = prefsRepo.lastWatchedPlaylistId.first()
+            val target = ContinueWatching.lastChannel(channels, lastId, lastPlaylistId, emptyList())
+                // Not watched on this device yet: the account's history, which may still be loading.
+                ?: withTimeoutOrNull(PROFILE_WAIT_MS) { watchHistory.first { it.isNotEmpty() } }
+                    ?.let { ContinueWatching.lastChannel(channels, lastId, lastPlaylistId, it) }
+            // Something else was started during the wait.
+            if (_activePlayback.value !== before || _multiViewChannels.value.isNotEmpty()) return@launch
+            when {
+                target != null -> playLiveChannel(target)
+                activePlaylist.value == null -> Unit // Home already asks to add a provider.
+                channels.isEmpty() -> _statusBanner.value = "רשימת הערוצים עוד לא נטענה. נסה שוב בעוד רגע."
+                else -> _statusBanner.value = "עוד לא צפית בערוץ, אז אין ערוץ אחרון לפתוח."
+            }
+        }
     }
 
     private fun startResumed(progress: WatchProgress) {

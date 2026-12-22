@@ -81,11 +81,19 @@ object ContinueWatching {
     fun isOf(savedPlaylistId: String, playlistId: String): Boolean =
         savedPlaylistId.isBlank() || savedPlaylistId == playlistId
 
-    /**
-     * The channel auto-play starts with: the last one watched on this device, else the newest in the
-     * history, else the first. The same id at another provider is another channel.
-     */
+    /** The channel auto-play starts with: [lastChannel], else the first. */
     fun autoPlayChannel(
+        channels: List<CachedChannelEntity>,
+        lastChannelId: String,
+        lastPlaylistId: String,
+        history: List<WatchProgress>
+    ): CachedChannelEntity? = lastChannel(channels, lastChannelId, lastPlaylistId, history) ?: channels.firstOrNull()
+
+    /**
+     * The last channel watched on this device, else the newest in the history, else null. The same
+     * id at another provider is another channel.
+     */
+    fun lastChannel(
         channels: List<CachedChannelEntity>,
         lastChannelId: String,
         lastPlaylistId: String,
@@ -96,7 +104,6 @@ object ContinueWatching {
         return last
             ?: history.firstOrNull { it.contentType == MediaContentType.LIVE.name && isOf(it.playlistId, playlistId) }
                 ?.let { seen -> channels.firstOrNull { it.streamId == seen.itemKey } }
-            ?: channels.first()
     }
 
     /** The movie or episode a TV launcher card points at; the active provider's one comes first. */
