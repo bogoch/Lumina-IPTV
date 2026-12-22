@@ -1,6 +1,8 @@
 package com.example.widget
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -13,6 +15,17 @@ internal object NextMatchStore {
 
     fun write(context: Context, snapshot: WidgetSnapshot) {
         prefs(context).edit().putString("snapshot", encode(snapshot)).apply()
+    }
+
+    fun daysLog(context: Context) = object : NextMatchDays.Log {
+        override suspend fun read(): NextMatchDays.LastLoad? = withContext(Dispatchers.IO) {
+            val p = prefs(context)
+            p.getString("daysFor", null)?.let { NextMatchDays.LastLoad(p.getLong("daysAt", 0L), it) }
+        }
+
+        override suspend fun write(load: NextMatchDays.LastLoad) = withContext(Dispatchers.IO) {
+            prefs(context).edit().putLong("daysAt", load.atMs).putString("daysFor", load.followed).apply()
+        }
     }
 
     fun encode(snapshot: WidgetSnapshot): String = JSONObject()

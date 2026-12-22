@@ -21,6 +21,8 @@ import com.example.data.tv.WatchNextPublisher
 import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
+import com.example.widget.NextMatchDays
+import com.example.widget.NextMatchStore
 import com.example.widget.NextMatchWidget
 import com.example.data.football.awayNameHe
 import com.example.data.football.homeNameHe
@@ -202,6 +204,7 @@ class LuminaViewModel(
     /** The home-screen widget: whether one is placed, and matches loaded outside the screens. */
     private val widgetPlaced: () -> Boolean = { false },
     private val publishToWidget: suspend (List<FootballFixture>) -> Unit = {},
+    private val widgetDaysLog: NextMatchDays.Log = NextMatchDays.Log.None,
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -256,7 +259,8 @@ class LuminaViewModel(
             return LuminaViewModel(
                 currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning,
                 widgetPlaced = { NextMatchWidget.isPlaced(appCtx) },
-                publishToWidget = { NextMatchWidget.publish(appCtx, it, emptyMap()) }
+                publishToWidget = { NextMatchWidget.publish(appCtx, it, emptyMap()) },
+                widgetDaysLog = NextMatchStore.daysLog(appCtx)
             ) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
@@ -3195,6 +3199,18 @@ class LuminaViewModel(
             applyMatchChanges(tomorrow.fresh)
             scheduleFixtureAutoReminders(tomorrow.fixtures)
             publishToWidget(tomorrow.withCalledOff)
+        }
+        // The rest of the week, for the widget only. Again when a team or league is followed or
+        // dropped, because the widget keeps only matches of followed teams.
+        safeScope.launch {
+            delay(40_000L)
+            combine(prefsRepo.followedLeagues, prefsRepo.followedTeams, ::Pair)
+                .distinctUntilChanged()
+                .debounce(5_000L)
+                .collectLatest { (leagues, teams) ->
+                    if (!widgetPlaced()) return@collectLatest
+                    NextMatchDays.load(leagues, teams, widgetDaysLog, footballApiClient::fetchScoreboardDay, publishToWidget)
+                }
         }
         // Guide keywords: rescanned when the guide, the channels or the words change.
         safeScope.launch {
