@@ -560,10 +560,9 @@ fun LuminaPlayerScreen(
     }
 
     // TV Numeric Channel Keypad auto-tune timer (1.3s after last digit)
-    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels) {
+    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels, hiddenChannels) {
         val num = channelDigitBuffer.toIntOrNull() ?: return@remember null
-        allLiveChannels.firstOrNull { it.number == num }
-            ?: allLiveChannels.getOrNull(num - 1)
+        channelForDigits(num, allLiveChannels, hiddenChannels)
     }
 
     LaunchedEffect(channelDigitBuffer) {
