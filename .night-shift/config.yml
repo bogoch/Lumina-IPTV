@@ -1,12 +1,16 @@
-# Seeded by /new-project. /night-shift asks its five questions on the first run and fills in the rest.
-mode: nightly            # one branch per night, one PR in the morning (owner prefers one merge card)
+# Written by /night-shift setup, 2026-12-22 (owner's answers).
+mode: main               # each verified change lands on main (through a PR: the ruleset requires build-apk)
+focus: [all]
+end_time: "14:00"
 timezone: Asia/Jerusalem
+notify: on-trouble
+wishes: ""
+max_tasks: 40
 verify: ["./gradlew :app:testDebugUnitTest", "./gradlew :app:compileDebugKotlin", "GitHub Actions: Build Lumina TV APK on the PR"]
 cannot_verify:
   - "Running the APK on the TV or phone (no device here): the owner installs the PR's APK"
   - "Firestore sync against the real project"
   - "Real IPTV provider streams and EPG (credentials only on the device)"
-  - "Unit tests may not run locally (Robolectric jars blocked): rely on CI"
 main_triggers: ["push to main builds the APK and publishes a GitHub Release that the app offers as an update"]
 never_touch:
   - "applicationId com.aistudio.luminatv.xqpkzm and namespace com.example"
@@ -16,3 +20,6 @@ never_touch:
   - "firestore.rules (cannot be deployed anyway) and Firebase project / database name"
   - "LuminaTV.apk asset name in releases"
   - "PIN / parental lock, night audio boost (owner said no)"
+# Owner's request 07:07: run night-shift until the usage limit; after it resets, continue with night-shift-lite, same settings
+# (end 14:00 still stands). Report total tokens and tasks per mode.
+after_usage_limit: night-shift-lite
