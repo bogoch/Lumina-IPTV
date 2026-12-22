@@ -1447,7 +1447,7 @@ class LuminaViewModel(
     // --- Phone and TV together ---
 
     /** Phone: the TV (app open, same account) starts this, at [positionMs] for a movie/episode. */
-    fun sendToTv(request: PlaybackRequest, positionMs: Long) {
+    fun sendToTv(request: PlaybackRequest, positionMs: Long, isCasting: Boolean = false) {
         safeScope.launch {
             val nowMs = System.currentTimeMillis()
             val type = when (request.contentType) {
@@ -1477,7 +1477,10 @@ class LuminaViewModel(
             // connection. Not when the viewer moved on, or the send waited for a lost network.
             if (res.isSuccess && request.isSameItemAs(_activePlayback.value) &&
                 System.currentTimeMillis() - nowMs < CAST_HANDOVER_MS
-            ) closePlayer()
+            ) {
+                closePlayer()
+                if (isCasting) com.example.data.cast.Chromecast.stop()
+            }
         }
     }
 
