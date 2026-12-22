@@ -298,6 +298,9 @@ class LuminaViewModel(
     val aspectRatioPref: StateFlow<AspectRatioMode> = prefsRepo.aspectRatio
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AspectRatioMode.FIT)
 
+    val quickZapFilterPref: StateFlow<String> = prefsRepo.quickZapFilter
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), "")
+
     val cleanChannelNamesPref: StateFlow<Boolean> = prefsRepo.cleanChannelNames
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
 
@@ -1165,6 +1168,10 @@ class LuminaViewModel(
 
     fun setDisplayMode(mode: DisplayModePreference) {
         safeScope.launch { prefsRepo.setDisplayMode(mode) }
+    }
+
+    fun setQuickZapFilter(filter: String) {
+        safeScope.launch { prefsRepo.setQuickZapFilter(filter) }
     }
 
     fun setAspectRatio(mode: AspectRatioMode) {

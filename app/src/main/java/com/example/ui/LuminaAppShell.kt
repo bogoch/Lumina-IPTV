@@ -170,6 +170,7 @@ fun LuminaAuthenticatedRoot(
     )
 
     val displayModePref by luminaViewModel.displayModePref.collectAsStateWithLifecycle()
+    val quickZapFilterPref by luminaViewModel.quickZapFilterPref.collectAsStateWithLifecycle()
     val aspectRatioPref by luminaViewModel.aspectRatioPref.collectAsStateWithLifecycle()
     val cleanChannelNamesPref by luminaViewModel.cleanChannelNamesPref.collectAsStateWithLifecycle()
     val hebrewChannelNamesPref by luminaViewModel.hebrewChannelNamesPref.collectAsStateWithLifecycle()
@@ -852,6 +853,8 @@ fun LuminaAuthenticatedRoot(
                     previousChannel = previousLiveChannel,
                     onSwitchPreviousChannel = luminaViewModel::switchToPreviousChannel,
                     favoriteChannelOrder = favoriteChannelOrderPref,
+                    quickZapFilter = quickZapFilterPref,
+                    onChangeQuickZapFilter = luminaViewModel::setQuickZapFilter,
                     channelSchedulePrograms = remember(epgByChannel, playback.itemKey, playback.epgChannelId) {
                         epgByChannel[playback.itemKey]?.takeIf { it.isNotEmpty() }
                             ?: epgByChannel[playback.epgChannelId]?.takeIf { playback.epgChannelId.isNotBlank() && it.isNotEmpty() }

@@ -234,6 +234,9 @@ fun LuminaPlayerScreen(
     previousChannel: CachedChannelEntity? = null,
     onSwitchPreviousChannel: () -> Unit = {},
     favoriteChannelOrder: List<String> = emptyList(),
+    /** The channel drawer's filter, remembered on this device. */
+    quickZapFilter: String = "",
+    onChangeQuickZapFilter: (String) -> Unit = {},
     channelSchedulePrograms: List<CachedEpgEntity> = emptyList(),
     scheduledReminderKeys: Set<String> = emptySet(),
     onPlayCatchupProgram: (CachedEpgEntity) -> Unit = {},
@@ -2444,7 +2447,9 @@ fun LuminaPlayerScreen(
                     hudFocusTarget = HudFocusTarget.PLAY_PAUSE
                     onSelectChannel(channel, list)
                 },
-                onClose = { showChannelDrawer = false }
+                onClose = { showChannelDrawer = false },
+                rememberedFilter = quickZapFilter,
+                onRememberFilter = onChangeQuickZapFilter
             )
         }
 

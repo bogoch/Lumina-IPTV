@@ -176,6 +176,7 @@ data class ScheduledReminderRecord(
 class PreferencesRepository(private val context: Context) {
     private val keyDisplayMode = stringPreferencesKey("display_mode")
     private val keyAspectRatio = stringPreferencesKey("aspect_ratio")
+    private val keyQuickZapFilter = stringPreferencesKey("quick_zap_filter")
     private val keyCleanChannelNames = booleanPreferencesKey("clean_channel_names")
     private val keyLiveGridMode = booleanPreferencesKey("live_grid_mode")
     private val keyAutoSyncInterval = stringPreferencesKey("auto_sync_interval")
@@ -216,6 +217,11 @@ class PreferencesRepository(private val context: Context) {
 
     val aspectRatio: Flow<AspectRatioMode> = context.luminaDataStore.data.map { prefs ->
         AspectRatioMode.fromRaw(prefs[keyAspectRatio])
+    }
+
+    /** The filter last picked in the player's channel drawer ("" = none yet). Per device, not synced. */
+    val quickZapFilter: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyQuickZapFilter] ?: ""
     }
 
     val cleanChannelNames: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
@@ -356,6 +362,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAspectRatio(mode: AspectRatioMode) {
         context.luminaDataStore.edit { it[keyAspectRatio] = mode.name }
+    }
+
+    suspend fun setQuickZapFilter(filter: String) {
+        context.luminaDataStore.edit { it[keyQuickZapFilter] = filter }
     }
 
     suspend fun setCleanChannelNames(enabled: Boolean) {
