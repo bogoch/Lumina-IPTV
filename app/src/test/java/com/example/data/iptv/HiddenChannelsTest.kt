@@ -29,6 +29,7 @@ class HiddenChannelsTest {
     fun onlyTheHiddenChannelLeavesTheList() {
         val set = HiddenChannelSet("p1", listOf(HiddenChannel("2", "ב")))
         assertEquals(listOf("1", "3"), set.visible(all)!!.map { it.streamId })
+        assertEquals(listOf("2"), set.hiddenOf(all).map { it.streamId })
         assertSame("nothing hidden: no copy of 14k channels", all, HiddenChannelSet("p1").visible(all))
     }
 

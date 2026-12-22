@@ -34,4 +34,8 @@ data class HiddenChannelSet(val playlistId: String?, val channels: List<HiddenCh
         ids.isEmpty() -> all
         else -> all.filter { it.streamId !in ids }
     }
+
+    /** The hidden ones among [all] (one provider's channels). */
+    fun hiddenOf(all: List<CachedChannelEntity>): List<CachedChannelEntity> =
+        if (ids.isEmpty()) emptyList() else all.filter(::hides)
 }

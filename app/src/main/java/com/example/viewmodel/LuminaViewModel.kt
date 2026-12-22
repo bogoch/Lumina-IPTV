@@ -776,6 +776,12 @@ class LuminaViewModel(
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    /** The channels missing from [liveChannels] because the viewer hid them one by one. */
+    val hiddenLiveChannels: StateFlow<List<CachedChannelEntity>> =
+        combine(namedLiveChannels, hiddenChannelSet.filterNotNull()) { all, hidden -> hidden.hiddenOf(all) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     /**
      * A channel the viewer asked for by name (a reminder, a recording, "send to TV") or that is
      * playing: found also when it is hidden from the lists.

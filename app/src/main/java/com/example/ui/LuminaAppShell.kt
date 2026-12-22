@@ -225,6 +225,7 @@ fun LuminaAuthenticatedRoot(
     val playlists by luminaViewModel.playlists.collectAsStateWithLifecycle()
     val activePlaylist by luminaViewModel.activePlaylist.collectAsStateWithLifecycle()
     val pinnedCategories by luminaViewModel.pinnedCategories.collectAsStateWithLifecycle()
+    val hiddenLiveChannels by luminaViewModel.hiddenLiveChannels.collectAsStateWithLifecycle()
     val hiddenChannels by luminaViewModel.hiddenChannels.collectAsStateWithLifecycle()
     val hiddenCategories by luminaViewModel.hiddenCategories.collectAsStateWithLifecycle()
     val allCatalogCategories by luminaViewModel.allCatalogCategories.collectAsStateWithLifecycle()
@@ -835,6 +836,7 @@ fun LuminaAuthenticatedRoot(
                     request = playback,
                     contextChannels = zapChannelList,
                     allLiveChannels = liveChannels,
+                    hiddenChannels = hiddenLiveChannels,
                     favoriteKeys = favoriteKeys,
                     aspectRatioMode = aspectRatioPref,
                     isFavorite = favoriteCompositeKey(favType, favKey) in favoriteKeys,
