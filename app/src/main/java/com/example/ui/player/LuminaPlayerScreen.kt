@@ -172,6 +172,7 @@ import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.SubtitleStylePrefs
+import com.example.ui.components.DpadPressState
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.LocalAutoPipSetter
 import com.example.ui.components.LocalIsInPipMode
@@ -335,7 +336,7 @@ fun LuminaPlayerScreen(
     var readySinceMs by remember { mutableLongStateOf(0L) }
     // Sources already tried by automatic failover since playback was last healthy.
     val failoverTried = remember { mutableSetOf<String>() }
-    var failoverNotice by remember { mutableStateOf<String?>(null) }
+    var playerNotice by remember { mutableStateOf<String?>(null) }
     // Technical code of the last error, shown small under the plain Hebrew reason.
     var errorCodeText by remember { mutableStateOf("") }
     // Errors since the stream last became ready (any kind).
@@ -677,7 +678,7 @@ fun LuminaPlayerScreen(
                     if (backup != null) {
                         failoverTried.add(backup.streamId)
                         autoFailoverTarget = backup.streamId
-                        failoverNotice = "המקור לא עובד. עברתי אל ${Bidi.isolate(backup.name)}"
+                        playerNotice = "המקור לא עובד. עברתי אל ${Bidi.isolate(backup.name)}"
                         isReconnecting = false
                         isBuffering = true
                         errorText = null
@@ -963,6 +964,22 @@ fun LuminaPlayerScreen(
 
     BackHandler(onBack = ::handleBackAction)
 
+    val okPress = remember { DpadPressState() }
+
+    fun showControlsActive() {
+        hudFocusTarget = HudFocusTarget.PLAY_PAUSE
+        hudInteractive = true
+        showControls = true
+    }
+
+    fun recallPreviousChannel() {
+        if (previousChannel != null && previousChannel.streamId != request.itemKey) {
+            onSwitchPreviousChannel()
+        } else {
+            playerNotice = "אין עדיין ערוץ קודם לחזור אליו"
+        }
+    }
+
     val resizeMode = when (aspectRatioMode) {
         AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
         AspectRatioMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -976,6 +993,12 @@ fun LuminaPlayerScreen(
             .focusRequester(rootFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyUp && keyEvent.key.isOkKey()) {
+                    val startedHere = okPress.isDown
+                    if (isLocked || isDrawerOpen) okPress.reset()
+                    else okPress.handle(keyEvent, ::showControlsActive, ::recallPreviousChannel)
+                    return@onPreviewKeyEvent startedHere
+                }
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (isLocked) {
                     showUnlockButton = true
@@ -1004,26 +1027,35 @@ fun LuminaPlayerScreen(
                     }
                     return@onPreviewKeyEvent true
                 }
-                // A playback error is on screen and the controls are not: OK retries.
-                if (keyEvent.key.isOkKey() && errorText != null && !hudHoldsFocus && !isDrawerOpen) {
-                    retryPlayback()
-                    return@onPreviewKeyEvent true
-                }
-                // The "next episode" card is up and the controls are not: OK plays it now.
-                if (keyEvent.key.isOkKey() && showNextEpisodeCard && !hudHoldsFocus && !isDrawerOpen) {
-                    onPlayNextEpisode()
-                    return@onPreviewKeyEvent true
-                }
-                val action = resolvePlayerKey(
-                    keyEvent.key,
-                    PlayerKeyState(
-                        isTrueLive = isTrueLive,
-                        controlsVisible = hudHoldsFocus,
-                        drawerOpen = isDrawerOpen,
-                        hasPendingDigits = channelDigitBuffer.isNotEmpty(),
-                        isRtl = isRtl
-                    )
+                val keyState = PlayerKeyState(
+                    isTrueLive = isTrueLive,
+                    controlsVisible = hudHoldsFocus,
+                    drawerOpen = isDrawerOpen,
+                    hasPendingDigits = channelDigitBuffer.isNotEmpty(),
+                    isRtl = isRtl
                 )
+                if (keyEvent.key.isOkKey()) {
+                    val repeatCount = keyEvent.nativeKeyEvent.repeatCount
+                    if (repeatCount == 0) okPress.reset()
+                    when (resolveOkKey(repeatCount, keyState, errorText != null, showNextEpisodeCard)) {
+                        // A playback error is on screen and the controls are not: OK retries.
+                        OkRoute.RETRY -> {
+                            retryPlayback()
+                            return@onPreviewKeyEvent true
+                        }
+                        // The "next episode" card is up and the controls are not: OK plays it now.
+                        OkRoute.PLAY_NEXT_EPISODE -> {
+                            onPlayNextEpisode()
+                            return@onPreviewKeyEvent true
+                        }
+                        OkRoute.PRESS_OR_HOLD, OkRoute.HELD -> {
+                            okPress.handle(keyEvent, ::showControlsActive, ::recallPreviousChannel)
+                            return@onPreviewKeyEvent true
+                        }
+                        OkRoute.KEY_MAP -> Unit
+                    }
+                }
+                val action = resolvePlayerKey(keyEvent.key, keyState)
                 when (action) {
                     PlayerRemoteAction.PASS -> false
                     PlayerRemoteAction.ZAP_NEXT -> {
@@ -1039,9 +1071,7 @@ fun LuminaPlayerScreen(
                         true
                     }
                     PlayerRemoteAction.SHOW_CONTROLS -> {
-                        hudFocusTarget = HudFocusTarget.PLAY_PAUSE
-                        hudInteractive = true
-                        showControls = true
+                        showControlsActive()
                         true
                     }
                     PlayerRemoteAction.SEEK_BACK, PlayerRemoteAction.SEEK_FORWARD -> {
@@ -1281,15 +1311,15 @@ fun LuminaPlayerScreen(
             )
         }
 
-        // Automatic switch to a backup source: say so for a few seconds.
-        LaunchedEffect(failoverNotice) {
-            if (failoverNotice != null) {
+        // Short messages (automatic switch to a backup source, no previous channel): a few seconds.
+        LaunchedEffect(playerNotice) {
+            if (playerNotice != null) {
                 delay(5_000L)
-                failoverNotice = null
+                playerNotice = null
             }
         }
         AnimatedVisibility(
-            visible = failoverNotice != null && !isInPipMode,
+            visible = playerNotice != null && !isInPipMode,
             enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
             exit = fadeOut(tween(150)),
             modifier = Modifier
@@ -1303,7 +1333,7 @@ fun LuminaPlayerScreen(
                 border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.65f))
             ) {
                 Text(
-                    text = failoverNotice.orEmpty(),
+                    text = playerNotice.orEmpty(),
                     style = MaterialTheme.typography.labelLarge,
                     color = PlatinumText,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
@@ -2251,7 +2281,7 @@ fun LuminaPlayerScreen(
                                     )
                                 } else if (isTv) {
                                     Text(
-                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • אישור כאן ללוח שידורים מלא",
+                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • לחיצה ארוכה על אישור לערוץ הקודם • אישור כאן ללוח שידורים מלא",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateMutedText
                                     )
