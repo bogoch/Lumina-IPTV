@@ -19,7 +19,13 @@ object SeriesResume {
     }
 
     /** [episode] is always the one in the series as loaded now, so its link is the current one. */
-    data class Pick(val episode: SeriesEpisode, val season: Int, val kind: Kind) {
+    data class Pick(
+        val episode: SeriesEpisode,
+        val season: Int,
+        val kind: Kind,
+        /** The last episode watched, when nothing comes after it and nothing was skipped. */
+        val finaleId: String? = null
+    ) {
         val label: String
             get() {
                 val which = "עונה $season פרק ${episode.episodeNum}"
@@ -62,6 +68,29 @@ object SeriesResume {
         val next = sameKind.drop(sameKind.indexOf(current) + 1).firstOrNull { it.second.id !in watchedIds }
             ?: main.firstOrNull { it.second.id !in watchedIds }
         if (next != null) return pickOf(next, Kind.CONTINUE)
-        return pickOf(sameKind.getOrNull(sameKind.indexOf(current) + 1) ?: first, Kind.REWATCH)
+        val after = sameKind.getOrNull(sameKind.indexOf(current) + 1)
+        return pickOf(after ?: first, Kind.REWATCH).copy(finaleId = last.itemKey.takeIf { after == null })
+    }
+
+    /**
+     * [known] (see [ContinueWatching.episodeKey]) brought up to date with a series whose episodes
+     * were just loaded: its last watched episode is added when none follows, and taken out when one
+     * does (a new season). Episodes no longer in the history are dropped.
+     */
+    fun updateLastEpisodes(
+        known: Set<String>,
+        playlistId: String,
+        seasons: Map<Int, List<SeriesEpisode>>,
+        history: List<WatchProgress>
+    ): Set<String> {
+        val watchedIds = history.filter {
+            it.playlistId == playlistId && it.contentType == MediaContentType.EPISODE.name && ContinueWatching.isWatched(it)
+        }.map { it.itemKey }.toSet()
+        val pick = pick(playlistId, seasons, history, watchedIds) ?: return known
+        val ofSeries = seasons.values.flatten().map { ContinueWatching.episodeKey(playlistId, it.id) }.toSet()
+        val finale = pick.finaleId?.let { ContinueWatching.episodeKey(playlistId, it) }
+        if (finale == null) return known - ofSeries
+        val inHistory = history.map { ContinueWatching.episodeKey(it.playlistId, it.itemKey) }.toSet()
+        return known.filter { it in inHistory && it !in ofSeries }.toSet() + finale
     }
 }

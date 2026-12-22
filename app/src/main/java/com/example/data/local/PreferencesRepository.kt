@@ -413,6 +413,31 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /** Episodes known to have nothing after them (see ContinueWatching.episodeKey). Per device. */
+    val lastEpisodes: Flow<Set<String>> = context.luminaDataStore.data.map { prefs ->
+        prefs[stringSetPreferencesKey("last_episodes")] ?: emptySet()
+    }
+
+    suspend fun setLastEpisodes(keys: Set<String>) {
+        context.luminaDataStore.edit { it[stringSetPreferencesKey("last_episodes")] = keys }
+    }
+
+    /** See [RecentSearches]. Per device, not synced. */
+    val recentSearches: Flow<List<String>> = context.luminaDataStore.data.map { prefs ->
+        RecentSearches.decode(prefs[stringPreferencesKey("recent_searches")])
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val key = stringPreferencesKey("recent_searches")
+        context.luminaDataStore.edit {
+            it[key] = RecentSearches.encode(RecentSearches.add(RecentSearches.decode(it[key]), query))
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.luminaDataStore.edit { it.remove(stringPreferencesKey("recent_searches")) }
+    }
+
     suspend fun setSubtitleSize(size: SubtitleSizePref) {
         context.luminaDataStore.edit { it[keySubtitleSize] = size.name }
     }
@@ -491,6 +516,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMorningSummaryEnabled(enabled: Boolean) {
         context.luminaDataStore.edit { it[booleanPreferencesKey("morning_summary")] = enabled }
+    }
+
+    /** The day (days since 1970) the last morning summary was shown, so a day never gets two. */
+    suspend fun morningSummarySentDay(): Long? =
+        context.luminaDataStore.data.first()[longPreferencesKey("morning_summary_sent_day")]
+
+    suspend fun setMorningSummarySentDay(epochDay: Long) {
+        context.luminaDataStore.edit { it[longPreferencesKey("morning_summary_sent_day")] = epochDay }
     }
 
     /** The channels the morning summary looks at (favourites, then recent), saved by the app. */

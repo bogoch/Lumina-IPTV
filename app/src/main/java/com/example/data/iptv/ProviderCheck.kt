@@ -1,5 +1,7 @@
 package com.example.data.iptv
 
+import com.example.data.cloud.PlaylistProfile
+import com.example.data.cloud.PlaylistType
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import org.json.JSONException
@@ -25,7 +27,7 @@ internal fun XtreamAccountInfo.requireUsable(): XtreamAccountInfo {
     throw ProviderRefusedException(problem, this)
 }
 
-/** Result of trying a new Xtream login before saving it. Messages are for the viewer: never a link or a login. */
+/** Result of trying a new or changed Xtream login before saving it. Messages are for the viewer: never a link or a login. */
 sealed interface ProviderCheck {
     data object Ok : ProviderCheck
     data class Refused(val message: String) : ProviderCheck
@@ -54,6 +56,23 @@ sealed interface ProviderCheck {
                 Unverified(unverifiedText(e))
             }
         }
+
+        /**
+         * Is the login about to be saved new? Always for a new provider ([saved] is null); for a saved
+         * one only when its server, user name or password changed, not for a new name or guide link.
+         */
+        fun isNeeded(
+            saved: PlaylistProfile?,
+            type: PlaylistType,
+            serverUrl: String,
+            username: String,
+            password: String
+        ): Boolean = type == PlaylistType.XTREAM && (
+            saved == null || saved.playlistType != type ||
+                saved.serverUrl.trim() != serverUrl.trim() ||
+                saved.username.trim() != username.trim() ||
+                saved.password.trim() != password.trim()
+            )
 
         private fun unverifiedText(error: Exception): String {
             val causes = generateSequence<Throwable>(error) { it.cause }

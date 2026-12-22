@@ -467,7 +467,8 @@ fun DetailOverlayScreen(
     onToggleMovieWatchlist: (CachedVodEntity) -> Unit = {},
     onToggleSeriesWatchlist: (CachedSeriesEntity) -> Unit = {},
     onToggleMovieWatched: (CachedVodEntity) -> Unit = {},
-    onToggleEpisodeWatched: (CachedSeriesEntity, SeriesEpisode) -> Unit = { _, _ -> }
+    onToggleEpisodeWatched: (CachedSeriesEntity, SeriesEpisode) -> Unit = { _, _ -> },
+    onRetrySeries: (CachedSeriesEntity) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -506,11 +507,15 @@ fun DetailOverlayScreen(
                 }
             }
             is DetailOverlayState.Error -> {
+                val series = state.series
                 SimpleEmptyState(
-                    title = "שגיאה בטעינת הפרטים",
+                    title = if (series != null) "הסדרה לא נטענה" else "הפרטים לא נטענו",
                     description = state.message,
-                    actionLabel = "חזרה",
-                    onAction = onBack,
+                    actionLabel = if (series != null) "נסה שוב" else "חזרה",
+                    onAction = { if (series != null) onRetrySeries(series) else onBack() },
+                    secondaryLabel = "חזרה".takeIf { series != null },
+                    onSecondary = onBack,
+                    actionModifier = Modifier.testTag("detail_error_button"),
                     modifier = Modifier.align(Alignment.Center).focusRequester(mainButtonFocus)
                 )
             }

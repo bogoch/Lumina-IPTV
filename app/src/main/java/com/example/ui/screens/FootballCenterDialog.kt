@@ -62,7 +62,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +111,7 @@ import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.ObsidianSurfaceHighest
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.ui.components.luminaSwitchColors
 
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -167,7 +167,8 @@ fun FootballCenterDialog(
     var upcomingLoaded by remember { mutableStateOf<UpcomingDays?>(null) }
     val lookAhead = selectedTab == FootballHubOpening.TAB_MY_TEAMS && followedTeams.isNotEmpty() &&
         myTeamFixtures.isEmpty() && !(fixturesLoading && fixtures.isEmpty())
-    LaunchedEffect(lookAhead, followedLeagues) {
+    var upcomingRetry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(lookAhead, followedLeagues, upcomingRetry) {
         if (lookAhead) upcomingLoaded = loadUpcoming()
     }
     val upcoming = remember(upcomingLoaded, followedTeams) {
@@ -204,6 +205,15 @@ fun FootballCenterDialog(
     fun selectDay(day: Int) {
         initialFocus.userMoved = true
         onSelectDayOffset(day)
+    }
+    fun refresh() {
+        onRefreshFixtures()
+        val last = upcomingLoaded
+        if (last?.failed == true) {
+            // Shows "searching" again; matches that did load stay on screen meanwhile.
+            if (upcoming.isNullOrEmpty()) upcomingLoaded = null
+            upcomingRetry++
+        }
     }
     fun tabFocus(tab: Int): Modifier =
         if (focusFixtureId == null && tab == selectedTab) Modifier.focusRequester(initialFocus.requester) else Modifier
@@ -285,7 +295,7 @@ fun FootballCenterDialog(
                                     .phoneTouchTarget()
                                     .size(40.dp)
                                     .testTag("football_center_refresh")
-                                    .luminaInteractive(shape = CircleShape, onClick = onRefreshFixtures)
+                                    .luminaInteractive(shape = CircleShape, onClick = ::refresh)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     if (fixturesLoading) {
@@ -623,7 +633,7 @@ fun FootballCenterDialog(
                                         Switch(
                                             checked = antiSpoilerMode,
                                             onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
-                                            colors = SwitchDefaults.colors(
+                                            colors = luminaSwitchColors(
                                                 checkedThumbColor = PlatinumText,
                                                 checkedTrackColor = PitchGreen
                                             )
@@ -651,7 +661,7 @@ fun FootballCenterDialog(
                                         Switch(
                                             checked = preferIsraeliStreams,
                                             onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
-                                            colors = SwitchDefaults.colors(
+                                            colors = luminaSwitchColors(
                                                 checkedThumbColor = PlatinumText,
                                                 checkedTrackColor = ElectricSapphire
                                             )

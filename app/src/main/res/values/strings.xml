@@ -28,4 +28,7 @@
     <string name="search_hint">חפש ערוצים, סרטים או סדרות...</string>
     <string name="widget_next_match_name">המשחק הבא</string>
     <string name="widget_next_match_description">המשחק הבא של הקבוצות שבמעקב</string>
+    <string name="shortcut_last_channel">הערוץ האחרון</string>
+    <string name="shortcut_football">כדורגל</string>
+    <string name="shortcut_search">חיפוש</string>
 </resources>

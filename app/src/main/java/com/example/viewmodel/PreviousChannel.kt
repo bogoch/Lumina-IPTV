@@ -27,6 +27,11 @@ internal class PreviousChannel {
         closed = active?.takeIf { it.isLiveBroadcast }
     }
 
+    /** The split screen takes over from [active]. From a menu (null) the player closed before it still counts. */
+    fun onSplitScreen(active: PlaybackRequest?) {
+        if (active != null) onClose(active)
+    }
+
     /** Runs a switch to another source of the same channel: the source left behind is not "previous". */
     fun keepDuring(switch: () -> Unit) {
         val before = _channel.value

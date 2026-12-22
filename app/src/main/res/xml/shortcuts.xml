@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long press on the app's icon. The actions are read by ui/AppShortcuts.kt. A resource can't use
+     ${applicationId}; every build type has this same id (AppShortcutsTest checks it). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_last_channel"
+        android:shortcutId="last_channel"
+        android:shortcutShortLabel="@string/shortcut_last_channel">
+        <intent
+            android:action="com.example.action.SHORTCUT_LAST_CHANNEL"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.luminatv.xqpkzm" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_football"
+        android:shortcutId="football"
+        android:shortcutShortLabel="@string/shortcut_football">
+        <intent
+            android:action="com.example.action.SHORTCUT_FOOTBALL"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.luminatv.xqpkzm" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutId="search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.example.action.SHORTCUT_SEARCH"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.luminatv.xqpkzm" />
+    </shortcut>
+</shortcuts>
