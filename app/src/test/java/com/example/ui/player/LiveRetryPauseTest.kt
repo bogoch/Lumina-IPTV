@@ -78,6 +78,26 @@ class LiveRetryPauseTest {
     }
 
     @Test
+    fun aLoadingOrReconnectingStreamCanBePaused() {
+        player.playWhenReady = true
+        player.togglePlay(hasError = false) // idle: a retry is waiting its turn
+        assertFalse(player.playWhenReady)
+        player.togglePlay(hasError = false)
+        assertTrue(player.playWhenReady)
+        player.prepare()
+        assertEquals(Player.STATE_BUFFERING, player.playbackState)
+        player.togglePlay(hasError = false)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun withAnErrorOnScreenTheButtonAsksToPlay() {
+        player.playWhenReady = true
+        player.togglePlay(hasError = true)
+        assertTrue(player.playWhenReady)
+    }
+
+    @Test
     fun automaticFailoverKeepsAPauseButAChosenChannelPlays() {
         assertFalse(StreamErrorPolicy.playAfterLoad(isAutoFailover = true, wasPlaying = false))
         assertTrue(StreamErrorPolicy.playAfterLoad(isAutoFailover = true, wasPlaying = true))

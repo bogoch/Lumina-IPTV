@@ -1047,7 +1047,7 @@ fun LuminaPlayerScreen(
                         true
                     }
                     PlayerRemoteAction.TOGGLE_PLAY -> {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        exoPlayer.togglePlay(hasError = errorText != null)
                         showControls = true
                         true
                     }
@@ -1985,7 +1985,7 @@ fun LuminaPlayerScreen(
                                     unfocusedBorderColor = PlatinumText.copy(alpha = 0.45f),
                                     onClick = {
                                         interactionCounter++
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        exoPlayer.togglePlay(hasError = errorText != null)
                                     }
                                 )
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
