@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
@@ -1118,7 +1119,9 @@ fun ContinueWatchingCard(
     onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     removeMode: Boolean = false,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    /** [item] was finished: the card offers the episode after it, whose number isn't known here. */
+    isNext: Boolean = false
 ) {
     val isTv = LocalIsTvMode.current
     val width = if (isTv) 260.dp else 216.dp
@@ -1188,8 +1191,16 @@ fun ContinueWatchingCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (removeMode) Icons.Filled.Close else Icons.Filled.PlayArrow,
-                    contentDescription = if (removeMode) "הסר מהמשך צפייה: ${item.title}" else "המשך צפייה",
+                    imageVector = when {
+                        removeMode -> Icons.Filled.Close
+                        isNext -> Icons.Filled.SkipNext
+                        else -> Icons.Filled.PlayArrow
+                    },
+                    contentDescription = when {
+                        removeMode -> "הסר מהמשך צפייה: ${item.title}"
+                        isNext -> null // The text under the picture says it.
+                        else -> "המשך צפייה"
+                    },
                     tint = PlatinumText
                 )
             }
@@ -1213,7 +1224,7 @@ fun ContinueWatchingCard(
                 )
             }
 
-            if (!isLive && item.durationMs > 0L) {
+            if (!isLive && !isNext && item.durationMs > 0L) {
                 LuminaProgressBar(
                     progress = { item.progressFraction },
                     modifier = Modifier
@@ -1238,7 +1249,7 @@ fun ContinueWatchingCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = item.subtitle.ifBlank { if (isLive) "שידור חי" else "המשך צפייה" },
+                text = if (isNext) "הפרק הבא" else item.subtitle.ifBlank { if (isLive) "שידור חי" else "המשך צפייה" },
                 style = MaterialTheme.typography.bodySmall,
                 color = SlateMutedText,
                 maxLines = 1,

@@ -65,6 +65,7 @@ import com.example.data.local.HiddenChannelSet
 import com.example.data.local.LuminaDatabase
 import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.PreferencesRepository
+import com.example.ui.AppShortcutEvents
 import com.example.data.local.ScheduledReminderRecord
 import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
@@ -86,6 +87,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -923,7 +925,7 @@ class LuminaViewModel(
                 .filter {
                     it.playlistId == plId &&
                         it.contentType == MediaContentType.MOVIE.name &&
-                        it.progressFraction >= 0.88f
+                        it.progressFraction >= ContinueWatching.WATCHED_FRACTION
                 }
                 .map { it.itemKey }
                 .toSet()
@@ -936,11 +938,25 @@ class LuminaViewModel(
                 .filter {
                     it.playlistId == plId &&
                         it.contentType == MediaContentType.EPISODE.name &&
-                        (it.progressFraction >= 0.88f || ContinueWatching.isFinished(it))
+                        ContinueWatching.isWatched(it)
                 }
                 .map { it.itemKey }
                 .toSet()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    /** The series whose episodes were loaded last (its page, or its episode playing): provider id and seasons. */
+    private val loadedSeries = MutableStateFlow<Pair<String, Map<Int, List<SeriesEpisode>>>?>(null)
+
+    /** Episodes known to have none after them: Home doesn't offer a next one. Learned without extra requests. */
+    val lastEpisodes: StateFlow<Set<String>> =
+        combine(prefsRepo.lastEpisodes, loadedSeries, watchHistory) { known, loaded, history ->
+            if (loaded == null || history.isEmpty()) return@combine known
+            val updated = SeriesResume.updateLastEpisodes(known, loaded.first, loaded.second, history)
+            if (updated != known) prefsRepo.setLastEpisodes(updated)
+            updated
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
 
     // --- GLOBAL SEARCH (BIDIRECTIONAL HEBREW <-> ENGLISH FOR ISRAELI CHANNELS) ---
 
@@ -1168,7 +1184,7 @@ class LuminaViewModel(
                 if (!hasTriggeredAutoPlay && channels.isNotEmpty()) {
                     hasTriggeredAutoPlay = true
                     val autoPlayEnabled = prefsRepo.autoPlayLastChannel.first()
-                    if (autoPlayEnabled && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
+                    if (autoPlayEnabled && !openedByShortcut && AppShortcutEvents.pending.value == null && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
                         val targetChannel = ContinueWatching.autoPlayChannel(
                             channels = channels,
                             lastChannelId = prefsRepo.lastWatchedChannelId.first(),
@@ -1239,6 +1255,19 @@ class LuminaViewModel(
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    val recentSearches: StateFlow<List<String>> = prefsRepo.recentSearches
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /** A result was opened: its search is worth offering again. */
+    fun rememberSearch(query: String) {
+        safeScope.launch { prefsRepo.addRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        safeScope.launch { prefsRepo.clearRecentSearches() }
     }
 
     fun showStatus(message: String) {
@@ -2020,8 +2049,8 @@ class LuminaViewModel(
                     subtitle = "$seasonLabel — ${episode.title}",
                     posterUrl = episode.thumbnailUrl.ifBlank { series.posterUrl },
                     streamUrl = episode.streamUrl,
-                    positionMs = 2_700_000L,
-                    durationMs = 2_700_000L,
+                    positionMs = ContinueWatching.MARKED_EPISODE_MS,
+                    durationMs = ContinueWatching.MARKED_EPISODE_MS,
                     seriesId = series.seriesId,
                     seasonNumber = episode.seasonNum.toLong(),
                     episodeNumber = episode.episodeNum.toLong()
@@ -2450,7 +2479,9 @@ class LuminaViewModel(
         safeScope.launch {
             _detailOverlay.showLoaded(DetailOverlayState.Loading(series.name, series.uid)) {
                 try {
-                    DetailOverlayState.Series(series, catalogRepo.loadSeriesDetails(pl, series))
+                    val details = catalogRepo.loadSeriesDetails(pl, series)
+                    loadedSeries.value = pl.id to details.seasons
+                    DetailOverlayState.Series(series, details)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -2459,6 +2490,33 @@ class LuminaViewModel(
             }
         }
     }
+
+    /** "Next episode" on Home: the series page picks which one, from the episodes as they are now. */
+    fun openSeriesOf(progress: WatchProgress) {
+        safeScope.launch {
+            openSeriesDetails(withContext(Dispatchers.Default) {
+                seriesOf(progress.playlistId, progress.seriesId, progress.title, progress.posterUrl)
+            })
+        }
+    }
+
+    /** The series of an episode: from the catalog, else (hidden, not synced yet) from what is known about the episode. */
+    private fun seriesOf(playlistId: String, seriesId: String, title: String, posterUrl: String): CachedSeriesEntity =
+        rawSeriesList.value.firstOrNull { it.playlistId == playlistId && it.seriesId == seriesId }
+            ?: CachedSeriesEntity(
+                uid = "${playlistId}_series_$seriesId",
+                playlistId = playlistId,
+                seriesId = seriesId,
+                name = title,
+                categoryName = "",
+                posterUrl = posterUrl,
+                backdropUrl = "",
+                plot = "",
+                genre = "",
+                rating = "",
+                releaseDate = "",
+                directStreamUrl = ""
+            )
 
     fun dismissDetails() {
         _detailOverlay.value = DetailOverlayState.None
@@ -2796,24 +2854,11 @@ class LuminaViewModel(
         if (pl.playlistType != PlaylistType.XTREAM) return
         safeScope.launch {
             val next = withContext(Dispatchers.Default) {
-                val series = rawSeriesList.value.firstOrNull {
-                    it.playlistId == request.playlistId && it.seriesId == request.seriesId
-                } ?: CachedSeriesEntity(
-                    uid = "${request.playlistId}_series_${request.seriesId}",
-                    playlistId = request.playlistId,
-                    seriesId = request.seriesId,
-                    name = request.title,
-                    categoryName = "",
-                    posterUrl = request.posterUrl,
-                    backdropUrl = "",
-                    plot = "",
-                    genre = "",
-                    rating = "",
-                    releaseDate = "",
-                    directStreamUrl = ""
-                )
+                val series = seriesOf(request.playlistId, request.seriesId, request.title, request.posterUrl)
                 try {
-                    NextEpisode.afterId(series, request.itemKey, catalogRepo.loadSeriesDetails(pl, series).seasons)
+                    val seasons = catalogRepo.loadSeriesDetails(pl, series).seasons
+                    loadedSeries.value = pl.id to seasons
+                    NextEpisode.afterId(series, request.itemKey, seasons)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -2871,6 +2916,35 @@ class LuminaViewModel(
             null
         }
         return cached ?: progress.streamUrl
+    }
+
+    /** Opened from an icon shortcut: that is what the viewer wants to see, not auto-play. */
+    private var openedByShortcut = false
+
+    fun onShortcutOpened() {
+        openedByShortcut = true
+    }
+
+    /** The "last channel" icon shortcut. On a cold start it waits for the channels. */
+    fun playLastChannel() {
+        val before = _activePlayback.value
+        safeScope.launch {
+            val channels = withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }.orEmpty()
+            val lastId = prefsRepo.lastWatchedChannelId.first()
+            val lastPlaylistId = prefsRepo.lastWatchedPlaylistId.first()
+            val target = ContinueWatching.lastChannel(channels, lastId, lastPlaylistId, emptyList())
+                // Not watched on this device yet: the account's history, which may still be loading.
+                ?: withTimeoutOrNull(PROFILE_WAIT_MS) { watchHistory.first { it.isNotEmpty() } }
+                    ?.let { ContinueWatching.lastChannel(channels, lastId, lastPlaylistId, it) }
+            // Something else was started during the wait.
+            if (_activePlayback.value !== before || _multiViewChannels.value.isNotEmpty()) return@launch
+            when {
+                target != null -> playLiveChannel(target)
+                activePlaylist.value == null -> Unit // Home already asks to add a provider.
+                channels.isEmpty() -> _statusBanner.value = "רשימת הערוצים עוד לא נטענה. נסה שוב בעוד רגע."
+                else -> _statusBanner.value = "עוד לא צפית בערוץ, אז אין ערוץ אחרון לפתוח."
+            }
+        }
     }
 
     private fun startResumed(progress: WatchProgress) {
@@ -3092,7 +3166,18 @@ class LuminaViewModel(
 
     fun removeFromWatchHistory(item: WatchProgress) {
         safeScope.launch {
-            cloudRepo.deleteWatchHistoryItem(currentUserId, item.id)
+            // Each write shows in the history at once but returns only when the server answers, which
+            // offline is much later: both are started here, in this order, and not waited for.
+            // First this one, so "next episode" doesn't show up in place of the episode that goes away.
+            ContinueWatching.toCloseOnRemove(watchHistory.value, item, System.currentTimeMillis())?.let {
+                launch(start = CoroutineStart.UNDISPATCHED) { cloudRepo.upsertWatchProgress(currentUserId, it, it.id) }
+            }
+            // A finished episode stays in the history: it keeps its "watched" mark on the series page.
+            val isNextCard = MediaContentType.fromRaw(item.contentType) == MediaContentType.EPISODE &&
+                ContinueWatching.isWatched(item)
+            if (!isNextCard) {
+                launch(start = CoroutineStart.UNDISPATCHED) { cloudRepo.deleteWatchHistoryItem(currentUserId, item.id) }
+            }
             withContext(Dispatchers.IO) { watchNext.remove(item.itemKey) }
         }
     }

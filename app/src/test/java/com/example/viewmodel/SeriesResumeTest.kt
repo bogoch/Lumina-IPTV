@@ -105,4 +105,25 @@ class SeriesResumeTest {
         assertNull(pick(of = emptyMap()))
         assertNull(pick(of = mapOf(season(1))))
     }
+
+    private fun lastEpisodes(known: Set<String>, vararg history: WatchProgress, of: Map<Int, List<SeriesEpisode>> = seasons) =
+        SeriesResume.updateLastEpisodes(known, "p", of, history.toList())
+
+    private val all = seasons.values.flatten().map { it.id }.reversed().map(::done).toTypedArray()
+
+    @Test
+    fun theFinaleIsKnownToHaveNothingAfterIt_untilANewSeasonComes() {
+        val known = lastEpisodes(emptySet(), *all)
+        assertEquals(setOf("p::s3e4"), known)
+        assertEquals(emptySet<String>(), lastEpisodes(known, *all, of = seasons + season(4, 1)))
+    }
+
+    @Test
+    fun anEpisodeWithOneAfterItIsNotTheLast() {
+        assertEquals(emptySet<String>(), lastEpisodes(emptySet(), done("s1e1")))
+        // Watching it all again from the start.
+        assertEquals(emptySet<String>(), lastEpisodes(setOf("p::s3e4"), done("s1e1"), *all.filter { it.itemKey != "s1e1" }.toTypedArray()))
+        // What is known about other series stays, as long as they are in the history.
+        assertEquals(setOf("p::x9", "p::s3e4"), lastEpisodes(setOf("p::x9", "p::gone"), *all, done("x9")))
+    }
 }

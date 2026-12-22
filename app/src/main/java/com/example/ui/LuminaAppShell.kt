@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -225,6 +226,7 @@ fun LuminaAuthenticatedRoot(
     val activeMatchDetailsLoading by luminaViewModel.activeMatchDetailsLoading.collectAsStateWithLifecycle()
     val currentBackupChannels by luminaViewModel.currentBackupChannels.collectAsStateWithLifecycle()
     val watchedMovieKeys by luminaViewModel.watchedMovieKeys.collectAsStateWithLifecycle()
+    val lastEpisodes by luminaViewModel.lastEpisodes.collectAsStateWithLifecycle()
     val watchedEpisodeKeys by luminaViewModel.watchedEpisodeKeys.collectAsStateWithLifecycle()
     val playlists by luminaViewModel.playlists.collectAsStateWithLifecycle()
     val activePlaylist by luminaViewModel.activePlaylist.collectAsStateWithLifecycle()
@@ -273,6 +275,7 @@ fun LuminaAuthenticatedRoot(
     val detailOverlay by luminaViewModel.detailOverlay.collectAsStateWithLifecycle()
     val catchupDialogState by luminaViewModel.catchupDialogState.collectAsStateWithLifecycle()
     val searchQuery by luminaViewModel.searchQuery.collectAsStateWithLifecycle()
+    val recentSearches by luminaViewModel.recentSearches.collectAsStateWithLifecycle()
     val searchChannels by luminaViewModel.searchChannelResults.collectAsStateWithLifecycle()
     val searchEpg by luminaViewModel.searchEpgResults.collectAsStateWithLifecycle()
     val searchVod by luminaViewModel.searchVodResults.collectAsStateWithLifecycle()
@@ -544,6 +547,8 @@ fun LuminaAuthenticatedRoot(
                                         onOpenSeries = luminaViewModel::openSeriesDetails,
                                         onResumeProgress = luminaViewModel::resumeWatchProgress,
                                         onRemoveFromHistory = luminaViewModel::removeFromWatchHistory,
+                                        lastEpisodes = lastEpisodes,
+                                        onOpenNextEpisode = luminaViewModel::openSeriesOf,
                                         lastSyncError = lastSyncError,
                                         onRetrySync = { luminaViewModel.syncProvider() },
                                         restoreFocusToken = restoreFocusToken,
@@ -670,6 +675,9 @@ fun LuminaAuthenticatedRoot(
                                         scheduledReminderKeys = scheduledReminderKeys,
                                         findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
                                         onQueryChange = luminaViewModel::updateSearchQuery,
+                                        recentSearches = recentSearches,
+                                        onResultOpened = luminaViewModel::rememberSearch,
+                                        onClearRecentSearches = luminaViewModel::clearRecentSearches,
                                         onPlayChannel = { ch -> luminaViewModel.playLiveChannel(ch) },
                                         onToggleChannelFavorite = { ch ->
                                             luminaViewModel.toggleFavorite(
@@ -728,6 +736,8 @@ fun LuminaAuthenticatedRoot(
                                         hiddenChannelsCount = hiddenChannels.size,
                                         onOpenHiddenChannels = { showHiddenChannels = true },
                                         onSignOut = {
+                                            // Kept on the device, not per account.
+                                            luminaViewModel.clearRecentSearches()
                                             signOutGoogle(credentialManager, scope)
                                         },
                                         bufferProfile = bufferProfilePref,
@@ -977,6 +987,21 @@ fun LuminaAuthenticatedRoot(
                 val key = watchNextKey ?: return@LaunchedEffect
                 com.example.data.tv.WatchNextEvents.consume()
                 luminaViewModel.resumeHistoryItemByKey(key)
+            }
+            // Only the screen in front: an older one, still in picture-in-picture, must not take it.
+            val shortcut by AppShortcutEvents.pending.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+            LaunchedEffect(shortcut) {
+                val chosen = shortcut ?: return@LaunchedEffect
+                luminaViewModel.onShortcutOpened()
+                AppShortcutEvents.consume()
+                when (chosen) {
+                    AppShortcut.LAST_CHANNEL -> luminaViewModel.playLastChannel()
+                    AppShortcut.FOOTBALL -> {
+                        showFootballCenter = true
+                        luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true)
+                    }
+                    AppShortcut.SEARCH -> currentTab = LuminaTab.SEARCH
+                }
             }
             val reminderLaunchTarget by ReminderEvents.launchTarget.collectAsStateWithLifecycle()
             LaunchedEffect(reminderLaunchTarget) {
