@@ -1,10 +1,10 @@
 # State 2026-12-22
-## עכשיו (07:42)
+## עכשיו (10:12)
 רץ: ניווט בטלוויזיה ובאגים יומיומיים
-נכנסו: 41 · נכשלו: 0 · מחכים לך: 1
+נכנסו: 41 · נכשלו: 0 · מחכים לך: 2
 אחרון שנכנס: תכונות לנגן (PR 44)
 בריאות: טסטים pass · build pass
-הבא בתור: הסתרת ערוץ, ווידג'ט, הרעיון הנועז
+הבא בתור: הסתרת ערוץ, ניווט, הרעיון הנועז
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -32,3 +32,7 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - D9 · sonnet · review ship, lands with batch 13. F8 widget · sonnet→opus · logic fixes · build 222k, review 188k
 - P1-P9 · opus · building (wt-a, 13-everyday) · discovery: design 189k, bugs 286k
 - 07:42 PR 44 merged (F1, F3-F6, prev channel). M1 moonshot · opus · in review · build 347k. F7+S6 review 244k: S6 split to its own draft PR
+- 07:46 F8 widget draft PR opened, not verified (fix by opus 159k, re-review done). M1 in fix round (review 221k)
+- 07:57 USAGE LIMIT HIT in night-shift mode, about 43 tasks merged or in PRs, 4 builders cut off mid-work
+- 10:12 resumed as night-shift-lite, same settings. Token counts at the switch (night-shift part): M1 build 347k (then compacted, 105k), hide-channel build 292k, navigation build 340k, everyday build 351k; whatever they add from here counts as lite
+- lite coverage: none yet

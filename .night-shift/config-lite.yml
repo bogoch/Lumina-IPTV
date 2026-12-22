@@ -1,0 +1,24 @@
+# Same answers as config.yml (owner, 07:07): after the usage limit, night-shift-lite with the same settings.
+mode: main               # each verified change lands on main (through a PR: the ruleset requires build-apk)
+focus: [all]
+end_time: "14:00"
+timezone: Asia/Jerusalem
+notify: on-trouble
+wishes: ""
+max_tasks: 40
+verify: ["./gradlew :app:testDebugUnitTest", "./gradlew :app:compileDebugKotlin", "GitHub Actions: Build Lumina TV APK on the PR"]
+cannot_verify:
+  - "Running the APK on the TV or phone (no device here): the owner installs the PR's APK"
+  - "Firestore sync against the real project"
+  - "Real IPTV provider streams and EPG (credentials only on the device)"
+main_triggers: ["push to main builds the APK and publishes a GitHub Release that the app offers as an update"]
+never_touch:
+  - "applicationId com.aistudio.luminatv.xqpkzm and namespace com.example"
+  - "signingConfigs in app/build.gradle.kts, keystores, *.jks, *.keystore"
+  - "app/google-services.json, .env*, any secret"
+  - ".github/workflows/*"
+  - "firestore.rules (cannot be deployed anyway) and Firebase project / database name"
+  - "LuminaTV.apk asset name in releases"
+  - "PIN / parental lock, night audio boost (owner said no)"
+# Owner's request 07:07: run night-shift until the usage limit; after it resets, continue with night-shift-lite, same settings
+# (end 14:00 still stands). Report total tokens and tasks per mode.
