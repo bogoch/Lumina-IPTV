@@ -278,14 +278,14 @@ class AppScreensScreenshotTest {
         onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
     )
 
-    @Composable private fun Player(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+    @Composable private fun Player(isTv: Boolean, zapTo: CachedChannelEntity? = null) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val ch = channels[6]
         LuminaPlayerScreen(
             request = PlaybackRequest("p1", ch.streamId, MediaContentType.LIVE, ch.name, ch.categoryName, ch.logoUrl, "", epgChannelId = ch.epgChannelId),
             contextChannels = channels, allLiveChannels = channels, favoriteKeys = favKeys,
             aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
             nowNext = findNowNext.forChannel(ch), findNowNext = findNowNext, onChangeAspectRatio = {},
-            onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
+            onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, zapPreview = zapTo, onPlayNextEpisode = {},
             onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
             onSaveProgress = { _, _, _ -> }, onClose = {}
         )
@@ -343,6 +343,14 @@ class AppScreensScreenshotTest {
     fun player_tv() = capture("player_tv") { Player(true) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_zap_tv() = capture("player_zap_tv") { Player(true, zapTo = channels[5]) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_zap_no_guide_tv() = capture("player_zap_no_guide_tv") {
+        Player(true, zapTo = channels[5].copy(streamId = "none", epgChannelId = ""))
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun multiview_tv() = capture("multiview_tv") {
         CompositionLocalProvider(LocalIsTvMode provides true) {
             MultiViewPlayerScreen(channels = channels.subList(4, 8), allChannels = channels, onReplaceChannel = { _, _ -> },
@@ -371,4 +379,7 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
     fun player_phone_land() = capture("player_phone_land") { Player(false) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun player_zap_phone() = capture("player_zap_phone") { Player(false, zapTo = channels[5]) }
 }

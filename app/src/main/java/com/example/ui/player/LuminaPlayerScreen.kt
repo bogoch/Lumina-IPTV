@@ -112,6 +112,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -130,6 +131,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -174,6 +176,7 @@ import com.example.ui.components.LiveBadge
 import com.example.ui.components.LocalAutoPipSetter
 import com.example.ui.components.LocalIsInPipMode
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.forChannel
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.formatTimeRangeHm
 import com.example.ui.components.luminaInteractive
@@ -1264,36 +1267,18 @@ fun LuminaPlayerScreen(
 
         // Zapping: the channel being zapped to shows at once; it starts when the presses stop.
         if (zapPreview != null && !isInPipMode) {
-            Surface(
-                color = ObsidianSurface.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.7f)),
+            // One lookup in this channel's own programmes; nothing is fetched per press.
+            val zapNowNext = remember(zapPreview, findNowNext) { findNowNext.forChannel(zapPreview) }
+            ZapBanner(
+                channel = zapPreview,
+                nowNext = zapNowNext,
                 modifier = Modifier
                     .align(Alignment.TopStart)
+                    // Above the controls, which can still be on from the channel before.
+                    .zIndex(1f)
                     .safeDrawingPadding()
                     .padding(24.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (zapPreview.number > 0) {
-                        Text(
-                            text = zapPreview.number.toString(),
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = CinemaGold
-                        )
-                    }
-                    Text(
-                        text = zapPreview.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = PlatinumText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            )
         }
 
         // Automatic switch to a backup source: say so for a few seconds.
@@ -1799,7 +1784,9 @@ fun LuminaPlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.TopCenter),
+                        .align(Alignment.TopCenter)
+                        // The zap banner takes this place while zapping (keeps the buttons' focus).
+                        .graphicsLayer { alpha = if (zapPreview != null) 0f else 1f },
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(

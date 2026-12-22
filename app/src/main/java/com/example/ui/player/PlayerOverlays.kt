@@ -63,7 +63,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -75,6 +77,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.example.ui.components.forChannel
+import com.example.ui.components.formatTimeHm
+import com.example.ui.components.formatTimeLeftHe
+import com.example.ui.components.upNextLabel
 import com.example.data.cloud.MediaContentType
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LiveBadge
@@ -332,6 +337,114 @@ internal fun GestureHudOverlay(
         }
     }
 }
+
+/** The guide lines of the zap banner; an empty string is a line with nothing to say. */
+internal data class ZapBannerGuide(val now: String, val timeLeft: String, val progress: Float?, val next: String)
+
+internal fun zapBannerGuide(nowNext: EpgNowNext, nowMs: Long): ZapBannerGuide {
+    val current = nowNext.current?.takeIf { it.title.isNotBlank() }
+    val next = nowNext.next?.takeIf { it.title.isNotBlank() }
+    return ZapBannerGuide(
+        now = current?.title.orEmpty(),
+        timeLeft = current?.let { formatTimeLeftHe(it.endTimeMs, nowMs) }.orEmpty(),
+        progress = current?.let { nowNext.progressFraction(nowMs) },
+        next = next?.let { upNextLabel(isTv = true, formatTimeHm(it.startTimeMs), it.title) }.orEmpty()
+    )
+}
+
+/**
+ * The channel being zapped to: number, name, what is on now and next. Every line keeps its place
+ * when the guide has nothing for it, so the banner stays the same size from channel to channel.
+ */
+@Composable
+internal fun ZapBanner(
+    channel: CachedChannelEntity,
+    nowNext: EpgNowNext,
+    modifier: Modifier = Modifier
+) {
+    val guide = remember(channel, nowNext) { zapBannerGuide(nowNext, System.currentTimeMillis()) }
+    Surface(
+        color = ObsidianSurface.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(14.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.7f)),
+        modifier = modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .testTag("player_zap_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.zapLine(MaterialTheme.typography.headlineSmall),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (channel.number > 0) {
+                    Text(
+                        text = channel.number.toString(),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = CinemaGold
+                    )
+                }
+                Text(
+                    text = channel.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = PlatinumText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier.zapLine(MaterialTheme.typography.bodyMedium),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = guide.now,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PlatinumText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = guide.timeLeft,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateMutedText,
+                    maxLines = 1
+                )
+            }
+            if (guide.progress != null) {
+                LuminaProgressBar(
+                    progress = { guide.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = LiveCrimson,
+                    trackColor = ObsidianSurfaceElevated
+                )
+            } else {
+                Spacer(Modifier.height(3.dp))
+            }
+            Text(
+                text = guide.next,
+                style = MaterialTheme.typography.bodySmall,
+                color = SlateMutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.zapLine(MaterialTheme.typography.bodySmall)
+            )
+        }
+    }
+}
+
+/** One line of [style], the same height for Hebrew, Latin and empty text (their fonts differ by a pixel or two). */
+@Composable
+private fun Modifier.zapLine(style: TextStyle): Modifier =
+    height(with(LocalDensity.current) { style.lineHeight.toDp() } + 2.dp)
 
 private const val SEARCH_DEBOUNCE_MS = 200L
 
