@@ -485,14 +485,9 @@ class LuminaViewModel(
     /** Today's matches, for the home screen and the goal check, whatever day the hub is on. */
     val todayFootballFixtures: StateFlow<List<FootballFixture>> = footballDays.today
 
-    /** Every match the hub or the home screen may show. */
-    private val listedFixtures = combine(footballDays.shown, footballDays.today) { shown, today ->
-        (shown + today).distinctBy { it.eventId }
-    }.distinctUntilChanged()
-
     /** Keys of the set reminders. A match on screen counts also when it was set from another source. */
     val scheduledReminderKeys: StateFlow<Set<String>> =
-        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, listedFixtures) { keys, records, fixtures ->
+        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, footballDays.withBell) { keys, records, fixtures ->
             AutoReminders.keysWithMatchAliases(keys, records, fixtures)
         }
             .distinctUntilChanged()
@@ -897,7 +892,7 @@ class LuminaViewModel(
      * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(listedFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
+        combine(footballDays.listed, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
             if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
                 emptyMap()
             } else {
@@ -3237,6 +3232,7 @@ class LuminaViewModel(
         val ahead = upcomingDays.load(leagues) { offset ->
             footballApiClient.fetchScoreboardDay(leagues, offset, QuotaUse.CACHE_ONLY)
         }
+        footballDays.publishUpcoming(ahead.fixtures)
         // Today's are already held; fetching them again would restamp what goal alerts read.
         return ahead.copy(fixtures = footballDays.today.value + ahead.fixtures)
     }
