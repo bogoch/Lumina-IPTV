@@ -225,6 +225,7 @@ fun LuminaAuthenticatedRoot(
     val playlists by luminaViewModel.playlists.collectAsStateWithLifecycle()
     val activePlaylist by luminaViewModel.activePlaylist.collectAsStateWithLifecycle()
     val pinnedCategories by luminaViewModel.pinnedCategories.collectAsStateWithLifecycle()
+    val hiddenLiveChannels by luminaViewModel.hiddenLiveChannels.collectAsStateWithLifecycle()
     val hiddenChannels by luminaViewModel.hiddenChannels.collectAsStateWithLifecycle()
     val hiddenCategories by luminaViewModel.hiddenCategories.collectAsStateWithLifecycle()
     val allCatalogCategories by luminaViewModel.allCatalogCategories.collectAsStateWithLifecycle()
@@ -603,7 +604,9 @@ fun LuminaAuthenticatedRoot(
                                         scheduledRemindersCount = scheduledReminders.size,
                                         onOpenMyReminders = { showMyReminders = true },
                                         onToggleReminder = ::requestOrToggleMatchReminder,
-                                        hiddenChannelId = lastHiddenChannelId
+                                        hiddenChannelId = lastHiddenChannelId,
+                                        hiddenChannels = hiddenLiveChannels,
+                                        onOpenHiddenChannels = { showHiddenChannels = true }
                                     )
 
                                     LuminaTab.MOVIES -> MoviesScreen(
@@ -835,14 +838,10 @@ fun LuminaAuthenticatedRoot(
                     request = playback,
                     contextChannels = zapChannelList,
                     allLiveChannels = liveChannels,
+                    hiddenChannels = hiddenLiveChannels,
                     favoriteKeys = favoriteKeys,
                     aspectRatioMode = aspectRatioPref,
                     isFavorite = favoriteCompositeKey(favType, favKey) in favoriteKeys,
-                    nowNext = luminaViewModel.findNowNextForChannel(
-                        epgChannelId = playback.itemKey,
-                        epgMap = epgByChannel,
-                        fallbackKey = playback.epgChannelId
-                    ),
                     findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
                     onChangeAspectRatio = luminaViewModel::setAspectRatio,
                     onToggleFavorite = {

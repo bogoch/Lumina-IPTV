@@ -29,6 +29,7 @@ class HiddenChannelsTest {
     fun onlyTheHiddenChannelLeavesTheList() {
         val set = HiddenChannelSet("p1", listOf(HiddenChannel("2", "ב")))
         assertEquals(listOf("1", "3"), set.visible(all)!!.map { it.streamId })
+        assertEquals(listOf("2"), set.hiddenOf(all).map { it.streamId })
         assertSame("nothing hidden: no copy of 14k channels", all, HiddenChannelSet("p1").visible(all))
     }
 
@@ -39,6 +40,15 @@ class HiddenChannelsTest {
         assertFalse(set.hides(channel("2", "p2")))
         // Right after switching provider: wait for its own set instead of showing the wrong list.
         assertNull(set.visible(listOf(channel("2", "p2"))))
+    }
+
+    @Test
+    fun thePreviousChannelIsOfferedOnlyWhenShownAndOfThisProvider() {
+        val set = HiddenChannelSet("p1", listOf(HiddenChannel("2", "ב")))
+        assertTrue(set.shows(channel("1")))
+        assertFalse(set.shows(channel("2")))
+        assertFalse(set.shows(channel("1", "p2")))
+        assertFalse(HiddenChannelSet(null).shows(channel("1")))
     }
 
     @Test

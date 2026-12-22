@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import com.example.ui.components.LuminaProgressBar
+import com.example.ui.components.formatCount
 import com.example.ui.components.heCount
 import com.example.ui.theme.ElectricSapphireBright
 import androidx.activity.compose.BackHandler
@@ -288,7 +289,7 @@ fun EpgGridView(
             }
             item(key = "epg_filter_live_now") {
                 val liveLabel = if (liveChannelsFiltered.isNotEmpty()) {
-                    "שידורים ישירים · ${liveChannelsFiltered.size}"
+                    "שידורים ישירים · ${formatCount(liveChannelsFiltered.size)}"
                 } else {
                     "שידורים ישירים"
                 }
@@ -1014,7 +1015,7 @@ fun ChannelScheduleDialog(
                     }
                     if (liveOnlyList.isNotEmpty()) {
                         LuminaFilterPill(
-                            label = "ישירים · ${liveOnlyList.size}",
+                            label = "ישירים · ${formatCount(liveOnlyList.size)}",
                             liveDot = true,
                             selected = filterLiveOnly,
                             onClick = { filterLiveOnly = !filterLiveOnly },

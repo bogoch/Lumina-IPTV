@@ -21,6 +21,9 @@ data class HiddenChannelSet(val playlistId: String?, val channels: List<HiddenCh
     /** For a channel that may come from another provider, where the same id is another channel. */
     fun hides(channel: CachedChannelEntity): Boolean = channel.playlistId == playlistId && channel.streamId in ids
 
+    /** Whether [channel] is of this provider and not hidden. */
+    fun shows(channel: CachedChannelEntity): Boolean = channel.playlistId == playlistId && channel.streamId !in ids
+
     /**
      * [all] (one provider's channels) without the hidden ones, or null while this set is still the
      * previous provider's: the right one is on its way, and until then nothing should be shown.
@@ -31,4 +34,8 @@ data class HiddenChannelSet(val playlistId: String?, val channels: List<HiddenCh
         ids.isEmpty() -> all
         else -> all.filter { it.streamId !in ids }
     }
+
+    /** The hidden ones among [all] (one provider's channels). */
+    fun hiddenOf(all: List<CachedChannelEntity>): List<CachedChannelEntity> =
+        if (ids.isEmpty()) emptyList() else all.filter(::hides)
 }

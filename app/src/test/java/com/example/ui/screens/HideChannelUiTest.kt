@@ -12,6 +12,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -20,6 +23,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.data.cloud.MediaContentType
+import com.example.data.cloud.PlaylistProfile
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.HiddenChannel
 import com.example.ui.components.FocusAfterHide
@@ -28,8 +34,10 @@ import com.example.ui.components.neighbourId
 import com.example.ui.components.rememberFocusAfterHide
 import com.example.ui.providers.HiddenChannelsDialog
 import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.favoriteCompositeKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +49,10 @@ import org.robolectric.annotation.Config
 class HideChannelUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    /** A remote, not a finger: buttons take the focus only then. */
+    @Before
+    fun remoteMode() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
 
     private val channel = CachedChannelEntity("p1-1", "p1", "1", 1, "כאן 11", "ישראלי", "", "http://s/1", "")
 
@@ -107,6 +119,37 @@ class HideChannelUiTest {
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(hasTestTag("c") and isFocused()).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test
+    fun hidingTheLastFavouriteOnTvSaysSoAndFocusesTheButton() {
+        val other = channel.copy(uid = "p1-2", streamId = "2", name = "קשת 12")
+        var shown by mutableStateOf(listOf(channel, other))
+        var hidden by mutableStateOf(emptyList<CachedChannelEntity>())
+        var hiddenId by mutableStateOf<String?>(null)
+        var listOpened = 0
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTvMode provides true) {
+                LiveTvScreen(
+                    activePlaylist = PlaylistProfile(id = "p1", name = "ספק"), channels = shown, categories = listOf("ישראלי"),
+                    favoriteKeys = setOf(favoriteCompositeKey(MediaContentType.LIVE, "1")), epgMap = emptyMap(), isGridModePref = false,
+                    findNowNext = { EpgNowNext(null, null) }, onAddProvider = {}, onRefreshEpg = {}, onToggleGridMode = {},
+                    onOpenMultiView = {}, onOpenCategoryManager = {}, onPlayChannel = { _, _ -> }, onPlayCatchup = { _, _ -> },
+                    onOpenArchive = {}, onToggleFavorite = {},
+                    onOpenChannelQuickActions = { hiddenId = it.streamId; hidden = listOf(it); shown = shown - it },
+                    hiddenChannelId = hiddenId, hiddenChannels = hidden, onOpenHiddenChannels = { listOpened++ }
+                )
+            }
+        }
+        composeRule.onNodeWithText("מועדפים").performClick()
+        // The "menu" hides at once.
+        composeRule.onNodeWithText("כאן 11").performTouchInput { longClick() }
+        composeRule.onNodeWithText("כל הערוצים המועדפים מוסתרים").assertExists()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("ערוצים מוסתרים") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("ערוצים מוסתרים").performClick()
+        assertEquals(1, listOpened)
     }
 
     @Test
