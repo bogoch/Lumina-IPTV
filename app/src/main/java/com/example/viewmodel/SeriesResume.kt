@@ -14,7 +14,7 @@ object SeriesResume {
         /** The episode in progress, or the next one to watch. */
         CONTINUE,
 
-        /** Everything was watched: the first episode, from its beginning. */
+        /** Everything was watched: the episode after the last one (the first after the finale), from its beginning. */
         REWATCH
     }
 
@@ -34,7 +34,8 @@ object SeriesResume {
     /**
      * [history] is newest first. The last episode watched decides: still in progress, it goes on;
      * finished, the next one not watched yet comes, in the next season if needed. When there is none,
-     * an episode that was skipped, and then the first again. Specials (season 0) come up only when a
+     * an episode that was skipped. With everything watched it is a rewatch: the one after the last one
+     * watched, or the first again. Specials (season 0) come up only when a
      * special was the last one watched, or when the series has nothing else.
      */
     fun pick(
@@ -60,6 +61,7 @@ object SeriesResume {
         val sameKind = if (current in main) main else specials
         val next = sameKind.drop(sameKind.indexOf(current) + 1).firstOrNull { it.second.id !in watchedIds }
             ?: main.firstOrNull { it.second.id !in watchedIds }
-        return if (next != null) pickOf(next, Kind.CONTINUE) else pickOf(first, Kind.REWATCH)
+        if (next != null) return pickOf(next, Kind.CONTINUE)
+        return pickOf(sameKind.getOrNull(sameKind.indexOf(current) + 1) ?: first, Kind.REWATCH)
     }
 }

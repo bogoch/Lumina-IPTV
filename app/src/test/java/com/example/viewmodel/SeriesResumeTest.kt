@@ -69,6 +69,14 @@ class SeriesResumeTest {
     }
 
     @Test
+    fun rewatching_offersTheOneAfterTheLastWatched() {
+        val ids = seasons.values.flatten().map { it.id }
+        fun rewatched(last: String) = (listOf(last) + (ids - last)).map { done(it) }.toTypedArray()
+        assertEquals("מההתחלה: עונה 1 פרק 2", pick(*rewatched("s1e1"))!!.label)
+        assertEquals("מההתחלה: עונה 2 פרק 1", pick(*rewatched("s1e3"))!!.label)
+    }
+
+    @Test
     fun specials_neverComeFirst() {
         val withSpecials = mapOf(season(0, 1, 2)) + seasons
         assertEquals("נגן עונה 1 פרק 1", pick(of = withSpecials)!!.label)
