@@ -494,11 +494,12 @@ fun LuminaPlayerScreen(
             .build()
     }
 
-    // Each live channel keeps its own audio sync offset; a film or an episode starts at 0.
+    // Each live channel keeps its own audio sync offset. A film or a series starts at 0; the next
+    // episode of the same series keeps what was set.
     val audioDelayKey = AudioDelayMemory.key(
         request.playlistId, request.contentType, request.itemKey, request.isCatchup
     )
-    LaunchedEffect(audioDelayKey ?: request.itemKey) {
+    LaunchedEffect(audioDelayKey ?: request.seriesId.ifBlank { request.itemKey }) {
         audioDelayMs = audioDelayKey?.let { AudioDelayMemory.delayMs(context, it) } ?: 0
     }
 
