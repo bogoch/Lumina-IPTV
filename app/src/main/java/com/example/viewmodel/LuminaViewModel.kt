@@ -2975,7 +2975,8 @@ class LuminaViewModel(
         }
 
         footballDays.publish(dayOffset, list)
-        if (!silent) _footballLoading.value = false
+        // Another tab pressed meanwhile is still loading; its own load turns this off.
+        if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
         applyMatchChanges(day?.fresh.orEmpty())
         if (dayOffset == 0 || dayOffset == 1) scheduleFixtureAutoReminders(list)
     }

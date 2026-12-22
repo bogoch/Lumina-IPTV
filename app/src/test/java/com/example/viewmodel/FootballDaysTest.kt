@@ -13,6 +13,7 @@ class FootballDaysTest {
     )
 
     private val today = listOf(match("today"))
+    private val yesterday = listOf(match("yesterday"))
     private val tomorrow = listOf(match("tomorrow"))
 
     @Test
@@ -28,6 +29,30 @@ class FootballDaysTest {
         assertEquals(goal, days.today.value)
         assertEquals(1, days.selectedDay.value)
         assertEquals(tomorrow, days.shown.value)
+    }
+
+    @Test
+    fun aLateAnswerForAnotherDayIsNotShownUnderTheSelectedTab() {
+        val days = FootballDays()
+        days.publish(0, today)
+        days.select(1)
+        days.select(-1)
+        days.publish(-1, yesterday)
+        days.publish(1, tomorrow)
+        assertEquals(yesterday, days.shown.value)
+    }
+
+    @Test
+    fun switchingDaysNeverLeavesThePreviousDaysMatchesUnderTheNewTab() {
+        val days = FootballDays()
+        days.publish(0, today)
+        days.select(1)
+        assertEquals(emptyList<FootballFixture>(), days.shown.value)
+        days.publish(1, tomorrow)
+        days.select(1)
+        assertEquals(tomorrow, days.shown.value)
+        days.select(0)
+        assertEquals(today, days.shown.value)
     }
 
     @Test

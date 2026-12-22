@@ -20,13 +20,19 @@ internal class FootballDays {
     private val _today = MutableStateFlow<List<FootballFixture>>(emptyList())
     val today: StateFlow<List<FootballFixture>> = _today.asStateFlow()
 
+    /** Moves the tab. The previous day's matches leave at once: today's are known, others load. */
     fun select(dayOffset: Int) {
+        if (dayOffset == _selectedDay.value) return
         _selectedDay.value = dayOffset
+        _shown.value = if (dayOffset == 0) _today.value else emptyList()
     }
 
+    /**
+     * A finished load. The hub takes it only when its day is still the selected one: another tab
+     * may have been pressed meanwhile, and today is also loaded in the background.
+     */
     fun publish(dayOffset: Int, fixtures: List<FootballFixture>) {
         if (dayOffset == 0) _today.value = fixtures
-        // Today is also loaded in the background, while the hub may be on another day.
-        if (dayOffset != 0 || _selectedDay.value == 0) _shown.value = fixtures
+        if (dayOffset == _selectedDay.value) _shown.value = fixtures
     }
 }
