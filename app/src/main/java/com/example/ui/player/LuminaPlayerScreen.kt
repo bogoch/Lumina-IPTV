@@ -124,6 +124,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -305,6 +307,8 @@ fun LuminaPlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var showUnlockButton by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
+    // Playing, or will as soon as the stream is loaded (false = paused).
+    var playRequested by remember { mutableStateOf(true) }
 
     // Enable automatic Picture-in-Picture on phone when actively playing video (disabled in Audio-Only mode!)
     LaunchedEffect(isTv, isPlaying, isAudioOnlyMode) {
@@ -642,6 +646,7 @@ fun LuminaPlayerScreen(
             // Live pause: remember when the viewer paused live; on resume after a while, continue
             // from that moment through the provider's archive instead of jumping to live.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playRequested = playWhenReady
                 if (!latestCanTimeshift) return
                 val now = System.currentTimeMillis()
                 if (!playWhenReady) {
@@ -1256,8 +1261,8 @@ fun LuminaPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Buffering Indicator
-        if (isBuffering && errorText == null && !isReconnecting) {
+        // Buffering Indicator (with the controls up, the play/pause button shows it instead)
+        if (isBuffering && errorText == null && !isReconnecting && !isHudVisible) {
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
@@ -2029,12 +2034,22 @@ fun LuminaPlayerScreen(
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "השהה" else "נגן",
-                                tint = PlatinumText,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            if (playRequested && errorText == null && (isBuffering || isReconnecting)) {
+                                CircularProgressIndicator(
+                                    color = PlatinumText,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .semantics { contentDescription = "טוען" }
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPlaying) "השהה" else "נגן",
+                                    tint = PlatinumText,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
                         }
 
                         if (isTrueLive) {
