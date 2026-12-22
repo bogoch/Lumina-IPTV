@@ -492,7 +492,8 @@ fun DetailOverlayScreen(
                     vod = state.vod,
                     details = state.details,
                     savedProgress = watchHistory.firstOrNull {
-                        it.contentType == MediaContentType.MOVIE.name && it.itemKey == state.vod.streamId
+                        it.playlistId == state.vod.playlistId &&
+                            it.contentType == MediaContentType.MOVIE.name && it.itemKey == state.vod.streamId
                     },
                     isFav = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in favoriteKeys,
                     isInWatchlist = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in watchlistKeys,
@@ -897,7 +898,8 @@ private fun SeriesDetailContent(
         } else {
             items(episodes, key = { "ep_${it.id}" }) { ep ->
                 val epProgress = watchHistory.firstOrNull {
-                    it.contentType == MediaContentType.EPISODE.name && it.itemKey == ep.id
+                    it.playlistId == series.playlistId &&
+                        it.contentType == MediaContentType.EPISODE.name && it.itemKey == ep.id
                 }
                 val isEpWatched = ep.id in watchedEpisodeKeys
                 EpisodeCardRow(

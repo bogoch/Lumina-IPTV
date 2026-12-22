@@ -213,6 +213,7 @@ class LuminaViewModel(
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
         private const val CATALOG_WAIT_MS = 30_000L
+        private const val PROFILE_WAIT_MS = 5_000L
         private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
@@ -2590,6 +2591,53 @@ class LuminaViewModel(
     }
 
     fun resumeWatchProgress(progress: WatchProgress) {
+        if (MediaContentType.fromRaw(progress.contentType) == MediaContentType.LIVE) {
+            startResumed(progress)
+            return
+        }
+        val before = _activePlayback.value
+        safeScope.launch {
+            val current = progress.copy(streamUrl = currentStreamUrl(progress))
+            // Something else was started (or closed) during the lookup.
+            if (_activePlayback.value === before) startResumed(current)
+        }
+    }
+
+    /**
+     * The link of a movie or episode from the history. The saved one holds the provider address
+     * and login of the day it was watched, so it stops working when they change.
+     */
+    private suspend fun currentStreamUrl(progress: WatchProgress): String {
+        val fresh = try {
+            when (MediaContentType.fromRaw(progress.contentType)) {
+                MediaContentType.MOVIE -> catalogRepo.vodStreamUrl(progress.playlistId, progress.itemKey)
+                MediaContentType.EPISODE -> {
+                    // From a launcher card the app may have just started: wait for the profile.
+                    val pl = withTimeoutOrNull(PROFILE_WAIT_MS) { playlists.first { it.isNotEmpty() } }
+                        ?.firstOrNull { it.id == progress.playlistId }
+                    if (pl?.playlistType == PlaylistType.XTREAM) {
+                        XtreamClient.refreshEpisodeStreamUrl(
+                            savedUrl = progress.streamUrl,
+                            episodeId = progress.itemKey,
+                            serverUrl = pl.serverUrl,
+                            username = pl.username,
+                            password = pl.password
+                        )
+                    } else {
+                        null
+                    }
+                }
+                else -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        return fresh ?: progress.streamUrl
+    }
+
+    private fun startResumed(progress: WatchProgress) {
         val type = MediaContentType.fromRaw(progress.contentType)
         val matchedChannel = if (type == MediaContentType.LIVE) {
             liveChannels.value.firstOrNull { it.streamId == progress.itemKey }

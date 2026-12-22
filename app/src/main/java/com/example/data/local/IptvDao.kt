@@ -30,6 +30,9 @@ interface IptvDao {
     @Query("SELECT * FROM cached_vod WHERE playlistId = :playlistId ORDER BY addedTimestamp DESC, name ASC")
     fun observeVod(playlistId: String): Flow<List<CachedVodEntity>>
 
+    @Query("SELECT streamUrl FROM cached_vod WHERE playlistId = :playlistId AND streamId = :streamId LIMIT 1")
+    suspend fun vodStreamUrl(playlistId: String, streamId: String): String?
+
     @Query("SELECT DISTINCT categoryName FROM cached_vod WHERE playlistId = :playlistId ORDER BY categoryName ASC")
     fun observeVodCategories(playlistId: String): Flow<List<String>>
 
