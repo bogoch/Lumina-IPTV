@@ -2306,6 +2306,8 @@ class LuminaViewModel(
             val wasActive = activePlaylist.value?.id == playlist.id
             // Before the wait: if the app is closed meanwhile, the next start finishes the clean-up.
             prefsRepo.markProviderDeleted(playlist.id)
+            // The widget's channel names came from its guide. Before the next provider's names arrive.
+            if (wasActive) forgetWidgetChannels()
             // Offline the deletion waits in Firestore's queue and never answers: a few seconds are
             // enough to hear that it was refused, and then nothing is removed here either.
             val deletion = safeScope.async { cloudRepo.deletePlaylist(currentUserId, playlist.id) }
@@ -2316,8 +2318,6 @@ class LuminaViewModel(
                 return@launch
             }
             val reminders = providerCleanup.run(playlist.id, currentUserId, cloud, history)
-            // The widget's channel names came from its guide.
-            if (wasActive) forgetWidgetChannels()
             _shortEpgByPlaylist.update { it - playlist.id }
             _statusBanner.value = "הספק \"${playlist.name}\" נמחק." + when (reminders) {
                 0 -> ""
