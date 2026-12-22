@@ -78,6 +78,20 @@ class NextMatchWidget : AppWidgetProvider() {
             }
         }
 
+        /** The provider whose guide named the channels was deleted. */
+        suspend fun forgetChannels(context: Context) {
+            val app = context.applicationContext
+            if (!isForThisDevice(app)) return
+            publishLock.withLock {
+                withContext(Dispatchers.IO) {
+                    val old = NextMatchStore.read(app) ?: return@withContext
+                    if (old.matches.all { it.channel.isBlank() }) return@withContext
+                    NextMatchStore.write(app, old.copy(matches = old.matches.map { it.copy(channel = "") }))
+                    refresh(app)
+                }
+            }
+        }
+
         private fun refresh(context: Context) {
             val ids = ids(context)
             if (ids.isEmpty()) return

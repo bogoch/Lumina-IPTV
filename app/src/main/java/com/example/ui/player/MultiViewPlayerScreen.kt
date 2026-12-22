@@ -116,6 +116,7 @@ fun MultiViewPlayerScreen(
     onReplaceChannel: (Int, CachedChannelEntity) -> Unit,
     onChangeSlotCount: (Int) -> Unit = {},
     onPromoteToFullscreen: (CachedChannelEntity) -> Unit,
+    onSilenced: (Boolean) -> Unit = {},
     onClose: () -> Unit
 ) {
     if (channels.size < 2) {
@@ -215,6 +216,7 @@ fun MultiViewPlayerScreen(
     }
 
     PauseWhenBackgrounded(players = players, isLive = true)
+    ReportSilenced(players = players, onSilenced = onSilenced)
     // Media keys control the slot whose audio is on.
     PlayerMediaSession(player = players.getOrNull(activeAudioSlot), sessionId = "lumina_multiview")
 

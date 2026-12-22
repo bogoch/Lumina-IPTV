@@ -228,6 +228,7 @@ fun LuminaPlayerScreen(
     onZapChannel: (Int) -> Unit,
     zapPreview: CachedChannelEntity? = null,
     onPlayNextEpisode: () -> Unit,
+    onSilenced: (Boolean) -> Unit = {},
     onOpenMultiView: () -> Unit,
     supportsCatchup: Boolean = false,
     onOpenCatchupArchive: () -> Unit = {},
@@ -808,6 +809,7 @@ fun LuminaPlayerScreen(
         isLive = isTrueLive,
         keepPlayingInBackground = { isAudioOnlyMode }
     )
+    ReportSilenced(players = remember(exoPlayer) { listOf(exoPlayer) }, onSilenced = onSilenced)
 
     // Silent Auto-Reconnect loop for live stream hiccups
     LaunchedEffect(isReconnecting, reconnectAttempts, request.streamUrl) {

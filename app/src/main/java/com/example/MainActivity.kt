@@ -116,6 +116,8 @@ class MainActivity : ComponentActivity() {
                 intent, MatchReminderReceiver.launchToken(this), MatchReminderReceiver.EXTRA_LAUNCH_TOKEN
             )
         ) {
+            // Signed out: just the sign-in screen, like the icon shortcuts.
+            if (Firebase.auth.currentUser == null) com.example.widget.FootballLaunch.consume()
             intent?.action = Intent.ACTION_MAIN
             return
         }

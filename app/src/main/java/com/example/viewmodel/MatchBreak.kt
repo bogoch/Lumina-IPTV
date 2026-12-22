@@ -181,9 +181,10 @@ class MatchBreak {
 
     /**
      * Moves on with time. Returns the channel to switch to, once, when the countdown ends.
-     * [cardAllowed] is false while another card (a reminder) is on screen.
+     * [cardAllowed] is false while another card (a reminder) is on screen. [silenced] is true while
+     * a call holds the sound: a new stream would ask for it back, so the return waits.
      */
-    fun tick(nowMs: Long, cardAllowed: Boolean = true): BreakTarget? {
+    fun tick(nowMs: Long, cardAllowed: Boolean = true, silenced: Boolean = false): BreakTarget? {
         if (!foreground) return null
         when (phase) {
             Phase.IDLE -> Unit
@@ -193,13 +194,16 @@ class MatchBreak {
                 val since = dueSinceMs ?: (if (matchId == null) deadlineMs else minOf(deadlineMs, nowMs)).also { dueSinceMs = it }
                 when {
                     !hasLeft || nowMs - since > GIVE_UP_MS -> cancel()
-                    cardAllowed -> {
+                    cardAllowed && !silenced -> {
                         phase = Phase.RETURNING
                         deadlineMs = nowMs + RETURN_COUNTDOWN_MS
                     }
                 }
             }
-            Phase.RETURNING -> if (nowMs >= deadlineMs) return returnNow()
+            Phase.RETURNING -> when {
+                silenced -> deadlineMs = nowMs + RETURN_COUNTDOWN_MS
+                nowMs >= deadlineMs -> return returnNow()
+            }
         }
         return null
     }

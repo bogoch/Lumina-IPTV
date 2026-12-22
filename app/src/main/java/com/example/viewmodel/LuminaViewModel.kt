@@ -23,6 +23,7 @@ import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.widget.NextMatchDays
+import com.example.widget.FootballLaunch
 import com.example.widget.NextMatchStore
 import com.example.widget.NextMatchWidget
 import com.example.data.football.awayNameHe
@@ -225,6 +226,7 @@ class LuminaViewModel(
     private val widgetPlaced: () -> Boolean = { false },
     private val publishToWidget: suspend (List<FootballFixture>) -> Unit = {},
     private val widgetDaysLog: NextMatchDays.Log = NextMatchDays.Log.None,
+    private val forgetWidgetChannels: suspend () -> Unit = {},
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -284,7 +286,8 @@ class LuminaViewModel(
                 currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning,
                 widgetPlaced = { NextMatchWidget.isPlaced(appCtx) },
                 publishToWidget = { NextMatchWidget.publish(appCtx, it, emptyMap()) },
-                widgetDaysLog = NextMatchStore.daysLog(appCtx)
+                widgetDaysLog = NextMatchStore.daysLog(appCtx),
+                forgetWidgetChannels = { NextMatchWidget.forgetChannels(appCtx) }
             ) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
@@ -1246,7 +1249,7 @@ class LuminaViewModel(
                 if (!hasTriggeredAutoPlay && channels.isNotEmpty()) {
                     hasTriggeredAutoPlay = true
                     val autoPlayEnabled = prefsRepo.autoPlayLastChannel.first()
-                    if (autoPlayEnabled && !openedByShortcut && AppShortcutEvents.pending.value == null && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
+                    if (autoPlayEnabled && !openedByShortcut && AppShortcutEvents.pending.value == null && !FootballLaunch.requested.value && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
                         val targetChannel = ContinueWatching.autoPlayChannel(
                             channels = channels,
                             lastChannelId = prefsRepo.lastWatchedChannelId.first(),
@@ -2300,6 +2303,7 @@ class LuminaViewModel(
         safeScope.launch {
             val cloud = rawCloudFavorites.value
             val history = watchHistory.value
+            val wasActive = activePlaylist.value?.id == playlist.id
             // Before the wait: if the app is closed meanwhile, the next start finishes the clean-up.
             prefsRepo.markProviderDeleted(playlist.id)
             // Offline the deletion waits in Firestore's queue and never answers: a few seconds are
@@ -2312,6 +2316,8 @@ class LuminaViewModel(
                 return@launch
             }
             val reminders = providerCleanup.run(playlist.id, currentUserId, cloud, history)
+            // The widget's channel names came from its guide.
+            if (wasActive) forgetWidgetChannels()
             _shortEpgByPlaylist.update { it - playlist.id }
             _statusBanner.value = "הספק \"${playlist.name}\" נמחק." + when (reminders) {
                 0 -> ""
@@ -3223,9 +3229,9 @@ class LuminaViewModel(
     }
 
     /** Called a few times a second while a break runs and the app is on screen. */
-    fun tickBreak(otherCardShowing: Boolean) {
+    fun tickBreak(otherCardShowing: Boolean, silenced: Boolean = false) {
         val wasReturning = matchBreak.isReturning
-        val target = matchBreak.tick(SystemClock.elapsedRealtime(), cardAllowed = !otherCardShowing)
+        val target = matchBreak.tick(SystemClock.elapsedRealtime(), cardAllowed = !otherCardShowing, silenced = silenced)
         publishBreak()
         if (target != null) {
             returnToBreakChannel(target)
@@ -4147,6 +4153,8 @@ class LuminaViewModel(
         }
         previousChannel.keepDuring { playLiveChannel(channel, preserveContext = true) }
         zapAnchor = anchor
+        // The backup is where the break returns to now: up/down goes on from the same place in the list.
+        if (matchBreak.returnTarget?.streamId == channel.streamId) breakZapAnchor = anchor
         _matchBackupChannels.value = existingBackups
     }
 

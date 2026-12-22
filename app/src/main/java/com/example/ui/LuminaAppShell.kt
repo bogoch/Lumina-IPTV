@@ -299,6 +299,7 @@ fun LuminaAuthenticatedRoot(
     val breakReturning by remember { derivedStateOf { breakUi.value?.returning == true } }
     val halfTimeOffer by luminaViewModel.halfTimeOffer.collectAsStateWithLifecycle()
     var reminderCardShowing by remember { mutableStateOf(false) }
+    var isPlayerSilenced by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(breakActive, lifecycleOwner) {
         if (!breakActive) return@LaunchedEffect
@@ -307,7 +308,7 @@ fun LuminaAuthenticatedRoot(
             luminaViewModel.setBreakOnScreen(true)
             try {
                 while (true) {
-                    luminaViewModel.tickBreak(otherCardShowing = reminderCardShowing)
+                    luminaViewModel.tickBreak(otherCardShowing = reminderCardShowing, silenced = isPlayerSilenced)
                     kotlinx.coroutines.delay(250L)
                 }
             } finally {
@@ -901,6 +902,7 @@ fun LuminaAuthenticatedRoot(
                 }
                 LuminaPlayerScreen(
                     request = playback,
+                    onSilenced = { isPlayerSilenced = it },
                     contextChannels = zapChannelList,
                     allLiveChannels = liveChannels,
                     hiddenChannels = hiddenLiveChannels,
@@ -1007,6 +1009,7 @@ fun LuminaAuthenticatedRoot(
             if (multiViewChannels.size >= 2) {
                 MultiViewPlayerScreen(
                     channels = multiViewChannels,
+                    onSilenced = { isPlayerSilenced = it },
                     allChannels = liveChannels,
                     onReplaceChannel = luminaViewModel::setMultiViewSlot,
                     onChangeSlotCount = luminaViewModel::setMultiViewSlotCount,
@@ -1050,6 +1053,7 @@ fun LuminaAuthenticatedRoot(
             val openFootball by com.example.widget.FootballLaunch.requested.collectAsStateWithLifecycle()
             LaunchedEffect(openFootball) {
                 if (openFootball) {
+                    luminaViewModel.onShortcutOpened()
                     com.example.widget.FootballLaunch.consume()
                     showFootballCenter = true
                     luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true)

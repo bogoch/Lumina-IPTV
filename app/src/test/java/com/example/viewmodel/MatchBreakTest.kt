@@ -42,6 +42,19 @@ class MatchBreakTest {
     }
 
     @Test
+    fun aCallHoldsTheReturnUntilItEnds() {
+        val b = away()
+        assertNull(b.tick(3 * min, silenced = true))
+        assertFalse("no card during the call", b.isReturning)
+        assertNull(b.tick(4 * min))
+        assertTrue(b.isReturning)
+        // Another call in the middle of the countdown: it starts over when the call ends.
+        assertNull(b.tick(4 * min + 9 * sec, silenced = true))
+        assertNull(b.tick(4 * min + 19 * sec - 1))
+        assertEquals(sport5, b.tick(4 * min + 19 * sec))
+    }
+
+    @Test
     fun theChipCountsDown() {
         val b = away()
         assertEquals(BreakUi(sport5, match = null, returning = false, secondsLeft = 160, totalSeconds = 180, atHome = false), b.ui(20 * sec))

@@ -150,3 +150,23 @@ object PlayerPresence {
     fun opened() { open.update { it + 1 } }
     fun closed() { open.update { (it - 1).coerceAtLeast(0) } }
 }
+
+/** Tells whether a call or another app holds the sound of [players]; false once they are gone. */
+@Composable
+internal fun ReportSilenced(players: List<Player>, onSilenced: (Boolean) -> Unit) {
+    val latestOnSilenced by rememberUpdatedState(onSilenced)
+    DisposableEffect(players) {
+        fun report() = latestOnSilenced(
+            players.any { it.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE }
+        )
+        val listener = object : Player.Listener {
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = report()
+        }
+        players.forEach { it.addListener(listener) }
+        report()
+        onDispose {
+            players.forEach { it.removeListener(listener) }
+            latestOnSilenced(false)
+        }
+    }
+}
