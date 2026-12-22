@@ -446,8 +446,9 @@ fun HomeScreen(
                         text = headline,
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateMutedText,
-                        // A match keeps its teams and its score on a line each.
-                        maxLines = if (detail == null) 2 else 1,
+                        // The score has its own line below a match. A phone lets long team names wrap;
+                        // the TV card stays at one line so it does not grow inside the hero.
+                        maxLines = if (detail == null || !isTv) 2 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (detail != null) {

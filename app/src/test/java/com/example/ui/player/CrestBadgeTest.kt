@@ -36,6 +36,7 @@ class CrestBadgeTest {
     fun `one word names get two letters`() {
         assertEquals("יו", crestInitials("יובנטוס"))
         assertEquals("הב", crestInitials("הפועל באר שבע"))
+        assertEquals("צל", crestInitials("צ'לסי"))
         assertEquals("JUV", crestInitials("יובנטוס", "JUV"))
     }
 }

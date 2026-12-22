@@ -13,6 +13,8 @@ import com.example.ui.components.LocalIsTvMode
 import com.example.data.football.awayNameHe
 import com.example.data.football.homeNameHe
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.LiveTv
@@ -670,6 +672,8 @@ private fun FixtureMatchCard(
             .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onWatch)
             .background(ObsidianSurfaceElevated)
             .testTag("fixture_watch_${fixture.eventId}")
+            // Says what a tap does: the play cue that said it is not on every phone row.
+            .semantics { onClick(label = if (fixture.isLive) "צפה בשידור חי" else "מצא שידור למשחק", action = null) }
             .padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -881,18 +885,21 @@ private fun FixtureTeamLine(
             }
         }
         // Fixed-width score column so both scores line up under each other.
-        Text(
-            text = score,
-            style = NumberStyle,
-            fontSize = if (isTv) 18.sp else 16.sp,
-            fontWeight = FontWeight.Bold,
-            color = PlatinumText,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            softWrap = false,
-            // Min width keeps the column aligned; "10" at a large font may grow it instead of wrapping.
-            modifier = Modifier.widthIn(min = if (isTv) 28.dp else 24.dp)
-        )
+        // A hidden score leaves its width to the name on a phone.
+        if (isTv || score.isNotEmpty()) {
+            Text(
+                text = score,
+                style = NumberStyle,
+                fontSize = if (isTv) 18.sp else 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = PlatinumText,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                // Min width keeps the column aligned; "10" at a large font may grow it instead of wrapping.
+                modifier = Modifier.widthIn(min = if (isTv) 28.dp else 24.dp)
+            )
+        }
     }
 }
 

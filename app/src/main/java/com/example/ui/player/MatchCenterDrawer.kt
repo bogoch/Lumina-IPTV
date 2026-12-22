@@ -677,7 +677,7 @@ internal fun crestFill(club: Color): Color = club.copy(alpha = 0.28f)
 internal fun crestInitials(name: String, abbr: String = ""): String {
     if (abbr.isNotBlank()) return abbr
     val words = name.trim().split(' ').filter { it.isNotBlank() }
-    return if (words.size == 1) words[0].take(2) else words.take(2).joinToString("") { it.take(1) }
+    return if (words.size == 1) words[0].filter { it.isLetterOrDigit() }.take(2) else words.take(2).joinToString("") { it.take(1) }
 }
 
 @Composable
@@ -697,7 +697,8 @@ internal fun Crest(name: String, logoUrl: String, color: Color, size: Dp, abbr: 
                 modifier = Modifier.size(size * 0.74f)
             )
         } else {
-            val initials = crestInitials(name, abbr)
+            // A list badge is too small for a three-letter abbreviation.
+            val initials = crestInitials(name, if (size < 32.dp) "" else abbr)
             // Sized from the badge, not the font setting, so the letters always fit the circle.
             val textSize = with(LocalDensity.current) { (size * if (initials.length > 2) 0.34f else 0.45f).toSp() }
             Text(
