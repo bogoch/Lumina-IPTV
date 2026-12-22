@@ -38,7 +38,8 @@ class MatchReminderReceiver : BroadcastReceiver() {
         )
         // App on screen: show the in-app card too. Not when it is in the background (or this
         // alarm just started the process), or the card would pop up later on an unrelated open.
-        if (streamId.isNotBlank() && isAppOnScreen()) ReminderEvents.postDue(reminder)
+        val rangInApp = streamId.isNotBlank() && isAppOnScreen()
+        if (rangInApp) ReminderEvents.postDue(reminder)
 
         MatchReminderManager.ensureNotificationChannel(context)
 
@@ -47,7 +48,10 @@ class MatchReminderReceiver : BroadcastReceiver() {
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+            if (!granted) {
+                if (rangInApp) FiredReminders.mark(context, streamId, startTimeMs)
+                return
+            }
         }
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -83,6 +87,7 @@ class MatchReminderReceiver : BroadcastReceiver() {
         runCatching {
             NotificationManagerCompat.from(context).notify(notifId, notification)
         }
+        FiredReminders.mark(context, streamId, startTimeMs)
     }
 
     private fun isAppOnScreen(): Boolean {
@@ -130,9 +135,37 @@ class MatchReminderReceiver : BroadcastReceiver() {
     }
 }
 
+/**
+ * Reminders that already rang. Between the ring (5 minutes before the start) and the start itself
+ * the saved reminder is still in the future, so without this [MatchReminderManager.rescheduleAll]
+ * would ring it again every time the app opens.
+ */
+internal object FiredReminders {
+    private const val KEEP_MS = 24 * 3_600_000L
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences("reminder_fired", Context.MODE_PRIVATE)
+
+    fun keys(context: Context): Set<String> = prefs(context).getStringSet("keys", null).orEmpty().toSet()
+
+    /** Remembers the ring, and forgets reminders whose programme started over a day ago. */
+    @Synchronized
+    fun mark(context: Context, streamId: String, startTimeMs: Long, nowMs: Long = System.currentTimeMillis()) {
+        val kept = keys(context).filter { (it.substringAfterLast("::").toLongOrNull() ?: 0L) > nowMs - KEEP_MS }
+        val key = MatchReminderManager.reminderKey(streamId, startTimeMs)
+        prefs(context).edit().putStringSet("keys", (kept + key).toSet()).apply()
+    }
+
+    @Synchronized
+    fun clear(context: Context, key: String) {
+        val current = keys(context)
+        if (key in current) prefs(context).edit().putStringSet("keys", current - key).apply()
+    }
+}
+
 object MatchReminderManager {
     const val CHANNEL_ID = "lumina_match_reminders"
-    private const val LEAD_TIME_MS = 5 * 60_000L
+    internal const val LEAD_TIME_MS = 5 * 60_000L
 
     fun reminderKey(streamId: String, startTimeMs: Long): String = "${streamId}::${startTimeMs}"
 
@@ -173,6 +206,7 @@ object MatchReminderManager {
         ensureNotificationChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
         val key = reminderKey(streamId, startTimeMs)
+        FiredReminders.clear(context, key) // set (again): it may ring
         val requestCode = key.hashCode()
         val triggerAtMs = (startTimeMs - LEAD_TIME_MS).coerceAtLeast(nowMs + 5_000L)
 
@@ -203,14 +237,18 @@ object MatchReminderManager {
     /**
      * Re-creates the alarms of all saved reminders that haven't started yet. Called after boot,
      * after an app update and on app start (a force-stop also clears alarms). Scheduling is
-     * idempotent: the same reminder key maps to the same PendingIntent.
+     * idempotent: the same reminder key maps to the same PendingIntent. A reminder that already
+     * rang is skipped, unless the clock was set back since and its time is still ahead.
      */
     suspend fun rescheduleAll(context: Context): Int {
         val appContext = context.applicationContext
         val records = PreferencesRepository(appContext).scheduledReminderRecords.first()
         val now = System.currentTimeMillis()
+        val fired = FiredReminders.keys(appContext)
         var count = 0
         records.filter { it.startTimeMs > now }.forEach { record ->
+            val ringTimeReached = now >= record.startTimeMs - LEAD_TIME_MS - 60_000L
+            if (ringTimeReached && reminderKey(record.streamId, record.startTimeMs) in fired) return@forEach
             val ok = scheduleReminder(
                 context = appContext,
                 channelName = record.channelName,

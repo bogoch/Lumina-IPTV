@@ -5,6 +5,7 @@ import android.util.Xml
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,7 +20,8 @@ import java.util.zip.GZIPInputStream
 
 class XmltvEpgParser(
     private val okHttpClient: OkHttpClient = XtreamClient.defaultIptvOkHttpClient(),
-    private val budget: MemoryBudget = MemoryBudget.NORMAL
+    private val budget: MemoryBudget = MemoryBudget.NORMAL,
+    private val maxFeedBytes: Long = MAX_FEED_BYTES
 ) {
     companion object {
         fun isIsraeliEpgUrl(url: String): Boolean {
@@ -30,6 +32,10 @@ class XmltvEpgParser(
                 low.contains("epg-il") ||
                 low.contains("israel")
         }
+
+        /** Most bytes read from one feed after decompression. */
+        internal const val MAX_FEED_BYTES = 300L * 1024 * 1024
+        private const val EVENTS_PER_CANCEL_CHECK = 512
 
         private const val TAG = "LuminaEPG"
         private const val BROWSER_USER_AGENT =
@@ -74,9 +80,10 @@ class XmltvEpgParser(
             .header("Accept", "application/xml, text/xml, application/gzip, */*")
             .get()
             .build()
+        // Only the host goes to the log: a provider's guide link holds the user name and password.
         okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                Log.w(TAG, "EPG HTTP ${response.code} for $normalized")
+                Log.w(TAG, "EPG HTTP ${response.code} for ${request.url.host}")
                 throw IOException("לא ניתן לטעון מדריך שידורים (קוד ${response.code}).")
             }
             val rawStream = response.body?.byteStream() ?: return@withContext emptyList()
@@ -89,8 +96,8 @@ class XmltvEpgParser(
             // so checking `.endsWith(".gz")` would crash with ZipException on already-decompressed XML!
             val isGzip = (b1 == 0x1F && b2 == 0x8B)
             val stream: InputStream = if (isGzip) GZIPInputStream(buffered) else buffered
-            val parsed = stream.use { parseStream(playlistId, it, channels, assumeIsraeliFeed) }
-            Log.d(TAG, "Parsed ${parsed.size} EPG rows from $normalized (assumeIl=$assumeIsraeliFeed, gzip=$isGzip)")
+            val parsed = stream.use { parseStream(playlistId, it, channels, assumeIsraeliFeed) { ensureActive() } }
+            Log.d(TAG, "Parsed ${parsed.size} EPG rows from ${request.url.host} (assumeIl=$assumeIsraeliFeed, gzip=$isGzip)")
             parsed
         }
     }
@@ -110,7 +117,9 @@ class XmltvEpgParser(
         playlistId: String,
         inputStream: InputStream,
         channels: List<CachedChannelEntity>,
-        assumeIsraeliFeed: Boolean = false
+        assumeIsraeliFeed: Boolean = false,
+        /** Called every so often while parsing; throws to stop (a cancelled sync). */
+        checkActive: () -> Unit = {}
     ): List<CachedEpgEntity> {
         val now = System.currentTimeMillis()
         // For Israeli feeds (compact ~60 channels), keep a wide window (-26h..+52h on normal devices)
@@ -219,7 +228,9 @@ class XmltvEpgParser(
 
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(inputStream, null)
+        // XMLTV needs nothing from its DOCTYPE line: skip it without processing its declarations.
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+        parser.setInput(FeedLimitInputStream(inputStream, maxFeedBytes), null)
 
         data class RawParsedProgram(
             val startMs: Long,
@@ -247,7 +258,9 @@ class XmltvEpgParser(
         var currentDesc = ""
         var currentDescIsHebrew = false
 
+        var eventCount = 0
         while (eventType != XmlPullParser.END_DOCUMENT && parsedProgramCount < maxPrograms) {
+            if (eventCount++ % EVENTS_PER_CANCEL_CHECK == 0) checkActive()
             when (eventType) {
                 XmlPullParser.START_TAG -> {
                     when (parser.name) {

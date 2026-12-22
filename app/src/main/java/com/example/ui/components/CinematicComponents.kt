@@ -50,7 +50,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -68,7 +67,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -238,6 +236,7 @@ fun CategoryChipRow(
                     label = "מועדפים",
                     selected = favoritesSelected,
                     accentGold = true,
+                    icon = Icons.Filled.Favorite,
                     onClick = onSelectFavorites,
                     testTag = "category_chip_favorites"
                 )
@@ -302,10 +301,9 @@ fun LuminaFilterPill(
                     .background(if (selected && !accentGold) MaterialTheme.colorScheme.onPrimary else LiveCrimson)
             )
         }
-        val leading = icon ?: if (accentGold) Icons.Filled.Favorite else null
-        if (leading != null) {
+        if (icon != null) {
             Icon(
-                imageVector = leading,
+                imageVector = icon,
                 contentDescription = null,
                 tint = fg,
                 modifier = Modifier.size(14.dp)
@@ -342,11 +340,13 @@ fun HeroSpotlightBanner(
     val isTv = LocalIsTvMode.current
     // TV: short enough that the first content rows fit on a 540dp-high screen.
     val bannerHeight: Dp = if (isTv) 220.dp else 300.dp
+    // Phone, live: there is no artwork to show off, so the banner only takes what its text needs.
+    val compact = !isTv && isLive
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(bannerHeight)
+            .then(if (compact) Modifier.heightIn(min = 240.dp) else Modifier.height(bannerHeight))
             .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
             .background(ObsidianSurface)
     ) {
@@ -357,7 +357,7 @@ fun HeroSpotlightBanner(
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 error = defaultBackdrop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.matchParentSize()
             )
         } else {
             // Live channels only have a small logo: blowing it up to the whole banner gave a
@@ -366,14 +366,14 @@ fun HeroSpotlightBanner(
                 painter = defaultBackdrop,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.matchParentSize()
             )
         }
 
         // Cinematic directional & bottom gradient scrims
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.verticalGradient(
                         0.0f to ObsidianCanvas.copy(alpha = 0.25f),
@@ -384,7 +384,7 @@ fun HeroSpotlightBanner(
         )
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
                         0.0f to ObsidianCanvas.copy(alpha = 0.78f),
@@ -393,13 +393,13 @@ fun HeroSpotlightBanner(
                 )
         )
 
-        // Live: the channel logo at its real size in the empty top corner (TV with side cards: before the title).
-        if (isLive && backdropUrl.isNotBlank() && (!isTv || sideContent == null)) {
+        // TV, live: the channel logo at its real size in the empty top corner (with side cards: before the title).
+        if (isTv && isLive && backdropUrl.isNotBlank() && sideContent == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(if (isTv) 24.dp else 20.dp)
-                    .size(if (isTv) 96.dp else 88.dp)
+                    .padding(24.dp)
+                    .size(96.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
                     .padding(12.dp),
@@ -426,45 +426,78 @@ fun HeroSpotlightBanner(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(if (isTv) 8.dp else 10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isLive) {
-                        LiveBadge()
-                    }
-                    if (badgeText.isNotBlank()) {
-                        Surface(
-                            color = ObsidianSurfaceElevated.copy(alpha = 0.82f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder)
-                        ) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = PlatinumText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .widthIn(max = if (isTv) 320.dp else 240.dp)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                val badges: @Composable () -> Unit = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isLive) {
+                            LiveBadge()
+                        }
+                        if (badgeText.isNotBlank()) {
+                            Surface(
+                                color = ObsidianSurfaceElevated.copy(alpha = 0.82f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder)
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PlatinumText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .widthIn(max = if (isTv) 320.dp else 240.dp)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // TV with side cards: the logo can't go in the corner, so it sits before the name.
-                    if (isLive && isTv && sideContent != null && backdropUrl.isNotBlank()) {
+                val titleRow: @Composable () -> Unit = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // TV with side cards: the logo can't go in the corner, so it sits before the name.
+                        if (isLive && isTv && sideContent != null && backdropUrl.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
+                                    .padding(6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = backdropUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.displaySmall,
+                            color = PlatinumText,
+                            maxLines = if (isTv) 1 else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (compact && backdropUrl.isNotBlank()) {
+                    // Phone, live: the channel logo sits beside its name, not alone in a corner.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
-                                .padding(6.dp),
+                                .padding(8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             AsyncImage(
@@ -474,14 +507,14 @@ fun HeroSpotlightBanner(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            badges()
+                            titleRow()
+                        }
                     }
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = PlatinumText,
-                        maxLines = if (isTv) 1 else 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                } else {
+                    badges()
+                    titleRow()
                 }
 
                 if (subtitle.isNotBlank()) {
@@ -595,6 +628,12 @@ fun ((String) -> EpgNowNext).forChannel(channel: CachedChannelEntity): EpgNowNex
     return this(epgId)
 }
 
+/** A row's "up next": a phone has no room for a readable title, so it shows the time alone. */
+internal fun upNextLabel(isTv: Boolean, startTime: String, title: String): String {
+    val time = "הבא ${Bidi.ltr(startTime)}"
+    return if (isTv) "$time  ${Bidi.isolate(title)}" else time
+}
+
 /**
  * A channel in the live list: logo, number and name, what is on now with a progress bar and
  * time left, and what is on next. Schedule, archive and favourites live in the channel menu
@@ -687,8 +726,9 @@ fun ChannelCard(
                     color = SlateMutedText,
                     modifier = Modifier.widthIn(min = 22.dp)
                 )
-                // Name + markers get 60% of the row after the number, "next" at most 40%,
+                // TV: name + markers get 60% of the row after the number, "next" at most 40%,
                 // so neither the name nor the markers are squeezed out by the other.
+                // Phone: "next" is only a time, so the name gets everything it leaves.
                 Row(
                     modifier = Modifier.weight(3f),
                     verticalAlignment = Alignment.CenterVertically,
@@ -726,13 +766,13 @@ fun ChannelCard(
                 // Up next, on the far side of the first line to keep rows two lines tall.
                 if (nextProg != null && currentProg != null) {
                     Text(
-                        text = "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${Bidi.isolate(nextProg.title)}",
+                        text = upNextLabel(isTv, formatTimeHm(nextProg.startTimeMs), nextProg.title),
                         style = MaterialTheme.typography.labelSmall,
                         color = SlateMutedText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.weight(2f, fill = false)
+                        modifier = if (isTv) Modifier.weight(2f, fill = false) else Modifier
                     )
                 }
             }
@@ -761,17 +801,14 @@ fun ChannelCard(
                         )
                     }
                 }
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp)),
                     color = LiveCrimson,
-                    trackColor = ObsidianSurfaceHighest,
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
+                    trackColor = ObsidianSurfaceHighest
                 )
                 if (isTv && rowFocused && nowDescription.isNotEmpty()) {
                     Text(
@@ -1176,7 +1213,7 @@ fun ContinueWatchingCard(
             }
 
             if (!isLive && item.durationMs > 0L) {
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { item.progressFraction },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1253,7 +1290,7 @@ fun SyncProgressBanner(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { syncProgress.fraction.coerceIn(0.05f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()

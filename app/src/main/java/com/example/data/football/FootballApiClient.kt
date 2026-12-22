@@ -1,6 +1,7 @@
 package com.example.data.football
 
 import com.example.data.iptv.XtreamClient
+import com.example.data.net.stringLimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -60,7 +61,9 @@ data class FootballFixture(
     val homeColor: String = "",
     val awayColor: String = "",
     val homeAltColor: String = "",
-    val awayAltColor: String = ""
+    val awayAltColor: String = "",
+    /** Postponed or cancelled before it began. */
+    val calledOff: Boolean = false
 ) {
     val isLive: Boolean get() = statusState == MatchStatusState.IN
     val isFinished: Boolean get() = statusState == MatchStatusState.POST
@@ -340,14 +343,27 @@ class FootballApiClient(
         leagueSlugs: Set<String>,
         dayOffset: Int = 0,
         quota: QuotaUse = QuotaUse.CACHE_ONLY
-    ): List<FootballFixture> = withContext(Dispatchers.IO) {
+    ): List<FootballFixture> = fetchScoreboardDay(leagueSlugs, dayOffset, quota).fixtures
+
+    /**
+     * One day's matches. [fixtures] is what the screens show. [fresh] is only what this call read
+     * from a source just now (not from a cache), including postponed and cancelled matches.
+     */
+    data class ScoreboardDay(val fixtures: List<FootballFixture>, val fresh: List<FootballFixture>)
+
+    suspend fun fetchScoreboardDay(
+        leagueSlugs: Set<String>,
+        dayOffset: Int = 0,
+        quota: QuotaUse = QuotaUse.CACHE_ONLY
+    ): ScoreboardDay = withContext(Dispatchers.IO) {
+        val startedAtMs = System.currentTimeMillis()
         val targetSlugs = leagueSlugs.ifEmpty { FootballDirectory.defaultFollowedLeagueSlugs }
             .map { FootballDirectory.canonicalLeagueSlug(it) }
             .toSet()
         val targetDateMs = System.currentTimeMillis() + dayOffset * 24L * 3_600_000L
         val dateStr = synchronized(dateParamFormat) { dateParamFormat.format(Date(targetDateMs)) }
 
-        coroutineScope {
+        val all = coroutineScope {
             targetSlugs.map { slug ->
                 async {
                     runCatching { fetchLeagueScoreboard(slug, dateStr, quota) }
@@ -366,6 +382,13 @@ class FootballApiClient(
                     }.thenBy { it.kickoffMs }
                 )
         }
+        ScoreboardDay(
+            // ESPN's called-off matches stay on the list, the other sources' were never on it.
+            fixtures = all.filterNot {
+                it.calledOff && (it.eventId.startsWith(Highlightly.ID_PREFIX) || it.eventId.startsWith(TheSportsDb.ID_PREFIX))
+            },
+            fresh = all.filter { (dataAsOfMs(it.eventId) ?: 0L) >= startedAtMs }
+        )
     }
 
     private suspend fun fetchLeagueScoreboard(leagueSlug: String, dateStr: String, quota: QuotaUse): List<FootballFixture> {
@@ -401,9 +424,9 @@ class FootballApiClient(
         val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
         okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body?.stringLimited().orEmpty()
             if (body.isBlank()) return emptyList()
-            return TheSportsDb.parseEventsDay(body, leagueSlug, FootballDirectory.leagueNameHe(leagueSlug), tsdbLeagueId)
+            return TheSportsDb.parseEventsDay(body, leagueSlug, FootballDirectory.leagueNameHe(leagueSlug), tsdbLeagueId, includeCalledOff = true)
         }
     }
 
@@ -416,7 +439,7 @@ class FootballApiClient(
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body?.stringLimited().orEmpty()
             if (body.isBlank()) return emptyList()
             val root = JSONObject(body)
             val events = root.optJSONArray("events") ?: return emptyList()
@@ -451,7 +474,7 @@ class FootballApiClient(
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@withContext FootballMatchDetails(fixture)
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body?.stringLimited().orEmpty()
             if (body.isBlank()) return@withContext FootballMatchDetails(fixture)
             val root = JSONObject(body)
 
@@ -544,6 +567,10 @@ class FootballApiClient(
             "post" -> MatchStatusState.POST
             else -> MatchStatusState.PRE
         }
+        // ESPN reports these as "post", like a finished match.
+        val statusName = statusType?.optString("name").orEmpty().uppercase(Locale.ROOT)
+        val calledOff = statusState != MatchStatusState.IN &&
+            (statusName.contains("POSTPONED") || statusName.contains("CANCEL"))
         val shortDetail = statusType?.optString("shortDetail").orEmpty()
         val displayClock = statusObj?.optString("displayClock").orEmpty()
         val translatedDetail = translateStatusHe(statusState, shortDetail, displayClock)
@@ -586,7 +613,8 @@ class FootballApiClient(
             homeColor = homeTeamObj?.optString("color").orEmpty(),
             awayColor = awayTeamObj?.optString("color").orEmpty(),
             homeAltColor = homeTeamObj?.optString("alternateColor").orEmpty(),
-            awayAltColor = awayTeamObj?.optString("alternateColor").orEmpty()
+            awayAltColor = awayTeamObj?.optString("alternateColor").orEmpty(),
+            calledOff = calledOff
         )
     }
 

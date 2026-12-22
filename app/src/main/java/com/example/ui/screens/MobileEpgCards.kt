@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +41,7 @@ import com.example.data.iptv.MatchReminderManager
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.ui.components.LiveBadge
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.components.SimpleEmptyState
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.formatTimeRangeHm
@@ -333,15 +332,14 @@ internal fun MobileEpgCardsList(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        LinearProgressIndicator(
+                        LuminaProgressBar(
                             progress = { progress },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)
                                 .clip(RoundedCornerShape(2.dp)),
                             color = LiveCrimson,
-                            trackColor = ObsidianSurfaceElevated,
-                            strokeCap = StrokeCap.Round
+                            trackColor = ObsidianSurfaceElevated
                         )
                     }
                 } else {

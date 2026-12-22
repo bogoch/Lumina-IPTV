@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.theme.EaseDrawer
 import com.example.ui.theme.EaseOutStrong
 import androidx.compose.ui.unit.IntOffset
@@ -84,7 +85,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -1500,7 +1500,7 @@ fun LuminaPlayerScreen(
                             Icon(
                                 imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (isPlaying) "השהה" else "נגן",
-                                tint = PlatinumText,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(32.dp)
                             )
                         }
@@ -2063,7 +2063,7 @@ fun LuminaPlayerScreen(
                         ) {
                             if (playRequested && errorText == null && (isBuffering || isReconnecting)) {
                                 CircularProgressIndicator(
-                                    color = PlatinumText,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     strokeWidth = 3.dp,
                                     modifier = Modifier
                                         .size(36.dp)
@@ -2073,7 +2073,7 @@ fun LuminaPlayerScreen(
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                     contentDescription = if (isPlaying) "השהה" else "נגן",
-                                    tint = PlatinumText,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(36.dp)
                                 )
                             }
@@ -2314,7 +2314,7 @@ fun LuminaPlayerScreen(
                                     )
                                 }
                                 if (curProg != null) {
-                                    LinearProgressIndicator(
+                                    LuminaProgressBar(
                                         progress = { nowNext.progressFraction() },
                                         modifier = Modifier
                                             .fillMaxWidth()
