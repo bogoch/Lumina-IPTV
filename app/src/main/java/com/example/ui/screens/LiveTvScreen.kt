@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.components.heCount
 import com.example.ui.components.Bidi
 import androidx.compose.material.icons.filled.SwapVert
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,7 +62,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -583,15 +582,14 @@ private fun ChannelLogoGridCard(
         )
 
         if (curProg != null) {
-            LinearProgressIndicator(
+            LuminaProgressBar(
                 progress = { nowNext.progressFraction() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.dp)
                     .clip(RoundedCornerShape(2.dp)),
                 color = LiveCrimson,
-                trackColor = ObsidianSurfaceElevated,
-                strokeCap = StrokeCap.Round
+                trackColor = ObsidianSurfaceElevated
             )
         } else {
             Spacer(Modifier.height(3.dp))

@@ -59,6 +59,9 @@ object StreamErrorPolicy {
             .firstOrNull()
             ?.responseCode
 
+    /** A stream the viewer opened plays; a backup the player moved to by itself keeps a pause. */
+    fun playAfterLoad(isAutoFailover: Boolean, wasPlaying: Boolean): Boolean = !isAutoFailover || wasPlaying
+
     /** The first backup source not tried yet in this failover chain (list is already best-first). */
     fun pickFailover(backups: List<CachedChannelEntity>, tried: Set<String>): CachedChannelEntity? =
         backups.firstOrNull { it.streamId !in tried }

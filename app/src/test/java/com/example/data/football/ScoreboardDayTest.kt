@@ -27,6 +27,91 @@ class ScoreboardDayTest {
         {"id":"$id","date":"2026-12-22T20:00Z","competitions":[{"status":{"type":{"name":"$status","state":"$state"}},
          "competitors":[{"homeAway":"home","team":{"shortDisplayName":"H$id"}},{"homeAway":"away","team":{"shortDisplayName":"A$id"}}]}]}"""
 
+    /** ESPN on 22 and 23 December; matches of the 22nd are in [yesterday], of the 23rd in "today". */
+    private fun clientAt(
+        hour: Int, yesterday: String, asked: MutableList<String> = mutableListOf(), clock: () -> Long = { localTime(23, hour) }
+    ) = FootballApiClient(
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val day = chain.request().url.queryParameter("dates").orEmpty()
+            synchronized(asked) { asked += day }
+            val events = when (day) {
+                "20261222" -> yesterday
+                "20261223" -> espn("today", "STATUS_SCHEDULED", "pre")
+                else -> ""
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("{\"events\":[$events]}".toResponseBody("application/json".toMediaType())).build()
+        }.build(),
+        clock = clock
+    )
+
+    private fun localTime(day: Int, hour: Int, minute: Int = 30) =
+        java.util.Calendar.getInstance().apply { clear(); set(2026, java.util.Calendar.DECEMBER, day, hour, minute) }.timeInMillis
+
+    private fun espnAt(id: String, state: String, kickoffMs: Long): String {
+        val iso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", java.util.Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(kickoffMs))
+        return espn(id, "STATUS", state).replace("2026-12-22T20:00Z", iso)
+    }
+
+    @Test
+    fun matchStillPlayingAfterMidnightStaysInToday() = runBlocking {
+        val events = listOf(
+            espnAt("live", "in", localTime(22, 22)),
+            espnAt("over", "post", localTime(22, 20)),
+            espnAt("stuck", "in", localTime(22, 18))
+        ).joinToString(",")
+        assertEquals(listOf("live", "today"), clientAt(0, events).fetchToday(setOf("eng.1")).fixtures.map { it.eventId })
+    }
+
+    @Test
+    fun yesterdayIsNotAskedForDuringTheDay() = runBlocking {
+        val asked = mutableListOf<String>()
+        val day = clientAt(4, espnAt("live", "in", localTime(22, 22)), asked).fetchToday(setOf("eng.1"))
+        assertEquals(listOf("today"), day.fixtures.map { it.eventId })
+        assertEquals(listOf("20261223"), asked)
+    }
+
+    @Test
+    fun yesterdayIsAskedAgainSoonOnlyWhileAMatchIsStillPlaying() = runBlocking {
+        val leagues = setOf("eng.1")
+        fun MutableList<String>.yesterday() = count { it == "20261222" }
+
+        val quiet = mutableListOf<String>()
+        var now = localTime(23, 0)
+        val client = clientAt(0, espnAt("over", "post", localTime(22, 20)), quiet) { now }
+        repeat(2) { client.fetchToday(leagues) }
+        assertEquals(1, quiet.yesterday())
+        client.fetchToday(leagues, QuotaUse.USER)
+        assertEquals("the viewer always gets it", 2, quiet.yesterday())
+        client.fetchToday(setOf("esp.1"))
+        assertEquals("other leagues", 3, quiet.yesterday())
+        now += 5 * 60_000L
+        client.fetchToday(setOf("esp.1"))
+        assertEquals("never stops for good", 4, quiet.yesterday())
+
+        val live = mutableListOf<String>()
+        val busy = clientAt(0, espnAt("live", "in", localTime(22, 22)), live)
+        repeat(2) { busy.fetchToday(leagues) }
+        assertEquals(2, live.yesterday())
+    }
+
+    @Test
+    fun afterMidnightTheBackgroundCheckSpendsNoHighlightlyRequests() = runBlocking {
+        val hosts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val client = FootballApiClient(
+            OkHttpClient.Builder().addInterceptor { chain ->
+                hosts += chain.request().url.host
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body("{\"events\":[]}".toResponseBody("application/json".toMediaType())).build()
+            }.build(),
+            highlightlyKey = { "k" },
+            clock = { localTime(23, 0) }
+        )
+        client.fetchToday(setOf("isr.1"))
+        assertEquals(setOf("site.api.espn.com", "www.thesportsdb.com"), hosts.toSet())
+    }
+
     private fun List<FootballFixture>.off() = filter { it.calledOff }.map { it.eventId }
 
     @Test

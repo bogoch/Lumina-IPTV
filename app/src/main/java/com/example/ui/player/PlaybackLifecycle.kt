@@ -65,6 +65,24 @@ fun PauseWhenBackgrounded(
 }
 
 /**
+ * Loads a dropped live stream again at the live edge, not where it broke off. Leaves
+ * playWhenReady alone: a retry must not start sound behind the launcher after Home (coming back
+ * resumes it, see [PauseWhenBackgrounded]) or undo the viewer's pause.
+ */
+internal fun Player.rejoinLive() {
+    seekToDefaultPosition()
+    prepare()
+}
+
+/**
+ * Play/pause from the controls or the remote. Goes by what was asked for, not by whether a picture
+ * is moving, so a stream that is still loading or reconnecting can be paused too.
+ */
+internal fun Player.togglePlay(hasError: Boolean) {
+    if (playWhenReady && !hasError && playbackState != Player.STATE_ENDED) pause() else play()
+}
+
+/**
  * Publishes [player] as the app's media session while it is on screen, so the remote's
  * play/pause and media keys, the voice assistant ("pause"), Bluetooth headsets and the system
  * media controls reach the player.

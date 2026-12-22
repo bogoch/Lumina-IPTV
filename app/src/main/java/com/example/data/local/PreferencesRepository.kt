@@ -176,6 +176,7 @@ data class ScheduledReminderRecord(
 class PreferencesRepository(private val context: Context) {
     private val keyDisplayMode = stringPreferencesKey("display_mode")
     private val keyAspectRatio = stringPreferencesKey("aspect_ratio")
+    private val keyQuickZapFilter = stringPreferencesKey("quick_zap_filter")
     private val keyCleanChannelNames = booleanPreferencesKey("clean_channel_names")
     private val keyLiveGridMode = booleanPreferencesKey("live_grid_mode")
     private val keyAutoSyncInterval = stringPreferencesKey("auto_sync_interval")
@@ -216,6 +217,11 @@ class PreferencesRepository(private val context: Context) {
 
     val aspectRatio: Flow<AspectRatioMode> = context.luminaDataStore.data.map { prefs ->
         AspectRatioMode.fromRaw(prefs[keyAspectRatio])
+    }
+
+    /** The filter last picked in the player's channel drawer ("" = none yet). Per device, not synced. */
+    val quickZapFilter: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyQuickZapFilter] ?: ""
     }
 
     val cleanChannelNames: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
@@ -358,6 +364,10 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[keyAspectRatio] = mode.name }
     }
 
+    suspend fun setQuickZapFilter(filter: String) {
+        context.luminaDataStore.edit { it[keyQuickZapFilter] = filter }
+    }
+
     suspend fun setCleanChannelNames(enabled: Boolean) {
         context.luminaDataStore.edit { it[keyCleanChannelNames] = enabled }
     }
@@ -431,20 +441,37 @@ class PreferencesRepository(private val context: Context) {
     }
 
     /** Reminders this device set because another device shared them (cancelled with them). */
-    suspend fun syncedReminderKeys(): Set<String> =
-        context.luminaDataStore.data.first()[stringSetPreferencesKey("synced_reminder_keys")] ?: emptySet()
+    /** Per account: after switching accounts, the other account's reminders are not "missing" here. */
+    private fun syncedRemindersKey(userId: String) = stringSetPreferencesKey("synced_reminder_keys_$userId")
 
-    suspend fun addSyncedReminderKey(key: String) {
+    suspend fun syncedReminderKeys(userId: String): Set<String> =
+        context.luminaDataStore.data.first()[syncedRemindersKey(userId)] ?: emptySet()
+
+    suspend fun addSyncedReminderKey(userId: String, key: String) {
         context.luminaDataStore.edit { prefs ->
-            val k = stringSetPreferencesKey("synced_reminder_keys")
+            val k = syncedRemindersKey(userId)
             prefs[k] = (prefs[k] ?: emptySet()) + key
         }
     }
 
-    suspend fun removeSyncedReminderKey(key: String) {
+    suspend fun removeSyncedReminderKey(userId: String, key: String) {
         context.luminaDataStore.edit { prefs ->
-            val k = stringSetPreferencesKey("synced_reminder_keys")
+            val k = syncedRemindersKey(userId)
             prefs[k] = (prefs[k] ?: emptySet()) - key
+        }
+    }
+
+    /**
+     * Older versions kept one list for all accounts, with keys whose upload may have failed. Only
+     * those really in this account's cloud ([cloudKeys]) are taken over.
+     */
+    suspend fun adoptOldSyncedReminderKeys(userId: String, cloudKeys: Set<String>) {
+        val oldKey = stringSetPreferencesKey("synced_reminder_keys")
+        if (context.luminaDataStore.data.first()[oldKey] == null) return
+        context.luminaDataStore.edit { prefs ->
+            val k = syncedRemindersKey(userId)
+            prefs[k] = (prefs[k] ?: emptySet()) + prefs[oldKey].orEmpty().intersect(cloudKeys)
+            prefs.remove(oldKey)
         }
     }
 

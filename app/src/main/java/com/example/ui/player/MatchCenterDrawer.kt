@@ -81,6 +81,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -667,13 +668,25 @@ private fun TeamBadgeColumn(name: String, logoUrl: String, color: Color, modifie
     }
 }
 
+/** Initials on a badge without a crest image: a light tint of the club colour, readable on [crestFill]. */
+internal fun crestTextColor(club: Color): Color = lerp(club, Color.White, 0.65f)
+
+internal fun crestFill(club: Color): Color = club.copy(alpha = 0.28f)
+
+/** The provider's abbreviation, else the first letters of two words, or two letters of a single word. */
+internal fun crestInitials(name: String, abbr: String = ""): String {
+    if (abbr.isNotBlank()) return abbr
+    val words = name.trim().split(' ').filter { it.isNotBlank() }
+    return if (words.size == 1) words[0].filter { it.isLetterOrDigit() }.take(2) else words.take(2).joinToString("") { it.take(1) }
+}
+
 @Composable
 internal fun Crest(name: String, logoUrl: String, color: Color, size: Dp, abbr: String = "") {
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (logoUrl.isBlank()) color.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f)),
+            .background(if (logoUrl.isBlank()) crestFill(color) else Color.White.copy(alpha = 0.06f)),
         contentAlignment = Alignment.Center
     ) {
         if (logoUrl.isNotBlank()) {
@@ -684,11 +697,19 @@ internal fun Crest(name: String, logoUrl: String, color: Color, size: Dp, abbr: 
                 modifier = Modifier.size(size * 0.74f)
             )
         } else {
+            // A list badge is too small for a three-letter abbreviation.
+            val initials = crestInitials(name, if (size < 32.dp) "" else abbr)
+            // Sized from the badge, not the font setting, so the letters always fit the circle.
+            val textSize = with(LocalDensity.current) { (size * if (initials.length > 2) 0.34f else 0.45f).toSp() }
             Text(
-                text = abbr.ifBlank { name.trim().split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) } },
+                text = initials,
                 style = MaterialTheme.typography.titleMedium,
-                color = color,
-                fontWeight = FontWeight.Bold
+                fontSize = textSize,
+                lineHeight = textSize,
+                color = crestTextColor(color),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

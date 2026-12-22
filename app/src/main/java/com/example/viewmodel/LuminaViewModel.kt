@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.diagnostics.CrashLog
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.FavoriteItem
+import com.example.data.cloud.FavoritesSnapshot
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.PlaylistType
@@ -27,6 +28,7 @@ import com.example.data.football.HighlightlyUsage
 import com.example.data.cloud.HighlightlyKeySync
 import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
+import com.example.data.football.ReminderFixture
 import com.example.data.local.StreamQualityMemory
 import com.example.data.iptv.ReminderEvents
 import com.example.data.iptv.SyncErrorText
@@ -215,6 +217,8 @@ class LuminaViewModel(
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
         private const val CATALOG_WAIT_MS = 30_000L
+        private const val GUIDE_WAIT_MS = 5_000L
+        private const val REMINDER_FIXTURE_WAIT_MS = 8_000L
         private const val PROFILE_WAIT_MS = 5_000L
         private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
@@ -280,6 +284,8 @@ class LuminaViewModel(
     /** By playlist id, then stream id: two providers can use the same stream id for different channels. */
     private val _shortEpgByPlaylist = MutableStateFlow<Map<String, Map<String, List<CachedEpgEntity>>>>(emptyMap())
     private val _zapContextChannels = MutableStateFlow<List<CachedChannelEntity>?>(null)
+    /** Set while a backup source plays in place of the chosen channel; see [ZapNavigator.next]. */
+    private var zapAnchor: ZapAnchor? = null
     private val _previousLiveChannel = MutableStateFlow<CachedChannelEntity?>(null)
     val previousLiveChannel: StateFlow<CachedChannelEntity?> = _previousLiveChannel.asStateFlow()
     private val _multiViewChannels = MutableStateFlow<List<CachedChannelEntity>>(emptyList())
@@ -298,6 +304,9 @@ class LuminaViewModel(
 
     val aspectRatioPref: StateFlow<AspectRatioMode> = prefsRepo.aspectRatio
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AspectRatioMode.FIT)
+
+    val quickZapFilterPref: StateFlow<String> = prefsRepo.quickZapFilter
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), "")
 
     val cleanChannelNamesPref: StateFlow<Boolean> = prefsRepo.cleanChannelNames
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
@@ -450,15 +459,23 @@ class LuminaViewModel(
     val preferIsraeliStreamsPref: StateFlow<Boolean> = prefsRepo.preferIsraeliStreams
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
 
-    private val _footballDayOffset = MutableStateFlow(0)
-    val footballDayOffset: StateFlow<Int> = _footballDayOffset.asStateFlow()
+    private val footballDays = FootballDays()
 
-    private val _footballFixtures = MutableStateFlow<List<FootballFixture>>(emptyList())
-    val footballFixtures: StateFlow<List<FootballFixture>> = _footballFixtures.asStateFlow()
+    /** The football hub's day tab and that day's matches. */
+    val footballDayOffset: StateFlow<Int> = footballDays.selectedDay
+    val footballFixtures: StateFlow<List<FootballFixture>> = footballDays.shown
+
+    /** Today's matches, for the home screen and the goal check, whatever day the hub is on. */
+    val todayFootballFixtures: StateFlow<List<FootballFixture>> = footballDays.today
+
+    /** Every match the hub or the home screen may show. */
+    private val listedFixtures = combine(footballDays.shown, footballDays.today) { shown, today ->
+        (shown + today).distinctBy { it.eventId }
+    }.distinctUntilChanged()
 
     /** Keys of the set reminders. A match on screen counts also when it was set from another source. */
     val scheduledReminderKeys: StateFlow<Set<String>> =
-        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, _footballFixtures) { keys, records, fixtures ->
+        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, listedFixtures) { keys, records, fixtures ->
             AutoReminders.keysWithMatchAliases(keys, records, fixtures)
         }
             .distinctUntilChanged()
@@ -530,8 +547,12 @@ class LuminaViewModel(
             cloudOrder.ifEmpty { localOrder }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawCloudFavorites: StateFlow<List<FavoriteItem>> = cloudRepo.observeFavorites(currentUserId)
+    private val cloudFavorites: StateFlow<FavoritesSnapshot> = cloudRepo.observeFavorites(currentUserId)
         .retryCloudListener("favorites") { root -> Log.w(TAG, "Failed to observe favorites", root) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), FavoritesSnapshot())
+
+    private val rawCloudFavorites: StateFlow<List<FavoriteItem>> = cloudFavorites
+        .map { it.items }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val favorites: StateFlow<List<FavoriteItem>> = rawCloudFavorites
@@ -810,7 +831,7 @@ class LuminaViewModel(
      * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(_footballFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
+        combine(listedFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
             if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
                 emptyMap()
             } else {
@@ -991,7 +1012,18 @@ class LuminaViewModel(
         // Stagger football fixtures load so cold launch stays instantaneous and responsive
         safeScope.launch {
             delay(1200L)
-            refreshFootballFixtures(0)
+            loadFootballDay(0, silent = true)
+            // Open past midnight: yesterday's lists leave, and the new day's are loaded.
+            // The network may not be back yet (a TV waking up), so an empty answer is asked again.
+            var retries = 0
+            while (isActive) {
+                delay(60_000L)
+                if (footballDays.dropOld()) retries = 5 else if (todayFootballFixtures.value.isNotEmpty()) retries = 0
+                if (retries > 0) {
+                    retries--
+                    refreshFootballFixtures()
+                }
+            }
         }
 
         // Staggered background EPG enrichment (public Israeli XMLTV + capped Short-EPG)
@@ -1145,8 +1177,8 @@ class LuminaViewModel(
                 if (req != null && req.contentType == MediaContentType.LIVE && !req.isCatchup) {
                     while (_activePlayback.value?.streamUrl == req.streamUrl) {
                         delay(GOAL_POLL_INTERVAL_MS)
-                        if (!antiSpoilerModePref.value && _footballDayOffset.value == 0) {
-                            refreshFootballFixtures(0, silent = true)
+                        if (!antiSpoilerModePref.value) {
+                            safeScope.launch { loadFootballDay(0, silent = true) }
                         }
                     }
                 }
@@ -1172,6 +1204,10 @@ class LuminaViewModel(
 
     fun setDisplayMode(mode: DisplayModePreference) {
         safeScope.launch { prefsRepo.setDisplayMode(mode) }
+    }
+
+    fun setQuickZapFilter(filter: String) {
+        safeScope.launch { prefsRepo.setQuickZapFilter(filter) }
     }
 
     fun setAspectRatio(mode: AspectRatioMode) {
@@ -1445,20 +1481,25 @@ class LuminaViewModel(
 
     /** A reminder set by hand is shared, so the other devices (TV and phone) ring too. */
     private suspend fun publishReminder(streamId: String, channelName: String, title: String, startMs: Long) {
+        val key = MatchReminderManager.reminderKey(streamId, startMs)
+        // Not known to be in the cloud until the write below succeeds: a mark left from before would
+        // make the sync take the missing entry for "cancelled on another device".
+        prefsRepo.removeSyncedReminderKey(currentUserId, key)
         val pl = activePlaylist.value ?: return
+        val fullItemKey = RemoteCommands.reminderItemKey(streamId, startMs)
         val item = FavoriteItem(
             userId = currentUserId,
             playlistId = pl.id,
-            itemKey = RemoteCommands.reminderItemKey(streamId, startMs).take(200),
+            itemKey = fullItemKey.take(200),
             contentType = MediaContentType.LIVE.name,
             title = title.ifBlank { channelName }.take(200),
             category = channelName.take(120)
         )
-        if (rawCloudFavorites.value.none { it.itemKey == item.itemKey }) {
-            cloudRepo.toggleFavorite(currentUserId, item, null)
-        }
+        val cloud = cloudFavorites.value
+        val inCloud = if (cloud.items.any { it.itemKey == item.itemKey }) cloud.confirmed
+        else cloudRepo.toggleFavorite(currentUserId, item, null).isSuccess
         // Shared now: if another device cancels it, the sync below may cancel it here too.
-        prefsRepo.addSyncedReminderKey(MatchReminderManager.reminderKey(streamId, startMs))
+        if (inCloud && item.itemKey == fullItemKey) prefsRepo.addSyncedReminderKey(currentUserId, key)
     }
 
     private suspend fun unpublishReminder(reminderKey: String) {
@@ -1468,22 +1509,27 @@ class LuminaViewModel(
         rawCloudFavorites.value.filter { it.itemKey == itemKey }.forEach { doc ->
             cloudRepo.toggleFavorite(currentUserId, doc, doc.id)
         }
-        prefsRepo.removeSyncedReminderKey(reminderKey)
+        prefsRepo.removeSyncedReminderKey(currentUserId, reminderKey)
     }
 
     /**
      * Sets here the reminders set by hand on another device, and cancels them here when they are
-     * cancelled there. Only keys seen in the cloud during this run count as "cancelled there", so
-     * a slow first load never wipes them.
+     * cancelled there, also when that happened while this app was closed. What counts as
+     * "cancelled there" is decided by [AutoReminders.cancelledInCloud].
      */
     private fun startReminderSync() {
         val seenInCloud = HashSet<String>()
+        fun keysOf(items: List<FavoriteItem>): Set<String> = items.mapNotNullTo(HashSet()) { e ->
+            RemoteCommands.parseReminderKey(e.itemKey)?.let { (id, start) -> MatchReminderManager.reminderKey(id, start) }
+        }
         safeScope.launch {
-            rawCloudFavorites
-                .map { list -> list.filter { RemoteCommands.isReminder(it.itemKey) } }
+            cloudFavorites
+                .map { cloud -> cloud.copy(items = cloud.items.filter { RemoteCommands.isReminder(it.itemKey) }) }
                 .distinctUntilChanged()
+                // Before the debounce: the device's cache may show an entry the server drops a moment later.
+                .onEach { seenInCloud += keysOf(it.items) }
                 .debounce(2_000L)
-                .collect { entries ->
+                .collect { (entries, confirmed) ->
                     val nowMs = System.currentTimeMillis()
                     val cloudKeys = HashMap<String, FavoriteItem>()
                     for (e in entries) {
@@ -1494,9 +1540,11 @@ class LuminaViewModel(
                         }
                         cloudKeys[MatchReminderManager.reminderKey(streamId, start)] = e
                     }
-                    seenInCloud += cloudKeys.keys
+                    if (confirmed) prefsRepo.adoptOldSyncedReminderKeys(currentUserId, cloudKeys.keys)
                     val scheduled = prefsRepo.scheduledReminderKeys.first()
-                    val synced = prefsRepo.syncedReminderKeys()
+                    AutoReminders.newlyShared(scheduled, prefsRepo.syncedReminderKeys(currentUserId), cloudKeys.keys, confirmed)
+                        .forEach { prefsRepo.addSyncedReminderKey(currentUserId, it) }
+                    val synced = prefsRepo.syncedReminderKeys(currentUserId)
                     if (reminderAlarms.canNotify()) {
                         for ((key, e) in cloudKeys) {
                             if (key in scheduled) continue
@@ -1515,23 +1563,36 @@ class LuminaViewModel(
                                         prefsRepo.removeScheduledReminderKey(it.key)
                                     }
                                 prefsRepo.addScheduledReminder(record)
-                                prefsRepo.addSyncedReminderKey(key)
+                                prefsRepo.addSyncedReminderKey(currentUserId, key)
                             }
                         }
                     }
                     // Cancelled on another device: its shared entry was here and is gone now.
-                    // Only shared reminders; auto reminders and other local ones are never touched.
-                    for (key in synced) {
-                        if (key in seenInCloud && key !in cloudKeys) {
-                            seenInCloud -= key
-                            prefsRepo.scheduledReminderRecords.first().firstOrNull { it.key == key }
-                                // Not "cancelled by the viewer": the other device may have moved or dropped the match.
-                                ?.let { prefsRepo.addAutoReminderSeen(AutoReminders.seenKeys(it.streamId, it.channelName, it.programTitle, it.startTimeMs), nowMs) }
-                            reminderAlarms.cancel(key)
-                            prefsRepo.removeScheduledReminderKey(key)
-                            prefsRepo.removeSyncedReminderKey(key)
-                        }
+                    // Only shared reminders; ones that exist on this device alone are never touched.
+                    // The keys are read first and the cloud after them: time has passed since [entries],
+                    // and a reminder shared meanwhile is in the newer list.
+                    val shared = prefsRepo.syncedReminderKeys(currentUserId)
+                    val latest = cloudFavorites.value
+                    val cancelled = AutoReminders.cancelledInCloud(
+                        synced = shared,
+                        cloudKeys = keysOf(latest.items),
+                        confirmed = latest.confirmed,
+                        cloudIsEmpty = latest.items.isEmpty(),
+                        seenThisRun = seenInCloud,
+                        nowMs = System.currentTimeMillis()
+                    )
+                    for (key in cancelled) {
+                        seenInCloud -= key
+                        prefsRepo.scheduledReminderRecords.first().firstOrNull { it.key == key }
+                            // Not "cancelled by the viewer": the other device may have moved or dropped the match.
+                            ?.let { prefsRepo.addAutoReminderSeen(AutoReminders.seenKeys(it.streamId, it.channelName, it.programTitle, it.startTimeMs), nowMs) }
+                        reminderAlarms.cancel(key)
+                        prefsRepo.removeScheduledReminderKey(key)
+                        prefsRepo.removeSyncedReminderKey(currentUserId, key)
                     }
+                    // Long past: nothing left to follow.
+                    shared.filter { (it.substringAfterLast("::").toLongOrNull() ?: 0L) < nowMs - 2 * 3_600_000L }
+                        .forEach { prefsRepo.removeSyncedReminderKey(currentUserId, it) }
                 }
         }
     }
@@ -1757,13 +1818,28 @@ class LuminaViewModel(
     private fun fixtureOf(record: ScheduledReminderRecord, fixtures: List<FootballFixture>): FootballFixture? =
         fixtures.firstOrNull { "fix_${it.eventId}" == record.streamId } ?: fixtures.firstOrNull { record.isFor(it) }
 
+    /** The football hub should open by itself, with this line at its top. Null when there is no such request. */
+    private val _footballHubNotice = MutableStateFlow<String?>(null)
+    val footballHubNotice: StateFlow<String?> = _footballHubNotice.asStateFlow()
+
+    fun consumeFootballHubNotice() {
+        _footballHubNotice.value = null
+    }
+
     fun openReminderTarget(record: ScheduledReminderRecord) {
+        safeScope.launch { openReminder(record) }
+    }
+
+    /** A match reminder's channel field holds the competition's name, so it is never looked up as a channel. */
+    private suspend fun openReminder(record: ScheduledReminderRecord) {
         if (record.isFootballFixture) {
-            val fx = fixtureOf(record, _footballFixtures.value)
-            if (fx != null) {
-                onFixtureWatchClicked(fx)
-                return
+            val fixture = findReminderFixture(record) ?: ReminderFixture.fromRecord(record, System.currentTimeMillis())
+            if (fixture != null) {
+                startFixtureWatch(fixture, goalReplay = null) { openHubForReminder(record) }
+            } else {
+                openHubForReminder(record)
             }
+            return
         }
         val ch = liveChannels.value.firstOrNull { it.streamId == record.streamId }
             ?: liveChannels.value.firstOrNull { it.name.equals(record.channelName, ignoreCase = true) }
@@ -1775,10 +1851,39 @@ class LuminaViewModel(
     }
 
     /**
+     * The reminded match from the loaded lists, or else from its own day and league (free
+     * scoreboard sources only, Highlightly from cache only). Null when it isn't found in time.
+     */
+    private suspend fun findReminderFixture(record: ScheduledReminderRecord): FootballFixture? {
+        val loaded = footballDays.today.value + footballDays.shown.value + _matchCenterFixtures.value
+        fixtureOf(record, loaded)?.let { return it }
+        val leagues = ReminderFixture.leaguesFor(record, prefsRepo.followedLeagues.first())
+        val day = ReminderFixture.dayOffset(record.startTimeMs, System.currentTimeMillis())
+        if (_statusBanner.value == null) _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
+        // Its own job, so a hanging network call can't hold the press beyond the wait.
+        val search = safeScope.async {
+            runCatching {
+                // The day before too: ESPN lists a match that starts after midnight here under the previous day.
+                listOf(day, day - 1).firstNotNullOfOrNull { offset ->
+                    fixtureOf(record, footballApiClient.fetchScoreboards(leagues, offset, QuotaUse.CACHE_ONLY))
+                }
+            }.getOrNull()
+        }
+        return withTimeoutOrNull(REMINDER_FIXTURE_WAIT_MS) { search.await() }
+    }
+
+    private fun openHubForReminder(record: ScheduledReminderRecord) {
+        if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+        val day = ReminderFixture.dayOffset(record.startTimeMs, System.currentTimeMillis())
+        refreshFootballFixtures(if (day in -1..1) day else 0, userInitiated = true)
+        val notFound = "לא נמצא ערוץ שמשדר את ${com.example.ui.components.Bidi.isolate(record.programTitle)}."
+        // The hub has only yesterday, today and tomorrow.
+        _footballHubNotice.value = if (day in -1..1) "$notFound אפשר לחפש את המשחק ברשימה כאן." else notFound
+    }
+
+    /**
      * Opens what a reminder points at: from a notification tap (possibly a cold start, so wait for
-     * the catalog) or from the in-app "starting now" card. Fixture reminders ("fix_<eventId>")
-     * resolve to the broadcasting channel; today's fixtures are fetched if they aren't loaded yet
-     * (free scoreboard sources only, Highlightly from cache only).
+     * the catalog, and a little for the guide) or from the in-app "starting now" card.
      */
     fun openReminderFromNotification(reminder: ReminderEvents.Reminder) {
         safeScope.launch {
@@ -1792,20 +1897,9 @@ class LuminaViewModel(
                     programTitle = reminder.programTitle,
                     startTimeMs = reminder.startTimeMs
                 )
-            if (record.isFootballFixture) {
-                if (fixtureOf(record, _footballFixtures.value) == null) {
-                    val leagues = prefsRepo.followedLeagues.first()
-                    val today = runCatching {
-                        footballApiClient.fetchScoreboards(leagues, 0, QuotaUse.CACHE_ONLY)
-                    }.getOrDefault(emptyList())
-                    val fx = fixtureOf(record, today)
-                    if (fx != null) {
-                        onFixtureWatchClicked(fx)
-                        return@launch
-                    }
-                }
-            }
-            openReminderTarget(record)
+            // The match's channel is found through the guide, which loads after the channels.
+            if (record.isFootballFixture) withTimeoutOrNull(GUIDE_WAIT_MS) { epgByChannelId.first { it.isNotEmpty() } }
+            openReminder(record)
         }
     }
 
@@ -2301,6 +2395,7 @@ class LuminaViewModel(
         }
         watchTargetJob?.cancel()
         _shownFixtureWatchTarget.value = null
+        zapAnchor = null
         if (!preserveContext) {
             _zapContextChannels.value = contextChannels?.takeIf { it.isNotEmpty() }
         }
@@ -2468,7 +2563,10 @@ class LuminaViewModel(
         val req = _activePlayback.value ?: return
         val streamId = req.itemKey.removePrefix("catchup_").substringBeforeLast('_')
         val ch = liveChannels.value.firstOrNull { it.streamId == streamId } ?: return
-        playLiveChannel(ch)
+        // Same channel as before: up/down stay in the list it was opened from.
+        val anchor = zapAnchor?.takeIf { it.playingId == streamId }
+        playLiveChannel(ch, contextChannels = ZapNavigator.contextFor(_zapContextChannels.value, anchor?.chosenId ?: streamId))
+        zapAnchor = anchor
     }
 
     fun playCatchupProgram(channel: CachedChannelEntity, program: CachedEpgEntity) {
@@ -2674,6 +2772,11 @@ class LuminaViewModel(
         } else {
             null
         }
+        if (type == MediaContentType.LIVE) {
+            // Not opened from a channel list: up/down go through all the channels.
+            _zapContextChannels.value = null
+            zapAnchor = null
+        }
         val epgId = matchedChannel?.epgChannelId.orEmpty()
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
@@ -2718,8 +2821,14 @@ class LuminaViewModel(
         // A preview from before another play/close no longer applies.
         if (zapBase !== current) _zapPreview.value = null
         if (_zapPreview.value == null) zapBase = current
-        val fromKey = _zapPreview.value?.streamId ?: current.itemKey
-        val target = ZapNavigator.next(channels, fromKey, delta) ?: return
+        val preview = _zapPreview.value?.streamId
+        val target = ZapNavigator.next(
+            context = channels,
+            all = liveChannels.value,
+            playingId = preview ?: current.itemKey,
+            anchorId = if (preview == null) zapAnchor?.chosenFor(current.itemKey) else null,
+            delta = delta
+        ) ?: return
         _zapPreview.value = target
         zapJob?.cancel()
         zapJob = safeScope.launch {
@@ -2894,6 +3003,9 @@ class LuminaViewModel(
         _zapPreview.value = null
         _activePlayback.value = null
         _matchBackupChannels.value = emptyList()
+        // An archive programme opened later must not return to live in this session's channel list.
+        zapAnchor = null
+        _zapContextChannels.value = null
     }
 
     // --- FOOTBALL MATCHDAY HUB, LIVE STATS & STREAM MATCHING ACTIONS ---
@@ -2984,58 +3096,71 @@ class LuminaViewModel(
         return relevant
     }
 
+    /** Selects the football hub's day tab and loads its matches. */
+    fun refreshFootballFixtures(
+        dayOffset: Int = footballDays.selectedDay.value,
+        userInitiated: Boolean = false
+    ) {
+        footballDays.select(dayOffset)
+        safeScope.launch { loadFootballDay(dayOffset, userInitiated = userInitiated) }
+        // The home card follows today also while the hub is left on another day.
+        if (dayOffset != 0) safeScope.launch { loadFootballDay(0, silent = true) }
+    }
+
     /**
+     * Loads one day's matches; never changes the day selected in the hub.
+     *
      * [userInitiated]: the viewer opened or refreshed the football hub, so Highlightly (Israeli
      * Premier League) may be called. Anything else, including the background goal check, reads
      * Highlightly from cache only, to keep within its free daily allowance.
      */
-    fun refreshFootballFixtures(
-        dayOffset: Int = _footballDayOffset.value,
+    private suspend fun loadFootballDay(
+        dayOffset: Int,
         silent: Boolean = false,
         userInitiated: Boolean = false
     ) {
-        _footballDayOffset.value = dayOffset
-        safeScope.launch {
-            if (!silent) _footballLoading.value = true
-            val leagues = prefsRepo.followedLeagues.first()
-            val day = runCatching {
-                val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
-                footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
-            }.getOrNull()
-            val list = day?.fixtures.orEmpty()
+        if (!silent) _footballLoading.value = true
+        val loadedOn = footballDays.date()
+        val leagues = prefsRepo.followedLeagues.first()
+        val day = runCatching {
+            val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
+            if (dayOffset == 0) footballApiClient.fetchToday(leagues, quota)
+            else footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
+        }.getOrNull()
+        val list = day?.fixtures.orEmpty()
 
-            // Goals in OTHER live matches (never the one being watched). Each score reading keeps
-            // the time its data was fetched: a cached answer that only now shows a goal from minutes
-            // ago is old news, and a fresh goal can be replayed from just before it.
-            if (dayOffset == 0 && list.isNotEmpty()) {
-                val prevScores = lastKnownFixtureScores
-                val nowMs = System.currentTimeMillis()
-                val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
-                if (prevScores.isNotEmpty() &&
-                    _activePlayback.value != null &&
-                    !antiSpoilerModePref.value
-                ) {
-                    val goal = com.example.data.football.GoalAlerts.findGoal(list, prevScores, asOf, nowMs) {
-                        isFixtureCurrentlyWatched(it)
-                    }
-                    if (goal != null) {
-                        val fx = goal.fixture
-                        _activeGoalAlert.value = LiveGoalAlert(
-                            fixture = fx,
-                            scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
-                            scoreText = "${fx.homeScore} - ${fx.awayScore}",
-                            replayFromMs = goal.replayFromMs
-                        )
-                    }
+        // Goals in OTHER live matches (never the one being watched). Each score reading keeps
+        // the time its data was fetched: a cached answer that only now shows a goal from minutes
+        // ago is old news, and a fresh goal can be replayed from just before it.
+        if (dayOffset == 0 && list.isNotEmpty()) {
+            val prevScores = lastKnownFixtureScores
+            val nowMs = System.currentTimeMillis()
+            val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
+            if (prevScores.isNotEmpty() &&
+                _activePlayback.value != null &&
+                !antiSpoilerModePref.value
+            ) {
+                val goal = com.example.data.football.GoalAlerts.findGoal(list, prevScores, asOf, nowMs) {
+                    isFixtureCurrentlyWatched(it)
                 }
-                lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
+                if (goal != null) {
+                    val fx = goal.fixture
+                    _activeGoalAlert.value = LiveGoalAlert(
+                        fixture = fx,
+                        scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
+                        scoreText = "${fx.homeScore} - ${fx.awayScore}",
+                        replayFromMs = goal.replayFromMs
+                    )
+                }
             }
-
-            _footballFixtures.value = list
-            if (!silent) _footballLoading.value = false
-            applyMatchChanges(day?.fresh.orEmpty())
-            if (dayOffset == 0 || dayOffset == 1) scheduleFixtureAutoReminders(list)
+            lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
         }
+
+        footballDays.publish(dayOffset, list, loadedOn)
+        // Another tab pressed meanwhile is still loading; its own load turns this off.
+        if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
+        applyMatchChanges(day?.fresh.orEmpty())
+        if (dayOffset == 0 || dayOffset == 1) scheduleFixtureAutoReminders(list)
     }
 
     /** Followed teams' matches today/tomorrow, and guide keyword hits, get reminders by themselves. */
@@ -3109,19 +3234,18 @@ class LuminaViewModel(
         if (expected.isEmpty()) return
         // Right after the app starts the shared entries may not be here yet, or only as this device
         // last saw them; give the server's answer (perhaps "cancelled on the phone") time to arrive.
-        if (expected.any { it.record.key in prefsRepo.syncedReminderKeys() }) {
-            withTimeoutOrNull(CATALOG_WAIT_MS) { rawCloudFavorites.first { it.isNotEmpty() } }
-            delay(3_000L)
+        if (expected.any { it.record.key in prefsRepo.syncedReminderKeys(currentUserId) }) {
+            withTimeoutOrNull(CATALOG_WAIT_MS) { cloudFavorites.first { it.confirmed } }
         }
         withContext(NonCancellable) { autoReminderMutex.withLock {
             for (change in pending()) {
                 val old = change.record
-                val cloud = rawCloudFavorites.value
-                val synced = prefsRepo.syncedReminderKeys()
+                val (cloud, cloudConfirmed) = cloudFavorites.value
+                val synced = prefsRepo.syncedReminderKeys(currentUserId)
                 val oldEntries = cloud.filter { it.itemKey == RemoteCommands.REMINDER_PREFIX + old.key }
                 val shared = old.key in synced || oldEntries.isNotEmpty()
                 val to = change.to?.takeUnless { c ->
-                    AutoReminders.cancelledElsewhere(
+                    cloudConfirmed && AutoReminders.cancelledElsewhere(
                         old.key, c.key, synced, cloud.mapTo(HashSet()) { it.itemKey }, old.startTimeMs, System.currentTimeMillis()
                     )
                 }
@@ -3145,11 +3269,15 @@ class LuminaViewModel(
                     }
                     if (shared && (!keepTwin || twin.key == to.key)) {
                         replacedReminderKeys -= to.key
-                        prefsRepo.addSyncedReminderKey(to.key)
                         val itemKey = RemoteCommands.REMINDER_PREFIX + to.key
-                        newEntry = oldEntries.firstOrNull()?.takeIf { cloud.none { e -> e.itemKey == itemKey } }?.copy(
-                            id = "", itemKey = itemKey, title = to.title.take(200), category = to.channelName.take(120)
-                        )
+                        if (cloud.any { it.itemKey == itemKey }) {
+                            if (cloudConfirmed) prefsRepo.addSyncedReminderKey(currentUserId, to.key)
+                        } else {
+                            // Marked as shared below, once it is really in the cloud.
+                            newEntry = oldEntries.firstOrNull()?.copy(
+                                id = "", itemKey = itemKey, title = to.title.take(200), category = to.channelName.take(120)
+                            )
+                        }
                     }
                 }
                 replacedReminderKeys += old.key
@@ -3163,11 +3291,12 @@ class LuminaViewModel(
                 )
                 reminderAlarms.cancel(old.key)
                 prefsRepo.removeScheduledReminderKey(old.key)
-                prefsRepo.removeSyncedReminderKey(old.key)
+                prefsRepo.removeSyncedReminderKey(currentUserId, old.key)
                 // Outside the lock: offline, a cloud write waits until the network is back. The new
                 // entry goes first, so a failure in between never loses the shared reminder.
                 if (oldEntries.isNotEmpty()) safeScope.launch {
                     val written = newEntry?.let { cloudRepo.toggleFavorite(currentUserId, it, null).isSuccess } ?: true
+                    if (written && newEntry != null && to != null) prefsRepo.addSyncedReminderKey(currentUserId, to.key)
                     if (written) oldEntries.forEach { cloudRepo.toggleFavorite(currentUserId, it, it.id) }
                 }
                 if (change.to == null) {
@@ -3212,7 +3341,7 @@ class LuminaViewModel(
     fun setAutoRemindFollowedTeams(enabled: Boolean) {
         safeScope.launch {
             prefsRepo.setAutoRemindFollowedTeams(enabled)
-            if (enabled) scheduleFixtureAutoReminders(_footballFixtures.value)
+            if (enabled) scheduleFixtureAutoReminders((footballDays.today.value + footballDays.shown.value).distinctBy { it.eventId })
         }
     }
 
@@ -3233,7 +3362,7 @@ class LuminaViewModel(
     fun toggleFollowedLeague(slug: String) {
         safeScope.launch {
             prefsRepo.toggleFollowedLeague(slug)
-            refreshFootballFixtures(_footballDayOffset.value)
+            refreshFootballFixtures()
         }
     }
 
@@ -3270,7 +3399,12 @@ class LuminaViewModel(
         startFixtureWatch(fixture, goalReplay = null)
     }
 
-    private fun startFixtureWatch(fixture: FootballFixture, goalReplay: PendingGoalReplay?) {
+    /** [onNoChannel]: what to do instead of the short message when no channel fits. */
+    private fun startFixtureWatch(
+        fixture: FootballFixture,
+        goalReplay: PendingGoalReplay?,
+        onNoChannel: (() -> Unit)? = null
+    ) {
         // Set before the lookup starts: playFixtureOnChannel (now or from the picker) reads it.
         pendingGoalReplay = goalReplay
         safeScope.launch {
@@ -3293,6 +3427,10 @@ class LuminaViewModel(
             searchingNotice.cancel()
             // Found (or not): take the notice down, the player or the picker opens now.
             if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+            if (onNoChannel != null && resolution?.candidates.isNullOrEmpty() && resolution?.directMatch == null) {
+                onNoChannel()
+                return@launch
+            }
             if (resolution == null) {
                 _statusBanner.value = "לא ניתן היה לאתר ערוץ שידור כרגע."
                 return@launch
@@ -3437,7 +3575,8 @@ class LuminaViewModel(
             if (replay != null) {
                 playGoalReplay(fixture, channel, replay.replayFromMs)
             } else {
-                playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
+                // The match's channels, starting with the one playing.
+                playLiveChannel(channel, contextChannels = (listOf(channel) + backupCandidates).takeIf { it.size > 1 })
             }
             loadMatchDetails(fixture, fromStatsScreen = false)
         }
@@ -3471,7 +3610,9 @@ class LuminaViewModel(
 
     fun switchToBackupChannel(channel: CachedChannelEntity) {
         val existingBackups = currentBackupChannels.value
+        val anchor = ZapNavigator.anchorAfterSwitch(zapAnchor, _activePlayback.value?.itemKey, channel.streamId)
         playLiveChannel(channel, preserveContext = true)
+        zapAnchor = anchor
         _matchBackupChannels.value = existingBackups
     }
 
@@ -3612,7 +3753,7 @@ class LuminaViewModel(
         // The hub is what's on screen now: its matches replace a drawer prefetch still running.
         if (watchPrefetchJob?.isActive == true && watchPrefetchIsHub) return
         watchPrefetchJob?.cancel()
-        val fixtures = _footballFixtures.value.sortedByDescending { it.isLive }
+        val fixtures = footballDays.shown.value.sortedByDescending { it.isLive }
         prefetchWatchTargets(fixtures, currentWatchLookupStamp(), limit = 12, forHub = true)
     }
 
