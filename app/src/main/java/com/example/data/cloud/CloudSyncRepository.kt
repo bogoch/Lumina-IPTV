@@ -10,6 +10,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -79,20 +80,24 @@ class CloudSyncRepository(
         )
     }
 
-    fun observeFavorites(userId: String): Flow<List<FavoriteItem>> = flow {
+    fun observeFavorites(userId: String): Flow<FavoritesSnapshot> = flow {
         if (userId.isBlank()) {
-            emit(emptyList())
+            emit(FavoritesSnapshot())
             return@flow
         }
         val path = "users/$userId/favorites"
         emitAll(
             userDoc(userId).collection("favorites")
-                .snapshots()
+                // Metadata too: otherwise "the server confirmed the cached list" is never reported.
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        FavoriteItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    FavoritesSnapshot(
+                        items = snapshot.toObjects(
+                            FavoriteItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) },
+                        confirmed = !snapshot.metadata.isFromCache
+                    )
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }

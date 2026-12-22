@@ -431,20 +431,37 @@ class PreferencesRepository(private val context: Context) {
     }
 
     /** Reminders this device set because another device shared them (cancelled with them). */
-    suspend fun syncedReminderKeys(): Set<String> =
-        context.luminaDataStore.data.first()[stringSetPreferencesKey("synced_reminder_keys")] ?: emptySet()
+    /** Per account: after switching accounts, the other account's reminders are not "missing" here. */
+    private fun syncedRemindersKey(userId: String) = stringSetPreferencesKey("synced_reminder_keys_$userId")
 
-    suspend fun addSyncedReminderKey(key: String) {
+    suspend fun syncedReminderKeys(userId: String): Set<String> =
+        context.luminaDataStore.data.first()[syncedRemindersKey(userId)] ?: emptySet()
+
+    suspend fun addSyncedReminderKey(userId: String, key: String) {
         context.luminaDataStore.edit { prefs ->
-            val k = stringSetPreferencesKey("synced_reminder_keys")
+            val k = syncedRemindersKey(userId)
             prefs[k] = (prefs[k] ?: emptySet()) + key
         }
     }
 
-    suspend fun removeSyncedReminderKey(key: String) {
+    suspend fun removeSyncedReminderKey(userId: String, key: String) {
         context.luminaDataStore.edit { prefs ->
-            val k = stringSetPreferencesKey("synced_reminder_keys")
+            val k = syncedRemindersKey(userId)
             prefs[k] = (prefs[k] ?: emptySet()) - key
+        }
+    }
+
+    /**
+     * Older versions kept one list for all accounts, with keys whose upload may have failed. Only
+     * those really in this account's cloud ([cloudKeys]) are taken over.
+     */
+    suspend fun adoptOldSyncedReminderKeys(userId: String, cloudKeys: Set<String>) {
+        val oldKey = stringSetPreferencesKey("synced_reminder_keys")
+        if (context.luminaDataStore.data.first()[oldKey] == null) return
+        context.luminaDataStore.edit { prefs ->
+            val k = syncedRemindersKey(userId)
+            prefs[k] = (prefs[k] ?: emptySet()) + prefs[oldKey].orEmpty().intersect(cloudKeys)
+            prefs.remove(oldKey)
         }
     }
 

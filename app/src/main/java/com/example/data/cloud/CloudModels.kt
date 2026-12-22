@@ -222,6 +222,12 @@ data class PlaylistProfile(
     }
 }
 
+/**
+ * The account's favourites as last seen. [confirmed]: the server answered, so an entry missing from
+ * [items] is really gone. False for the device's own cache, which may be old or not loaded yet.
+ */
+data class FavoritesSnapshot(val items: List<FavoriteItem> = emptyList(), val confirmed: Boolean = false)
+
 @Keep
 @IgnoreExtraProperties
 data class FavoriteItem(

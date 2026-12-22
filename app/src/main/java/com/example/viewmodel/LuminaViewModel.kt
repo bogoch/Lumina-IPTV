@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.diagnostics.CrashLog
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.FavoriteItem
+import com.example.data.cloud.FavoritesSnapshot
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.PlaylistType
@@ -538,8 +539,12 @@ class LuminaViewModel(
             cloudOrder.ifEmpty { localOrder }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val rawCloudFavorites: StateFlow<List<FavoriteItem>> = cloudRepo.observeFavorites(currentUserId)
+    private val cloudFavorites: StateFlow<FavoritesSnapshot> = cloudRepo.observeFavorites(currentUserId)
         .retryCloudListener("favorites") { root -> Log.w(TAG, "Failed to observe favorites", root) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), FavoritesSnapshot())
+
+    private val rawCloudFavorites: StateFlow<List<FavoriteItem>> = cloudFavorites
+        .map { it.items }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val favorites: StateFlow<List<FavoriteItem>> = rawCloudFavorites
@@ -1453,20 +1458,25 @@ class LuminaViewModel(
 
     /** A reminder set by hand is shared, so the other devices (TV and phone) ring too. */
     private suspend fun publishReminder(streamId: String, channelName: String, title: String, startMs: Long) {
+        val key = MatchReminderManager.reminderKey(streamId, startMs)
+        // Not known to be in the cloud until the write below succeeds: a mark left from before would
+        // make the sync take the missing entry for "cancelled on another device".
+        prefsRepo.removeSyncedReminderKey(currentUserId, key)
         val pl = activePlaylist.value ?: return
+        val fullItemKey = RemoteCommands.reminderItemKey(streamId, startMs)
         val item = FavoriteItem(
             userId = currentUserId,
             playlistId = pl.id,
-            itemKey = RemoteCommands.reminderItemKey(streamId, startMs).take(200),
+            itemKey = fullItemKey.take(200),
             contentType = MediaContentType.LIVE.name,
             title = title.ifBlank { channelName }.take(200),
             category = channelName.take(120)
         )
-        if (rawCloudFavorites.value.none { it.itemKey == item.itemKey }) {
-            cloudRepo.toggleFavorite(currentUserId, item, null)
-        }
+        val cloud = cloudFavorites.value
+        val inCloud = if (cloud.items.any { it.itemKey == item.itemKey }) cloud.confirmed
+        else cloudRepo.toggleFavorite(currentUserId, item, null).isSuccess
         // Shared now: if another device cancels it, the sync below may cancel it here too.
-        prefsRepo.addSyncedReminderKey(MatchReminderManager.reminderKey(streamId, startMs))
+        if (inCloud && item.itemKey == fullItemKey) prefsRepo.addSyncedReminderKey(currentUserId, key)
     }
 
     private suspend fun unpublishReminder(reminderKey: String) {
@@ -1476,22 +1486,27 @@ class LuminaViewModel(
         rawCloudFavorites.value.filter { it.itemKey == itemKey }.forEach { doc ->
             cloudRepo.toggleFavorite(currentUserId, doc, doc.id)
         }
-        prefsRepo.removeSyncedReminderKey(reminderKey)
+        prefsRepo.removeSyncedReminderKey(currentUserId, reminderKey)
     }
 
     /**
      * Sets here the reminders set by hand on another device, and cancels them here when they are
-     * cancelled there. Only keys seen in the cloud during this run count as "cancelled there", so
-     * a slow first load never wipes them.
+     * cancelled there, also when that happened while this app was closed. What counts as
+     * "cancelled there" is decided by [AutoReminders.cancelledInCloud].
      */
     private fun startReminderSync() {
         val seenInCloud = HashSet<String>()
+        fun keysOf(items: List<FavoriteItem>): Set<String> = items.mapNotNullTo(HashSet()) { e ->
+            RemoteCommands.parseReminderKey(e.itemKey)?.let { (id, start) -> MatchReminderManager.reminderKey(id, start) }
+        }
         safeScope.launch {
-            rawCloudFavorites
-                .map { list -> list.filter { RemoteCommands.isReminder(it.itemKey) } }
+            cloudFavorites
+                .map { cloud -> cloud.copy(items = cloud.items.filter { RemoteCommands.isReminder(it.itemKey) }) }
                 .distinctUntilChanged()
+                // Before the debounce: the device's cache may show an entry the server drops a moment later.
+                .onEach { seenInCloud += keysOf(it.items) }
                 .debounce(2_000L)
-                .collect { entries ->
+                .collect { (entries, confirmed) ->
                     val nowMs = System.currentTimeMillis()
                     val cloudKeys = HashMap<String, FavoriteItem>()
                     for (e in entries) {
@@ -1502,9 +1517,9 @@ class LuminaViewModel(
                         }
                         cloudKeys[MatchReminderManager.reminderKey(streamId, start)] = e
                     }
-                    seenInCloud += cloudKeys.keys
+                    if (confirmed) prefsRepo.adoptOldSyncedReminderKeys(currentUserId, cloudKeys.keys)
                     val scheduled = prefsRepo.scheduledReminderKeys.first()
-                    val synced = prefsRepo.syncedReminderKeys()
+                    val synced = prefsRepo.syncedReminderKeys(currentUserId)
                     if (reminderAlarms.canNotify()) {
                         for ((key, e) in cloudKeys) {
                             if (key in scheduled) continue
@@ -1523,23 +1538,36 @@ class LuminaViewModel(
                                         prefsRepo.removeScheduledReminderKey(it.key)
                                     }
                                 prefsRepo.addScheduledReminder(record)
-                                prefsRepo.addSyncedReminderKey(key)
+                                prefsRepo.addSyncedReminderKey(currentUserId, key)
                             }
                         }
                     }
                     // Cancelled on another device: its shared entry was here and is gone now.
                     // Only shared reminders; auto reminders and other local ones are never touched.
-                    for (key in synced) {
-                        if (key in seenInCloud && key !in cloudKeys) {
-                            seenInCloud -= key
-                            prefsRepo.scheduledReminderRecords.first().firstOrNull { it.key == key }
-                                // Not "cancelled by the viewer": the other device may have moved or dropped the match.
-                                ?.let { prefsRepo.addAutoReminderSeen(AutoReminders.seenKeys(it.streamId, it.channelName, it.programTitle, it.startTimeMs), nowMs) }
-                            reminderAlarms.cancel(key)
-                            prefsRepo.removeScheduledReminderKey(key)
-                            prefsRepo.removeSyncedReminderKey(key)
-                        }
+                    // The keys are read first and the cloud after them: time has passed since [entries],
+                    // and a reminder shared meanwhile is in the newer list.
+                    val shared = prefsRepo.syncedReminderKeys(currentUserId)
+                    val latest = cloudFavorites.value
+                    val cancelled = AutoReminders.cancelledInCloud(
+                        synced = shared,
+                        cloudKeys = keysOf(latest.items),
+                        confirmed = latest.confirmed,
+                        cloudIsEmpty = latest.items.isEmpty(),
+                        seenThisRun = seenInCloud,
+                        nowMs = System.currentTimeMillis()
+                    )
+                    for (key in cancelled) {
+                        seenInCloud -= key
+                        prefsRepo.scheduledReminderRecords.first().firstOrNull { it.key == key }
+                            // Not "cancelled by the viewer": the other device may have moved or dropped the match.
+                            ?.let { prefsRepo.addAutoReminderSeen(AutoReminders.seenKeys(it.streamId, it.channelName, it.programTitle, it.startTimeMs), nowMs) }
+                        reminderAlarms.cancel(key)
+                        prefsRepo.removeScheduledReminderKey(key)
+                        prefsRepo.removeSyncedReminderKey(currentUserId, key)
                     }
+                    // Long past: nothing left to follow.
+                    shared.filter { (it.substringAfterLast("::").toLongOrNull() ?: 0L) < nowMs - 2 * 3_600_000L }
+                        .forEach { prefsRepo.removeSyncedReminderKey(currentUserId, it) }
                 }
         }
     }
@@ -3127,19 +3155,18 @@ class LuminaViewModel(
         if (expected.isEmpty()) return
         // Right after the app starts the shared entries may not be here yet, or only as this device
         // last saw them; give the server's answer (perhaps "cancelled on the phone") time to arrive.
-        if (expected.any { it.record.key in prefsRepo.syncedReminderKeys() }) {
-            withTimeoutOrNull(CATALOG_WAIT_MS) { rawCloudFavorites.first { it.isNotEmpty() } }
-            delay(3_000L)
+        if (expected.any { it.record.key in prefsRepo.syncedReminderKeys(currentUserId) }) {
+            withTimeoutOrNull(CATALOG_WAIT_MS) { cloudFavorites.first { it.confirmed } }
         }
         withContext(NonCancellable) { autoReminderMutex.withLock {
             for (change in pending()) {
                 val old = change.record
-                val cloud = rawCloudFavorites.value
-                val synced = prefsRepo.syncedReminderKeys()
+                val (cloud, cloudConfirmed) = cloudFavorites.value
+                val synced = prefsRepo.syncedReminderKeys(currentUserId)
                 val oldEntries = cloud.filter { it.itemKey == RemoteCommands.REMINDER_PREFIX + old.key }
                 val shared = old.key in synced || oldEntries.isNotEmpty()
                 val to = change.to?.takeUnless { c ->
-                    AutoReminders.cancelledElsewhere(
+                    cloudConfirmed && AutoReminders.cancelledElsewhere(
                         old.key, c.key, synced, cloud.mapTo(HashSet()) { it.itemKey }, old.startTimeMs, System.currentTimeMillis()
                     )
                 }
@@ -3163,11 +3190,15 @@ class LuminaViewModel(
                     }
                     if (shared && (!keepTwin || twin.key == to.key)) {
                         replacedReminderKeys -= to.key
-                        prefsRepo.addSyncedReminderKey(to.key)
                         val itemKey = RemoteCommands.REMINDER_PREFIX + to.key
-                        newEntry = oldEntries.firstOrNull()?.takeIf { cloud.none { e -> e.itemKey == itemKey } }?.copy(
-                            id = "", itemKey = itemKey, title = to.title.take(200), category = to.channelName.take(120)
-                        )
+                        if (cloud.any { it.itemKey == itemKey }) {
+                            if (cloudConfirmed) prefsRepo.addSyncedReminderKey(currentUserId, to.key)
+                        } else {
+                            // Marked as shared below, once it is really in the cloud.
+                            newEntry = oldEntries.firstOrNull()?.copy(
+                                id = "", itemKey = itemKey, title = to.title.take(200), category = to.channelName.take(120)
+                            )
+                        }
                     }
                 }
                 replacedReminderKeys += old.key
@@ -3181,11 +3212,12 @@ class LuminaViewModel(
                 )
                 reminderAlarms.cancel(old.key)
                 prefsRepo.removeScheduledReminderKey(old.key)
-                prefsRepo.removeSyncedReminderKey(old.key)
+                prefsRepo.removeSyncedReminderKey(currentUserId, old.key)
                 // Outside the lock: offline, a cloud write waits until the network is back. The new
                 // entry goes first, so a failure in between never loses the shared reminder.
                 if (oldEntries.isNotEmpty()) safeScope.launch {
                     val written = newEntry?.let { cloudRepo.toggleFavorite(currentUserId, it, null).isSuccess } ?: true
+                    if (written && newEntry != null && to != null) prefsRepo.addSyncedReminderKey(currentUserId, to.key)
                     if (written) oldEntries.forEach { cloudRepo.toggleFavorite(currentUserId, it, it.id) }
                 }
                 if (change.to == null) {
