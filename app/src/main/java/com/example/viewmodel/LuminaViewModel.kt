@@ -105,6 +105,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -273,7 +274,8 @@ class LuminaViewModel(
 
     private val _optimisticFavorites = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _optimisticWatchlist = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    private val _shortEpgByKey = MutableStateFlow<Map<String, List<CachedEpgEntity>>>(emptyMap())
+    /** By playlist id, then stream id: two providers can use the same stream id for different channels. */
+    private val _shortEpgByPlaylist = MutableStateFlow<Map<String, Map<String, List<CachedEpgEntity>>>>(emptyMap())
     private val _zapContextChannels = MutableStateFlow<List<CachedChannelEntity>?>(null)
     private val _previousLiveChannel = MutableStateFlow<CachedChannelEntity?>(null)
     val previousLiveChannel: StateFlow<CachedChannelEntity?> = _previousLiveChannel.asStateFlow()
@@ -761,15 +763,15 @@ class LuminaViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
     /**
-     * The guide plus the short guides fetched for channels that had none (fetched when such a
+     * The guide plus the short guides fetched for channels with nothing on now (fetched when such a
      * channel is opened). Before, every such channel change regrouped the whole guide (tens of
      * thousands of programmes) and re-ran the sports hub over every channel while the player was
      * starting. Now a short guide only adds its own channel, and nothing changes when it adds nothing.
      */
     val epgByChannelId: StateFlow<Map<String, List<CachedEpgEntity>>> =
-        combine(baseEpgByChannelId, _shortEpgByKey) { base, shortEpg ->
+        combine(baseEpgByChannelId, _shortEpgByPlaylist, activePlaylistId) { base, shortEpg, playlistId ->
             // Short guides carry absolute times: never shifted.
-            EpgMaps.withShortGuides(base, shortEpg, 0L)
+            EpgMaps.withShortGuides(base, shortEpg[playlistId].orEmpty(), 0L, System.currentTimeMillis())
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
@@ -2485,9 +2487,7 @@ class LuminaViewModel(
                 password = pl.password
             )
             if (fetched.isNotEmpty()) {
-                val updated = _shortEpgByKey.value.toMutableMap()
-                updated[channel.streamId] = fetched
-                _shortEpgByKey.value = updated.toMap()
+                _shortEpgByPlaylist.update { EpgMaps.addShortGuides(it, pl.id, mapOf(channel.streamId to fetched)) }
             }
         }
     }
@@ -2821,7 +2821,7 @@ class LuminaViewModel(
             val fetched = runCatching { withContext(Dispatchers.Default) { catalogRepo.fetchShortEpgBatch(pl, prioritized) } }
                 .getOrDefault(emptyMap())
             if (fetched.isNotEmpty()) {
-                _shortEpgByKey.value = _shortEpgByKey.value + fetched
+                _shortEpgByPlaylist.update { EpgMaps.addShortGuides(it, pl.id, fetched) }
             }
         }
     }
