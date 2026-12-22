@@ -3107,9 +3107,11 @@ class LuminaViewModel(
     private suspend fun findBreakChannel(target: BreakTarget): CachedChannelEntity? {
         // The catalog can be empty for a moment while it is being replaced.
         val channels = withTimeoutOrNull(GUIDE_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }.orEmpty()
-        return withContext(Dispatchers.Default) { channels.firstOrNull { it.streamId == target.streamId } }
-            // Hidden from the lists, but it was playing (a reminder, "send to TV").
-            ?: channelById(target.streamId)
+        return withContext(Dispatchers.Default) {
+            channels.firstOrNull { it.streamId == target.streamId }
+                // Hidden from the lists, but it was playing (a reminder, "send to TV").
+                ?: channelById(target.streamId)
+        }
     }
 
     private fun showBreakChannelGone(target: BreakTarget) {
@@ -3503,9 +3505,9 @@ class LuminaViewModel(
             lastKnownFixtureScores = check.readings
         }
 
-        if (dayOffset == 0 && !old && list.isNotEmpty()) updateHalfTime(list, askedAt)
-
+        // First, so an older answer can't be published while the half-time check waits.
         if (!old) footballDays.publish(dayOffset, list, loadedOn)
+        if (dayOffset == 0 && !old && list.isNotEmpty()) updateHalfTime(list, askedAt)
         // Another tab pressed meanwhile is still loading; its own load turns this off.
         if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
         applyMatchChanges(day?.fresh.orEmpty())
