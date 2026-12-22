@@ -50,7 +50,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -68,7 +67,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -238,6 +236,7 @@ fun CategoryChipRow(
                     label = "מועדפים",
                     selected = favoritesSelected,
                     accentGold = true,
+                    icon = Icons.Filled.Favorite,
                     onClick = onSelectFavorites,
                     testTag = "category_chip_favorites"
                 )
@@ -302,10 +301,9 @@ fun LuminaFilterPill(
                     .background(if (selected && !accentGold) MaterialTheme.colorScheme.onPrimary else LiveCrimson)
             )
         }
-        val leading = icon ?: if (accentGold) Icons.Filled.Favorite else null
-        if (leading != null) {
+        if (icon != null) {
             Icon(
-                imageVector = leading,
+                imageVector = icon,
                 contentDescription = null,
                 tint = fg,
                 modifier = Modifier.size(14.dp)
@@ -630,6 +628,12 @@ fun ((String) -> EpgNowNext).forChannel(channel: CachedChannelEntity): EpgNowNex
     return this(epgId)
 }
 
+/** A row's "up next": a phone has no room for a readable title, so it shows the time alone. */
+internal fun upNextLabel(isTv: Boolean, startTime: String, title: String): String {
+    val time = "הבא ${Bidi.ltr(startTime)}"
+    return if (isTv) "$time  ${Bidi.isolate(title)}" else time
+}
+
 /**
  * A channel in the live list: logo, number and name, what is on now with a progress bar and
  * time left, and what is on next. Schedule, archive and favourites live in the channel menu
@@ -722,8 +726,9 @@ fun ChannelCard(
                     color = SlateMutedText,
                     modifier = Modifier.widthIn(min = 22.dp)
                 )
-                // Name + markers get 60% of the row after the number, "next" at most 40%,
+                // TV: name + markers get 60% of the row after the number, "next" at most 40%,
                 // so neither the name nor the markers are squeezed out by the other.
+                // Phone: "next" is only a time, so the name gets everything it leaves.
                 Row(
                     modifier = Modifier.weight(3f),
                     verticalAlignment = Alignment.CenterVertically,
@@ -761,13 +766,13 @@ fun ChannelCard(
                 // Up next, on the far side of the first line to keep rows two lines tall.
                 if (nextProg != null && currentProg != null) {
                     Text(
-                        text = "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${Bidi.isolate(nextProg.title)}",
+                        text = upNextLabel(isTv, formatTimeHm(nextProg.startTimeMs), nextProg.title),
                         style = MaterialTheme.typography.labelSmall,
                         color = SlateMutedText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.weight(2f, fill = false)
+                        modifier = if (isTv) Modifier.weight(2f, fill = false) else Modifier
                     )
                 }
             }
@@ -796,17 +801,14 @@ fun ChannelCard(
                         )
                     }
                 }
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp)),
                     color = LiveCrimson,
-                    trackColor = ObsidianSurfaceHighest,
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
+                    trackColor = ObsidianSurfaceHighest
                 )
                 if (isTv && rowFocused && nowDescription.isNotEmpty()) {
                     Text(
@@ -1211,7 +1213,7 @@ fun ContinueWatchingCard(
             }
 
             if (!isLive && item.durationMs > 0L) {
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { item.progressFraction },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1288,7 +1290,7 @@ fun SyncProgressBanner(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { syncProgress.fraction.coerceIn(0.05f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()

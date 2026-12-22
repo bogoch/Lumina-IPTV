@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.components.heCount
 import com.example.ui.theme.ElectricSapphireBright
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -48,7 +50,6 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -210,7 +211,7 @@ fun MoviesScreen(
                 LuminaFilterPill(
                     label = "טרם נצפו",
                     selected = unwatchedOnly,
-                    accentGold = true,
+                    icon = Icons.Filled.VisibilityOff,
                     onClick = { unwatchedOnly = !unwatchedOnly },
                     testTag = "movies_filter_unwatched"
                 )
@@ -219,7 +220,7 @@ fun MoviesScreen(
                 LuminaFilterPill(
                     label = "לצפייה מאוחר יותר",
                     selected = watchlistOnly,
-                    accentGold = true,
+                    icon = if (watchlistOnly) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                     onClick = {
                         watchlistOnly = !watchlistOnly
                         if (watchlistOnly) {
@@ -373,7 +374,7 @@ fun SeriesScreen(
                 LuminaFilterPill(
                     label = "לצפייה מאוחר יותר",
                     selected = watchlistOnly,
-                    accentGold = true,
+                    icon = if (watchlistOnly) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                     onClick = {
                         watchlistOnly = !watchlistOnly
                         if (watchlistOnly) {
@@ -586,11 +587,11 @@ private fun MovieDetailContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PlatinumText)
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                             Text(
                                 text = if (hasResume) "המשך צפייה" else "נגן סרט",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = PlatinumText
+                                color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                     }
@@ -799,11 +800,11 @@ private fun SeriesDetailContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PlatinumText)
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                                 Text(
                                     text = "נגן עונה $selectedSeason פרק ${firstEp.episodeNum}",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = PlatinumText
+                                    color = MaterialTheme.colorScheme.onPrimary
                                 )
                             }
                         }
@@ -969,7 +970,7 @@ private fun EpisodeCardRow(
                 )
             }
             if (progress != null && progress.durationMs > 0L) {
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { progress.progressFraction },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

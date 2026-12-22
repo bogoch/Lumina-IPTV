@@ -391,9 +391,9 @@ private fun EpgSearchHitCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PlatinumText, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("צפה עכשיו", style = MaterialTheme.typography.labelLarge, color = PlatinumText)
+                        Text("צפה עכשיו", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
             } else {

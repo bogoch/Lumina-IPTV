@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.components.heCount
 import com.example.ui.theme.ElectricSapphireBright
 import androidx.activity.compose.BackHandler
@@ -49,7 +50,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,7 +70,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -1208,15 +1207,14 @@ fun ChannelScheduleDialog(
                                 if (isNow) {
                                     val span = (prog.endTimeMs - prog.startTimeMs).coerceAtLeast(1L)
                                     val progress = ((nowMs - prog.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-                                    LinearProgressIndicator(
+                                    LuminaProgressBar(
                                         progress = { progress },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(3.dp)
                                             .clip(RoundedCornerShape(2.dp)),
                                         color = LiveCrimson,
-                                        trackColor = ObsidianSurface,
-                                        strokeCap = StrokeCap.Round
+                                        trackColor = ObsidianSurface
                                     )
                                 }
                             }
