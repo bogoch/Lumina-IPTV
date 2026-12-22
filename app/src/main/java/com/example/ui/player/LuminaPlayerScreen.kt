@@ -124,6 +124,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -234,6 +236,9 @@ fun LuminaPlayerScreen(
     previousChannel: CachedChannelEntity? = null,
     onSwitchPreviousChannel: () -> Unit = {},
     favoriteChannelOrder: List<String> = emptyList(),
+    /** The channel drawer's filter, remembered on this device. */
+    quickZapFilter: String = "",
+    onChangeQuickZapFilter: (String) -> Unit = {},
     channelSchedulePrograms: List<CachedEpgEntity> = emptyList(),
     scheduledReminderKeys: Set<String> = emptySet(),
     onPlayCatchupProgram: (CachedEpgEntity) -> Unit = {},
@@ -302,6 +307,8 @@ fun LuminaPlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var showUnlockButton by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
+    // Playing, or will as soon as the stream is loaded (false = paused).
+    var playRequested by remember { mutableStateOf(true) }
 
     // Enable automatic Picture-in-Picture on phone when actively playing video (disabled in Audio-Only mode!)
     LaunchedEffect(isTv, isPlaying, isAudioOnlyMode) {
@@ -584,6 +591,7 @@ fun LuminaPlayerScreen(
             // Live pause: remember when the viewer paused live; on resume after a while, continue
             // from that moment through the provider's archive instead of jumping to live.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playRequested = playWhenReady
                 if (!latestCanTimeshift) return
                 val now = System.currentTimeMillis()
                 if (!playWhenReady) {
@@ -704,10 +712,7 @@ fun LuminaPlayerScreen(
         if (isReconnecting && reconnectAttempts >= 1) {
             delay((reconnectAttempts * 1500L).coerceAtMost(15_000L))
             if (isReconnecting) {
-                // Rejoin at the live edge, not where the stream broke off.
-                exoPlayer.seekToDefaultPosition()
-                exoPlayer.prepare()
-                exoPlayer.playWhenReady = true
+                exoPlayer.rejoinLive()
             }
         }
     }
@@ -720,7 +725,8 @@ fun LuminaPlayerScreen(
         readySinceMs = 0L
         attemptsSinceReady = 0
         // A zap or a source picked by hand: earlier failover attempts no longer apply.
-        if (request.itemKey != autoFailoverTarget) failoverTried.clear()
+        val isAutoFailover = request.itemKey == autoFailoverTarget
+        if (!isAutoFailover) failoverTried.clear()
         autoFailoverTarget = null
         isBuffering = true
         playbackEnded = false
@@ -732,7 +738,7 @@ fun LuminaPlayerScreen(
         if (isSeekable && request.startPositionMs > 5_000L) {
             exoPlayer.seekTo(request.startPositionMs)
         }
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = StreamErrorPolicy.playAfterLoad(isAutoFailover, exoPlayer.playWhenReady)
         if (!isLocked) {
             showControls = true
             interactionCounter++
@@ -1041,7 +1047,7 @@ fun LuminaPlayerScreen(
                         true
                     }
                     PlayerRemoteAction.TOGGLE_PLAY -> {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        exoPlayer.togglePlay(hasError = errorText != null)
                         showControls = true
                         true
                     }
@@ -1212,8 +1218,8 @@ fun LuminaPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Buffering Indicator
-        if (isBuffering && errorText == null && !isReconnecting) {
+        // Buffering Indicator (with the controls up, the play/pause button shows it instead)
+        if (isBuffering && errorText == null && !isReconnecting && !isHudVisible) {
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
@@ -1979,18 +1985,28 @@ fun LuminaPlayerScreen(
                                     unfocusedBorderColor = PlatinumText.copy(alpha = 0.45f),
                                     onClick = {
                                         interactionCounter++
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        exoPlayer.togglePlay(hasError = errorText != null)
                                     }
                                 )
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "השהה" else "נגן",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            if (playRequested && errorText == null && (isBuffering || isReconnecting)) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .semantics { contentDescription = "טוען" }
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPlaying) "השהה" else "נגן",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
                         }
 
                         if (isTrueLive) {
@@ -2403,7 +2419,9 @@ fun LuminaPlayerScreen(
                     hudFocusTarget = HudFocusTarget.PLAY_PAUSE
                     onSelectChannel(channel, list)
                 },
-                onClose = { showChannelDrawer = false }
+                onClose = { showChannelDrawer = false },
+                rememberedFilter = quickZapFilter,
+                onRememberFilter = onChangeQuickZapFilter
             )
         }
 

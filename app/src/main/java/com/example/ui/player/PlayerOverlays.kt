@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -91,7 +92,10 @@ import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.NextEpisodeInfo
 import com.example.viewmodel.favoriteCompositeKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -139,12 +143,6 @@ internal data class SelectableTrack(
     val trackIndex: Int,
     val isSelected: Boolean
 )
-
-private enum class QuickZapFilter(val label: String) {
-    CONTEXT("הקטגוריה"),
-    FAVORITES("מועדפים"),
-    ALL("הכל")
-}
 
 @Composable
 internal fun PlayerHudIconButton(
@@ -335,6 +333,8 @@ internal fun GestureHudOverlay(
     }
 }
 
+private const val SEARCH_DEBOUNCE_MS = 200L
+
 @Composable
 internal fun SmartQuickZapDrawer(
     activeChannelId: String,
@@ -344,59 +344,55 @@ internal fun SmartQuickZapDrawer(
     favoriteChannelOrder: List<String> = emptyList(),
     findNowNext: (String) -> EpgNowNext,
     onSelectChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    /** Name of the filter last picked on this device ("" = none yet). */
+    rememberedFilter: String = "",
+    onRememberFilter: (String) -> Unit = {}
 ) {
     val isTv = LocalIsTvMode.current
-    val hasDistinctContext = contextChannels.isNotEmpty() && contextChannels.size < allChannels.size
-    var activeFilter by remember(hasDistinctContext) {
-        mutableStateOf(if (hasDistinctContext) QuickZapFilter.CONTEXT else QuickZapFilter.ALL)
-    }
+    val hasDistinctContext = QuickZapList.hasDistinctContext(contextChannels, allChannels)
+    var chosenFilter by remember { mutableStateOf<QuickZapFilter?>(null) }
+    val filterAtOpen = remember { QuickZapFilter.fromRaw(rememberedFilter) }
     var searchQuery by remember { mutableStateOf("") }
-
-    val favoriteChannels = remember(allChannels, favoriteKeys, favoriteChannelOrder) {
-        com.example.ui.components.sortChannelsByFavoriteOrder(
-            allChannels.filter {
-                favoriteCompositeKey(MediaContentType.LIVE, it.streamId) in favoriteKeys
-            },
-            favoriteChannelOrder
-        )
+    fun chooseFilter(filter: QuickZapFilter) {
+        chosenFilter = filter
+        onRememberFilter(filter.name)
     }
 
-    val baseList = remember(activeFilter, contextChannels, favoriteChannels, allChannels) {
-        when (activeFilter) {
-            QuickZapFilter.CONTEXT -> contextChannels.ifEmpty { allChannels }
-            QuickZapFilter.FAVORITES -> favoriteChannels
-            QuickZapFilter.ALL -> allChannels
+    // Built off the main thread (the catalog holds thousands of channels). Null only until the
+    // first list is ready; after that the last list stays up while the next one is built.
+    val zapList by produceState<QuickZapList?>(
+        null,
+        chosenFilter, searchQuery, contextChannels, allChannels, favoriteKeys, favoriteChannelOrder, activeChannelId
+    ) {
+        if (searchQuery.isNotBlank()) delay(SEARCH_DEBOUNCE_MS)
+        value = withContext(Dispatchers.Default) {
+            QuickZapList.build(
+                chosen = chosenFilter,
+                remembered = filterAtOpen,
+                context = contextChannels,
+                all = allChannels,
+                favoriteKeys = favoriteKeys,
+                favoriteOrder = favoriteChannelOrder,
+                query = searchQuery,
+                activeChannelId = activeChannelId
+            )
         }
     }
+    val activeFilter = chosenFilter ?: zapList?.filter
+    val shownFilter = zapList?.filter
+    val displayedChannels = zapList?.shown.orEmpty()
+    val currentChannelIndex = zapList?.currentIndex ?: -1
 
-    val displayedChannels = remember(baseList, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) baseList
-        else {
-            val expanded = com.example.data.iptv.IsraeliChannelDictionary.expandSearchTerms(q)
-            if (expanded.isEmpty()) {
-                val lower = q.lowercase()
-                baseList.filter { it.name.lowercase().contains(lower) || it.categoryName.lowercase().contains(lower) }
-            } else {
-                baseList.filter {
-                    com.example.data.iptv.IsraeliChannelDictionary.matchesSearch(it.name, it.name, it.categoryName, expanded)
-                }
-            }
-        }
+    // Created again with the first list, so it opens on the playing channel.
+    val isListReady = zapList != null
+    val drawerListState = remember(isListReady) {
+        LazyListState(firstVisibleItemIndex = (currentChannelIndex - 3).coerceAtLeast(0))
     }
-
-    val currentChannelIndex = remember(displayedChannels, activeChannelId) {
-        displayedChannels.indexOfFirst { it.streamId == activeChannelId }
-    }
-
-    val drawerListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = (currentChannelIndex - 3).coerceAtLeast(0)
-    )
     val activeChannelFocusRequester = remember { FocusRequester() }
     val firstChannelFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(activeFilter, currentChannelIndex, displayedChannels.size) {
+    LaunchedEffect(shownFilter, currentChannelIndex, displayedChannels.size) {
         if (currentChannelIndex < 0 && displayedChannels.isNotEmpty() && isTv) {
             // The playing channel is not in this list (e.g. favourites without it): start at
             // the top instead of leaving the remote with nothing focused.
@@ -449,7 +445,7 @@ internal fun SmartQuickZapDrawer(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "זפזופ מהיר (${displayedChannels.size})",
+                text = if (isListReady) "זפזופ מהיר (${displayedChannels.size})" else "זפזופ מהיר",
                 style = MaterialTheme.typography.titleLarge,
                 color = PlatinumText
             )
@@ -470,20 +466,21 @@ internal fun SmartQuickZapDrawer(
                 LuminaFilterPill(
                     label = QuickZapFilter.CONTEXT.label,
                     selected = activeFilter == QuickZapFilter.CONTEXT,
-                    onClick = { activeFilter = QuickZapFilter.CONTEXT },
+                    onClick = { chooseFilter(QuickZapFilter.CONTEXT) },
                     testTag = "quick_zap_filter_context"
                 )
             }
             LuminaFilterPill(
-                label = "${QuickZapFilter.FAVORITES.label} (${favoriteChannels.size})",
+                label = zapList?.let { "${QuickZapFilter.FAVORITES.label} (${it.favoriteCount})" }
+                    ?: QuickZapFilter.FAVORITES.label,
                 selected = activeFilter == QuickZapFilter.FAVORITES,
-                onClick = { activeFilter = QuickZapFilter.FAVORITES },
+                onClick = { chooseFilter(QuickZapFilter.FAVORITES) },
                 testTag = "quick_zap_filter_favorites"
             )
             LuminaFilterPill(
                 label = QuickZapFilter.ALL.label,
                 selected = activeFilter == QuickZapFilter.ALL,
-                onClick = { activeFilter = QuickZapFilter.ALL },
+                onClick = { chooseFilter(QuickZapFilter.ALL) },
                 testTag = "quick_zap_filter_all"
             )
         }
@@ -520,7 +517,9 @@ internal fun SmartQuickZapDrawer(
             )
         }
 
-        if (displayedChannels.isEmpty()) {
+        if (!isListReady) {
+            Spacer(Modifier.weight(1f))
+        } else if (displayedChannels.isEmpty()) {
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -528,7 +527,7 @@ internal fun SmartQuickZapDrawer(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (activeFilter == QuickZapFilter.FAVORITES) {
+                    text = if (shownFilter == QuickZapFilter.FAVORITES && searchQuery.isBlank()) {
                         "אין עדיין ערוצים במועדפים."
                     } else {
                         "לא נמצאו ערוצים תואמים."
@@ -565,7 +564,7 @@ internal fun SmartQuickZapDrawer(
                                     ObsidianGlassBorder
                                 },
                                 onClick = {
-                                    onSelectChannel(ch, baseList)
+                                    onSelectChannel(ch, zapList?.base.orEmpty())
                                     onClose()
                                 }
                             )
