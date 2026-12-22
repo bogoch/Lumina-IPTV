@@ -841,7 +841,6 @@ fun SettingsScreen(
                                 LuminaFilterPill(
                                     label = lang.labelHe,
                                     selected = preferredSubtitleLang == lang,
-                                    accentGold = lang == PreferredLanguagePref.HEBREW,
                                     onClick = { onChangePreferredSubtitleLang(lang) },
                                     testTag = "pref_sub_lang_${lang.name.lowercase()}"
                                 )
@@ -872,7 +871,6 @@ fun SettingsScreen(
                                 LuminaFilterPill(
                                     label = col.labelHe,
                                     selected = subtitleStyle.color == col,
-                                    accentGold = col == SubtitleColorPref.YELLOW,
                                     onClick = { onChangeSubtitleColor(col) },
                                     testTag = "sub_color_${col.name.lowercase()}"
                                 )

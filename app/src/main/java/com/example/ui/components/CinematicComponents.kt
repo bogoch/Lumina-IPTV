@@ -236,6 +236,7 @@ fun CategoryChipRow(
                     label = "מועדפים",
                     selected = favoritesSelected,
                     accentGold = true,
+                    icon = Icons.Filled.Favorite,
                     onClick = onSelectFavorites,
                     testTag = "category_chip_favorites"
                 )
@@ -300,10 +301,9 @@ fun LuminaFilterPill(
                     .background(if (selected && !accentGold) MaterialTheme.colorScheme.onPrimary else LiveCrimson)
             )
         }
-        val leading = icon ?: if (accentGold) Icons.Filled.Favorite else null
-        if (leading != null) {
+        if (icon != null) {
             Icon(
-                imageVector = leading,
+                imageVector = icon,
                 contentDescription = null,
                 tint = fg,
                 modifier = Modifier.size(14.dp)

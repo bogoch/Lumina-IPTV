@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -210,7 +211,7 @@ fun MoviesScreen(
                 LuminaFilterPill(
                     label = "טרם נצפו",
                     selected = unwatchedOnly,
-                    accentGold = true,
+                    icon = Icons.Filled.VisibilityOff,
                     onClick = { unwatchedOnly = !unwatchedOnly },
                     testTag = "movies_filter_unwatched"
                 )
@@ -219,7 +220,7 @@ fun MoviesScreen(
                 LuminaFilterPill(
                     label = "לצפייה מאוחר יותר",
                     selected = watchlistOnly,
-                    accentGold = true,
+                    icon = if (watchlistOnly) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                     onClick = {
                         watchlistOnly = !watchlistOnly
                         if (watchlistOnly) {
@@ -373,7 +374,7 @@ fun SeriesScreen(
                 LuminaFilterPill(
                     label = "לצפייה מאוחר יותר",
                     selected = watchlistOnly,
-                    accentGold = true,
+                    icon = if (watchlistOnly) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                     onClick = {
                         watchlistOnly = !watchlistOnly
                         if (watchlistOnly) {
