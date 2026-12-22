@@ -401,8 +401,16 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[keyAutoPlayLastChannel] = enabled }
     }
 
-    suspend fun setLastWatchedChannelId(streamId: String) {
-        context.luminaDataStore.edit { it[keyLastWatchedChannelId] = streamId }
+    /** The provider of [lastWatchedChannelId]; blank when it was saved by an older version. */
+    val lastWatchedPlaylistId: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[stringPreferencesKey("last_watched_playlist_id")] ?: ""
+    }
+
+    suspend fun setLastWatchedChannel(playlistId: String, streamId: String) {
+        context.luminaDataStore.edit {
+            it[keyLastWatchedChannelId] = streamId
+            it[stringPreferencesKey("last_watched_playlist_id")] = playlistId
+        }
     }
 
     suspend fun setSubtitleSize(size: SubtitleSizePref) {
