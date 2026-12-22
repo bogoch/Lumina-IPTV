@@ -60,16 +60,6 @@ class AutoRemindersTest {
     }
 
     @Test
-    fun supersededFindsAutoReminderWhoseStartMoved() {
-        val old = com.example.data.local.ScheduledReminderRecord("fix_1::${now + hour}", "fix_1", "ליגה", "A - B", now + hour)
-        val manual = com.example.data.local.ScheduledReminderRecord("fix_2::${now + hour}", "fix_2", "ליגה", "C - D", now + hour)
-        val moved = AutoReminders.Candidate("fix_1", "ליגה", "A - B", now + 2 * hour)
-        val manualMoved = AutoReminders.Candidate("fix_2", "ליגה", "C - D", now + 2 * hour)
-        val result = AutoReminders.superseded(listOf(moved, manualMoved), listOf(old, manual), autoSet = setOf(old.key))
-        assertEquals(listOf(old.key), result)
-    }
-
-    @Test
     fun newOnlySkipsSeenAndScheduled() {
         val a = AutoReminders.Candidate("x", "c", "t", now + hour)
         val b = AutoReminders.Candidate("y", "c", "t", now + hour)
@@ -141,7 +131,7 @@ class MatchReminderDedupeTest {
         // One team in common but the other two are different known clubs, or another kickoff.
         val set = candidates(a).single()
         val otherAway = candidates(fx("hl_3", "Hapoel Beer Sheva", "Beitar Jerusalem"))
-        val later = candidates(fx("hl_4", "Hapoel Beer Sheva", "Maccabi Haifa", kickoff + 3_600_000L))
+        val later = candidates(fx("hl_4", "Hapoel Beer Sheva", "Maccabi Haifa", kickoff + 30 * 3_600_000L).copy(leagueNameHe = "גביע"))
         assertEquals(1, AutoReminders.newOnly(otherAway, setOf(set.key), setOf(set.key), listOf(set.record())).size)
         assertEquals(1, AutoReminders.newOnly(later, setOf(set.key), setOf(set.key), listOf(set.record())).size)
     }
@@ -154,11 +144,101 @@ class MatchReminderDedupeTest {
     }
 
     @Test
+    fun sourcesThatDisagreeOnTheKickoffGiveOneReminder() {
+        val set = candidates(highlightly).single()
+        val again = candidates(tsdb.copy(kickoffMs = kickoff - 3_600_000L))
+        assertEquals(emptyList<Any>(), AutoReminders.newOnly(again, setOf(set.key), setOf(set.key), listOf(set.record())))
+    }
+
+    @Test
     fun hubBellShowsAReminderSetFromTheOtherSource() {
         val record = candidates(tsdb).single().record()
         val other = fx("hl_5", "Beitar Jerusalem", "Maccabi Haifa", kickoff + 86_400_000L)
         val keys = AutoReminders.keysWithMatchAliases(setOf(record.key), listOf(record), listOf(highlightly, other))
         assertEquals(setOf(record.key, "fix_hl_9::${highlightly.kickoffMs}"), keys)
+    }
+}
+
+/** Postponed, cancelled and moved matches. */
+class MatchChangesTest {
+    private val now = 1_800_000_000_000L
+    private val hour = 3_600_000L
+    private val kickoff = now + 3 * hour
+
+    private fun fx(
+        id: String, start: Long = kickoff, state: MatchStatusState = MatchStatusState.PRE, off: Boolean = false,
+        home: String = "Beitar Jerusalem", away: String = "Maccabi Haifa"
+    ) = FootballFixture(
+        eventId = id, leagueSlug = "isr.1", leagueNameHe = "ליגת העל", homeTeam = home, awayTeam = away,
+        homeLogo = "", awayLogo = "", homeScore = "", awayScore = "", statusState = state,
+        statusDetail = "", kickoffMs = start, calledOff = off
+    )
+
+    private fun record(id: String, start: Long = kickoff) = com.example.data.local.ScheduledReminderRecord(
+        "fix_$id::$start", "fix_$id", "ליגת העל", "Beitar Jerusalem - Maccabi Haifa", start
+    )
+
+    private fun change(r: com.example.data.local.ScheduledReminderRecord, vararg fresh: FootballFixture, at: Long = now) =
+        AutoReminders.matchChanges(listOf(r), fresh.toList(), at).singleOrNull()
+
+    @Test
+    fun postponedMatchCancelsItsReminder() {
+        val off = change(record("1"), fx("1", state = MatchStatusState.POST, off = true))
+        assertEquals("fix_1::$kickoff", off?.record?.key)
+        assertEquals(null, off?.to)
+        // Known only from the other source.
+        assertTrue(change(record("tsdb_1"), fx("hl_2", state = MatchStatusState.POST, off = true)) != null)
+    }
+
+    @Test
+    fun missingLiveOrFinishedMatchChangesNothing() {
+        assertEquals(null, change(record("1")))
+        assertEquals(null, change(record("1"), fx("2", home = "Hapoel Haifa", away = "Bnei Sakhnin", state = MatchStatusState.POST, off = true)))
+        assertEquals(null, change(record("1"), fx("1")))
+        assertEquals(null, change(record("1"), fx("1", start = now - hour, state = MatchStatusState.IN)))
+        assertEquals(null, change(record("1"), fx("1", start = now - 2 * hour, state = MatchStatusState.POST)))
+    }
+
+    @Test
+    fun newKickoffMovesTheReminder() {
+        assertEquals("fix_1::${kickoff + hour}", change(record("1"), fx("1", start = kickoff + hour))?.to?.key)
+        // Highlightly has the new time under its own id; TheSportsDB is not trusted for that.
+        assertEquals("fix_hl_2::${kickoff + hour}", change(record("tsdb_1"), fx("hl_2", start = kickoff + hour))?.to?.key)
+        assertEquals(null, change(record("hl_2"), fx("tsdb_1", start = kickoff + hour)))
+        // Postponed, and already listed at the new date.
+        val both = change(record("hl_1"), fx("hl_1", state = MatchStatusState.POST, off = true), fx("hl_2", start = kickoff + 24 * hour))
+        assertEquals("fix_hl_2::${kickoff + 24 * hour}", both?.to?.key)
+    }
+
+    @Test
+    fun reminderThatRangFollowsOnlyARealDelay() {
+        val afterRing = kickoff - 2 * 60_000L
+        assertEquals(null, change(record("1"), fx("1", start = kickoff + 5 * 60_000L), at = afterRing))
+        assertTrue(change(record("1"), fx("1", start = kickoff + hour), at = afterRing)?.to != null)
+    }
+
+    @Test
+    fun matchTheViewerCancelledStaysCancelledWhenItMoves() {
+        val moved = AutoReminders.fixtureCandidates(listOf(fx("1", start = kickoff + hour)), setOf("beitar jerusalem"), now)
+        val r = record("1")
+        val cancelled = AutoReminders.cancelledKeys(r.streamId, r.channelName, r.programTitle, r.startTimeMs).toSet()
+        assertEquals(emptyList<Any>(), AutoReminders.newOnly(moved, cancelled, emptySet()))
+        // Dropped only because it was postponed: the new date is reminded again.
+        val dropped = AutoReminders.seenKeys(r.streamId, r.channelName, r.programTitle, r.startTimeMs).toSet()
+        assertEquals(moved, AutoReminders.newOnly(moved, dropped, emptySet()))
+        // Not yet moved: the old time is still scheduled, so no second reminder beside it.
+        assertEquals(emptyList<Any>(), AutoReminders.newOnly(moved, emptySet(), setOf(r.key), listOf(r)))
+    }
+
+    @Test
+    fun sharedReminderGoneFromTheCloudWasCancelledElsewhere() {
+        val synced = setOf("fix_1::1")
+        fun check(vararg cloud: String) = AutoReminders.cancelledElsewhere("fix_1::1", "fix_1::2", synced, cloud.toSet())
+        assertTrue(check("some_favourite"))
+        assertEquals(false, check("some_favourite", "rm::fix_1::1"))
+        assertEquals(false, check("some_favourite", "rm::fix_1::2")) // moved there already
+        assertEquals(false, check()) // not loaded
+        assertEquals(false, AutoReminders.cancelledElsewhere("fix_1::1", "fix_1::2", emptySet(), setOf("some_favourite")))
     }
 }
 

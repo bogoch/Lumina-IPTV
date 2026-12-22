@@ -71,8 +71,20 @@ object Highlightly {
         return parts[0] to parts[1]
     }
 
-    /** One match object (from /matches or /matches/{id}) to a fixture. Null when it was called off. */
-    internal fun parseMatch(m: JSONObject, leagueSlug: String, leagueHe: String): FootballFixture? {
+    /** Not played yet and not on time (the rest of [dropped] stopped a match that had begun). */
+    internal fun isCalledOff(description: String): Boolean =
+        description.lowercase(Locale.ROOT).let { it.contains("postponed") || it.contains("cancel") }
+
+    /**
+     * One match object (from /matches or /matches/{id}) to a fixture. Null when it was called off,
+     * unless [includeCalledOff]: then a postponed or cancelled one is returned, marked as such.
+     */
+    internal fun parseMatch(
+        m: JSONObject,
+        leagueSlug: String,
+        leagueHe: String,
+        includeCalledOff: Boolean = false
+    ): FootballFixture? {
         val id = m.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return null
         val home = m.optJSONObject("homeTeam") ?: return null
         val away = m.optJSONObject("awayTeam") ?: return null
@@ -81,7 +93,8 @@ object Highlightly {
         if (homeName.isBlank() || awayName.isBlank()) return null
         val stateObj = m.optJSONObject("state")
         val description = stateObj?.optStringOrEmpty("description").orEmpty()
-        val state = stateOf(description) ?: return null
+        val calledOff = includeCalledOff && isCalledOff(description)
+        val state = if (calledOff) MatchStatusState.POST else stateOf(description) ?: return null
         val clock = stateObj?.optIntOrNull("clock")
         val score = stateObj?.optJSONObject("score")?.optStringOrEmpty("current")?.let { splitScore(it) }
         return FootballFixture(
@@ -99,19 +112,26 @@ object Highlightly {
             kickoffMs = parseTimestampUtc(m.optStringOrEmpty("date")),
             venue = m.optJSONObject("venue")?.optStringOrEmpty("name").orEmpty(),
             homeTeamId = home.opt("id")?.toString().orEmpty(),
-            awayTeamId = away.opt("id")?.toString().orEmpty()
+            awayTeamId = away.opt("id")?.toString().orEmpty(),
+            calledOff = calledOff
         )
     }
 
     /** Body of GET /matches?leagueId=..&date=.. */
-    fun parseMatchList(body: String, leagueSlug: String, leagueHe: String, leagueId: String): List<FootballFixture> {
+    fun parseMatchList(
+        body: String,
+        leagueSlug: String,
+        leagueHe: String,
+        leagueId: String,
+        includeCalledOff: Boolean = false
+    ): List<FootballFixture> {
         val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
         val out = ArrayList<FootballFixture>(data.length())
         for (i in 0 until data.length()) {
             val m = data.optJSONObject(i) ?: continue
             val lid = m.optJSONObject("league")?.opt("id")?.toString()
             if (lid != null && lid != leagueId) continue
-            parseMatch(m, leagueSlug, leagueHe)?.let { out.add(it) }
+            parseMatch(m, leagueSlug, leagueHe, includeCalledOff)?.let { out.add(it) }
         }
         return out
     }

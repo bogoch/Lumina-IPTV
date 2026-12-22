@@ -29,6 +29,10 @@ class MatchIdentity(league: String, home: String, away: String, val kickoffMs: L
         }
     }
 
+    /** Same competition and both teams, with a kickoff that may have moved by up to [withinMs]. */
+    fun isSameTeams(other: MatchIdentity, withinMs: Long): Boolean =
+        abs(kickoffMs - other.kickoffMs) <= withinMs && league == other.league && home == other.home && away == other.away
+
     /** Saved with the reminders the app already set; ends with the start time like the other keys. */
     val seenKey: String get() = "$SEEN_PREFIX$league::$home::$away::$kickoffMs"
 

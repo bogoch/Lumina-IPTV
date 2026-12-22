@@ -94,6 +94,7 @@ class HighlightlyClient(
     /**
      * Fixtures of one league on [day] (yyyy-MM-dd, device time zone). Null when Highlightly has no
      * answer (no key, nothing cached, or the call failed), so the caller can use another source.
+     * Postponed and cancelled matches are included, marked [FootballFixture.calledOff].
      */
     suspend fun scoreboard(leagueSlug: String, leagueHe: String, day: String, use: QuotaUse): List<FootballFixture>? {
         val leagueId = Highlightly.leagueIds[leagueSlug] ?: return null
@@ -123,7 +124,7 @@ class HighlightlyClient(
                 .build()
                 .toString()
             val body = get(url) ?: return@withLock entry?.fixtures
-            val parsed = runCatching { Highlightly.parseMatchList(body, leagueSlug, leagueHe, leagueId) }.getOrNull()
+            val parsed = runCatching { Highlightly.parseMatchList(body, leagueSlug, leagueHe, leagueId, includeCalledOff = true) }.getOrNull()
                 ?: return@withLock entry?.fixtures
             dayCache[cacheKey] = DayEntry(now, parsed)
             parsed
