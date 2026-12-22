@@ -2,6 +2,8 @@ package com.example.data.iptv
 
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
+import com.example.data.football.MatchIdentity
+import com.example.data.football.isFor
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.ScheduledReminderRecord
@@ -143,15 +145,30 @@ object AutoReminders {
     fun programmeKey(title: String, startMs: Long): String =
         "prog::${normalize(title.replace('|', '/')).take(100)}::$startMs"
 
+    /** Reminder keys for the bells: the saved ones, plus each listed match reminded from another source. */
+    fun keysWithMatchAliases(
+        keys: Set<String>,
+        records: List<ScheduledReminderRecord>,
+        fixtures: List<FootballFixture>
+    ): Set<String> {
+        val matchReminders = records.filter { it.isFootballFixture }
+        if (matchReminders.isEmpty()) return keys
+        return keys + fixtures.filter { fx -> matchReminders.any { it.isFor(fx) } }
+            .map { MatchReminderManager.reminderKey("fix_${it.eventId}", it.kickoffMs) }
+    }
+
     /** What to remember about a reminder that was set or cancelled, so it is never set again by itself. */
-    fun seenKeys(streamId: String, title: String, startMs: Long): List<String> {
+    fun seenKeys(streamId: String, channelName: String, title: String, startMs: Long): List<String> {
         val key = MatchReminderManager.reminderKey(streamId, startMs)
-        return if (streamId.startsWith("fix_")) listOf(key) else listOf(key, programmeKey(title, startMs))
+        return if (streamId.startsWith("fix_")) {
+            listOfNotNull(key, MatchIdentity.ofReminder(streamId, channelName, title, startMs)?.seenKey)
+        } else listOf(key, programmeKey(title, startMs))
     }
 
     /**
      * Candidates not set before by the app and not already scheduled. A guide programme counts as
-     * set when it was set on another channel too: a rescan may pick another feed of it.
+     * set when it was set on another channel too: a rescan may pick another feed of it. A match
+     * counts as set when it was set from another source, which has another id for it.
      */
     fun newOnly(
         candidates: List<Candidate>,
@@ -161,9 +178,16 @@ object AutoReminders {
     ): List<Candidate> {
         val programmes = existing.filterNot { it.isFootballFixture }
             .mapTo(HashSet()) { programmeKey(it.programTitle, it.startTimeMs) }
+        // Grows as candidates are accepted, so one list with the match twice sets it once.
+        val matches = (existing.mapNotNull { MatchIdentity.of(it) } + seen.mapNotNull { MatchIdentity.fromSeenKey(it) })
+            .toMutableList()
         return candidates.filter { c ->
             if (c.key in seen || c.key in scheduled) return@filter false
-            if (c.streamId.startsWith("fix_")) return@filter true
+            if (c.streamId.startsWith("fix_")) {
+                val match = MatchIdentity.ofReminder(c.streamId, c.channelName, c.title, c.startMs)
+                    ?: return@filter true
+                return@filter matches.none { it.isSameMatch(match) }.also { isNew -> if (isNew) matches += match }
+            }
             val programme = programmeKey(c.title, c.startMs)
             programme !in seen && programme !in programmes
         }

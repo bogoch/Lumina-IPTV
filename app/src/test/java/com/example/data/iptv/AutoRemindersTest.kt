@@ -83,7 +83,7 @@ class AutoRemindersTest {
     fun sameProgrammeOnAnotherChannelIsNotSetAgain() {
         val start = now + hour
         val onOtherFeed = AutoReminders.Candidate("b", "ערוץ ב", "דרבי ירושלים", start)
-        val seen = AutoReminders.seenKeys("a", "דרבי   ירושלים", start).toSet()
+        val seen = AutoReminders.seenKeys("a", "ערוץ א", "דרבי   ירושלים", start).toSet()
         assertTrue("a::$start" in seen)
         // Set on channel a, then cancelled: stays cancelled.
         assertEquals(emptyList<AutoReminders.Candidate>(), AutoReminders.newOnly(listOf(onOtherFeed), seen, emptySet()))
@@ -97,6 +97,68 @@ class AutoRemindersTest {
         val rerun = onOtherFeed.copy(startMs = start + 5 * hour)
         val other = onOtherFeed.copy(title = "דרבי תל אביב")
         assertEquals(listOf(rerun, other), AutoReminders.newOnly(listOf(rerun, other), seen, setOf("a::$start"), listOf(existing)))
+    }
+}
+
+/** The Israeli league comes from TheSportsDB in the background and from Highlightly in the hub. */
+class MatchReminderDedupeTest {
+    private val now = 1_800_000_000_000L
+    private val kickoff = now + 3 * 3_600_000L
+    private val followed = setOf("beitar jerusalem", "hapoel beer sheva")
+
+    private fun fx(id: String, home: String, away: String, start: Long = kickoff) = FootballFixture(
+        eventId = id, leagueSlug = "isr.1", leagueNameHe = "ליגת העל", homeTeam = home, awayTeam = away,
+        homeLogo = "", awayLogo = "", homeScore = "", awayScore = "", statusState = MatchStatusState.PRE,
+        statusDetail = "", kickoffMs = start
+    )
+
+    private fun candidates(vararg f: FootballFixture) = AutoReminders.fixtureCandidates(f.toList(), followed, now)
+
+    private fun AutoReminders.Candidate.record() =
+        com.example.data.local.ScheduledReminderRecord(key, streamId, channelName, title, startMs)
+
+    private val tsdb = fx("tsdb_1", "Hapoel Be'er Sheva", "Beitar Jerusalem")
+    private val highlightly = fx("hl_9", "Hapoel Beer Sheva", "Beitar Jerusalem FC", kickoff + 5 * 60_000L)
+
+    @Test
+    fun matchFromAnotherSourceIsNotRemindedTwice() {
+        val set = candidates(tsdb).single()
+        val again = candidates(highlightly)
+        assertEquals(1, again.size)
+        assertEquals(emptyList<Any>(), AutoReminders.newOnly(again, setOf(set.key), setOf(set.key), listOf(set.record())))
+        // Cancelled by the viewer: the other source does not bring it back.
+        val seen = AutoReminders.seenKeys(set.streamId, set.channelName, set.title, set.startMs).toSet()
+        assertEquals(emptyList<Any>(), AutoReminders.newOnly(again, seen, emptySet()))
+        // Both sources in one list.
+        assertEquals(1, AutoReminders.newOnly(candidates(tsdb, highlightly), emptySet(), emptySet()).size)
+    }
+
+    @Test
+    fun differentMatchesAtTheSameTimeStaySeparate() {
+        val a = fx("tsdb_1", "Hapoel Beer Sheva", "Maccabi Haifa")
+        val b = fx("tsdb_2", "Beitar Jerusalem", "Hapoel Haifa")
+        assertEquals(2, AutoReminders.newOnly(candidates(a, b), emptySet(), emptySet()).size)
+        // One team in common but the other two are different known clubs, or another kickoff.
+        val set = candidates(a).single()
+        val otherAway = candidates(fx("hl_3", "Hapoel Beer Sheva", "Beitar Jerusalem"))
+        val later = candidates(fx("hl_4", "Hapoel Beer Sheva", "Maccabi Haifa", kickoff + 3_600_000L))
+        assertEquals(1, AutoReminders.newOnly(otherAway, setOf(set.key), setOf(set.key), listOf(set.record())).size)
+        assertEquals(1, AutoReminders.newOnly(later, setOf(set.key), setOf(set.key), listOf(set.record())).size)
+    }
+
+    @Test
+    fun unknownSpellingOfOneTeamStillMatches() {
+        val set = candidates(fx("tsdb_1", "Beitar Jerusalem", "Ironi Modiin")).single()
+        val again = candidates(fx("hl_1", "Beitar Jerusalem", "Ironi Modi'in Maccabim"))
+        assertEquals(emptyList<Any>(), AutoReminders.newOnly(again, emptySet(), emptySet(), listOf(set.record())))
+    }
+
+    @Test
+    fun hubBellShowsAReminderSetFromTheOtherSource() {
+        val record = candidates(tsdb).single().record()
+        val other = fx("hl_5", "Beitar Jerusalem", "Maccabi Haifa", kickoff + 86_400_000L)
+        val keys = AutoReminders.keysWithMatchAliases(setOf(record.key), listOf(record), listOf(highlightly, other))
+        assertEquals(setOf(record.key, "fix_hl_9::${highlightly.kickoffMs}"), keys)
     }
 }
 
