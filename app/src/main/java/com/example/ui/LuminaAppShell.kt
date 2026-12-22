@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -987,7 +988,8 @@ fun LuminaAuthenticatedRoot(
                 com.example.data.tv.WatchNextEvents.consume()
                 luminaViewModel.resumeHistoryItemByKey(key)
             }
-            val shortcut by AppShortcutEvents.pending.collectAsStateWithLifecycle()
+            // Only the screen in front: an older one, still in picture-in-picture, must not take it.
+            val shortcut by AppShortcutEvents.pending.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
             LaunchedEffect(shortcut) {
                 val chosen = shortcut ?: return@LaunchedEffect
                 luminaViewModel.onShortcutOpened()
