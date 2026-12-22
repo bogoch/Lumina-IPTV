@@ -50,7 +50,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -68,7 +67,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -796,17 +794,14 @@ fun ChannelCard(
                         )
                     }
                 }
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp)),
                     color = LiveCrimson,
-                    trackColor = ObsidianSurfaceHighest,
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
+                    trackColor = ObsidianSurfaceHighest
                 )
                 if (isTv && rowFocused && nowDescription.isNotEmpty()) {
                     Text(
@@ -1211,7 +1206,7 @@ fun ContinueWatchingCard(
             }
 
             if (!isLive && item.durationMs > 0L) {
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { item.progressFraction },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1288,7 +1283,7 @@ fun SyncProgressBanner(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { syncProgress.fraction.coerceIn(0.05f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.components.heCount
 import com.example.ui.theme.ElectricSapphireBright
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,7 +49,6 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -969,7 +969,7 @@ private fun EpisodeCardRow(
                 )
             }
             if (progress != null && progress.durationMs > 0L) {
-                LinearProgressIndicator(
+                LuminaProgressBar(
                     progress = { progress.progressFraction },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

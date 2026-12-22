@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.theme.EaseDrawer
 import com.example.ui.theme.EaseOutStrong
 import androidx.compose.ui.unit.IntOffset
@@ -84,7 +85,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -2228,7 +2228,7 @@ fun LuminaPlayerScreen(
                                     )
                                 }
                                 if (curProg != null) {
-                                    LinearProgressIndicator(
+                                    LuminaProgressBar(
                                         progress = { nowNext.progressFraction() },
                                         modifier = Modifier
                                             .fillMaxWidth()

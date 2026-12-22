@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.theme.ElectricSapphireBright
 import com.example.ui.components.Bidi
 import androidx.annotation.OptIn
@@ -39,7 +40,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -263,7 +263,7 @@ internal fun GestureHudOverlay(
                             color = PlatinumText
                         )
                     }
-                    LinearProgressIndicator(
+                    LuminaProgressBar(
                         progress = { state.fraction.coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -299,7 +299,7 @@ internal fun GestureHudOverlay(
                             color = PlatinumText
                         )
                     }
-                    LinearProgressIndicator(
+                    LuminaProgressBar(
                         progress = { state.fraction.coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -742,7 +742,7 @@ internal fun NextEpisodeCountdownCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            LinearProgressIndicator(
+            LuminaProgressBar(
                 progress = { ((10 - secondsRemaining) / 10f).coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()

@@ -50,6 +50,7 @@ import com.example.data.update.AppUpdateInfo
 import com.example.data.update.AppUpdateManager
 import com.example.data.update.AppUpdateState
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.LuminaProgressBar
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.LiveCrimson
@@ -185,7 +186,7 @@ fun AppUpdateDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             val progress = state.progress
                             if (progress != null) {
-                                LinearProgressIndicator(
+                                LuminaProgressBar(
                                     progress = { progress },
                                     modifier = Modifier.fillMaxWidth(),
                                     color = ElectricSapphire
@@ -198,7 +199,8 @@ fun AppUpdateDialog(
                             } else {
                                 LinearProgressIndicator(
                                     modifier = Modifier.fillMaxWidth(),
-                                    color = ElectricSapphire
+                                    color = ElectricSapphire,
+                                    gapSize = 0.dp
                                 )
                                 Text("מוריד…", style = MaterialTheme.typography.bodySmall, color = SlateMutedText)
                             }
