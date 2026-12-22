@@ -166,6 +166,7 @@ import com.example.data.football.FootballMatchDetails
 import com.example.data.iptv.XtreamClient
 import com.example.data.local.MeasuredQuality
 import com.example.data.local.StreamQualityMemory
+import com.example.data.local.AudioDelayMemory
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.BufferProfile
 import com.example.data.local.CachedChannelEntity
@@ -490,6 +491,14 @@ fun LuminaPlayerScreen(
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(loadControl)
             .build()
+    }
+
+    // Each live channel keeps its own audio sync offset; a film or an episode starts at 0.
+    val audioDelayKey = AudioDelayMemory.key(
+        request.playlistId, request.contentType, request.itemKey, request.isCatchup
+    )
+    LaunchedEffect(audioDelayKey ?: request.itemKey) {
+        audioDelayMs = audioDelayKey?.let { AudioDelayMemory.delayMs(context, it) } ?: 0
     }
 
     // Apply real-time audio sync delay
@@ -2623,7 +2632,10 @@ fun LuminaPlayerScreen(
         if (showAudioSyncDialog) {
             AudioSyncDialog(
                 audioDelayMs = audioDelayMs,
-                onChangeAudioDelayMs = { audioDelayMs = it },
+                onChangeAudioDelayMs = { delay ->
+                    audioDelayMs = delay
+                    audioDelayKey?.let { AudioDelayMemory.record(context, it, delay) }
+                },
                 onDismiss = { showAudioSyncDialog = false }
             )
         }
