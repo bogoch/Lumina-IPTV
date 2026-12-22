@@ -735,6 +735,8 @@ fun LuminaAuthenticatedRoot(
                                         hiddenChannelsCount = hiddenChannels.size,
                                         onOpenHiddenChannels = { showHiddenChannels = true },
                                         onSignOut = {
+                                            // Kept on the device, not per account.
+                                            luminaViewModel.clearRecentSearches()
                                             signOutGoogle(credentialManager, scope)
                                         },
                                         bufferProfile = bufferProfilePref,
