@@ -447,15 +447,23 @@ class LuminaViewModel(
     val preferIsraeliStreamsPref: StateFlow<Boolean> = prefsRepo.preferIsraeliStreams
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
 
-    private val _footballDayOffset = MutableStateFlow(0)
-    val footballDayOffset: StateFlow<Int> = _footballDayOffset.asStateFlow()
+    private val footballDays = FootballDays()
 
-    private val _footballFixtures = MutableStateFlow<List<FootballFixture>>(emptyList())
-    val footballFixtures: StateFlow<List<FootballFixture>> = _footballFixtures.asStateFlow()
+    /** The football hub's day tab and that day's matches. */
+    val footballDayOffset: StateFlow<Int> = footballDays.selectedDay
+    val footballFixtures: StateFlow<List<FootballFixture>> = footballDays.shown
+
+    /** Today's matches, for the home screen and the goal check, whatever day the hub is on. */
+    val todayFootballFixtures: StateFlow<List<FootballFixture>> = footballDays.today
+
+    /** Every match the hub or the home screen may show. */
+    private val listedFixtures = combine(footballDays.shown, footballDays.today) { shown, today ->
+        (shown + today).distinctBy { it.eventId }
+    }.distinctUntilChanged()
 
     /** Keys of the set reminders. A match on screen counts also when it was set from another source. */
     val scheduledReminderKeys: StateFlow<Set<String>> =
-        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, _footballFixtures) { keys, records, fixtures ->
+        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, listedFixtures) { keys, records, fixtures ->
             AutoReminders.keysWithMatchAliases(keys, records, fixtures)
         }
             .distinctUntilChanged()
@@ -807,7 +815,7 @@ class LuminaViewModel(
      * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(_footballFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
+        combine(listedFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
             if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
                 emptyMap()
             } else {
@@ -988,7 +996,7 @@ class LuminaViewModel(
         // Stagger football fixtures load so cold launch stays instantaneous and responsive
         safeScope.launch {
             delay(1200L)
-            refreshFootballFixtures(0)
+            loadFootballDay(0, silent = true)
         }
 
         // Staggered background EPG enrichment (public Israeli XMLTV + capped Short-EPG)
@@ -1142,8 +1150,8 @@ class LuminaViewModel(
                 if (req != null && req.contentType == MediaContentType.LIVE && !req.isCatchup) {
                     while (_activePlayback.value?.streamUrl == req.streamUrl) {
                         delay(GOAL_POLL_INTERVAL_MS)
-                        if (!antiSpoilerModePref.value && _footballDayOffset.value == 0) {
-                            refreshFootballFixtures(0, silent = true)
+                        if (!antiSpoilerModePref.value) {
+                            safeScope.launch { loadFootballDay(0, silent = true) }
                         }
                     }
                 }
@@ -1753,7 +1761,7 @@ class LuminaViewModel(
 
     fun openReminderTarget(record: ScheduledReminderRecord) {
         if (record.isFootballFixture) {
-            val fx = fixtureOf(record, _footballFixtures.value)
+            val fx = fixtureOf(record, footballDays.today.value + footballDays.shown.value)
             if (fx != null) {
                 onFixtureWatchClicked(fx)
                 return
@@ -1787,7 +1795,7 @@ class LuminaViewModel(
                     startTimeMs = reminder.startTimeMs
                 )
             if (record.isFootballFixture) {
-                if (fixtureOf(record, _footballFixtures.value) == null) {
+                if (fixtureOf(record, footballDays.today.value + footballDays.shown.value) == null) {
                     val leagues = prefsRepo.followedLeagues.first()
                     val today = runCatching {
                         footballApiClient.fetchScoreboards(leagues, 0, QuotaUse.CACHE_ONLY)
@@ -2910,58 +2918,66 @@ class LuminaViewModel(
         return relevant
     }
 
+    /** Selects the football hub's day tab and loads its matches. */
+    fun refreshFootballFixtures(
+        dayOffset: Int = footballDays.selectedDay.value,
+        userInitiated: Boolean = false
+    ) {
+        footballDays.select(dayOffset)
+        safeScope.launch { loadFootballDay(dayOffset, userInitiated = userInitiated) }
+    }
+
     /**
+     * Loads one day's matches; never changes the day selected in the hub.
+     *
      * [userInitiated]: the viewer opened or refreshed the football hub, so Highlightly (Israeli
      * Premier League) may be called. Anything else, including the background goal check, reads
      * Highlightly from cache only, to keep within its free daily allowance.
      */
-    fun refreshFootballFixtures(
-        dayOffset: Int = _footballDayOffset.value,
+    private suspend fun loadFootballDay(
+        dayOffset: Int,
         silent: Boolean = false,
         userInitiated: Boolean = false
     ) {
-        _footballDayOffset.value = dayOffset
-        safeScope.launch {
-            if (!silent) _footballLoading.value = true
-            val leagues = prefsRepo.followedLeagues.first()
-            val day = runCatching {
-                val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
-                footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
-            }.getOrNull()
-            val list = day?.fixtures.orEmpty()
+        if (!silent) _footballLoading.value = true
+        val leagues = prefsRepo.followedLeagues.first()
+        val day = runCatching {
+            val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
+            footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
+        }.getOrNull()
+        val list = day?.fixtures.orEmpty()
 
-            // Goals in OTHER live matches (never the one being watched). Each score reading keeps
-            // the time its data was fetched: a cached answer that only now shows a goal from minutes
-            // ago is old news, and a fresh goal can be replayed from just before it.
-            if (dayOffset == 0 && list.isNotEmpty()) {
-                val prevScores = lastKnownFixtureScores
-                val nowMs = System.currentTimeMillis()
-                val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
-                if (prevScores.isNotEmpty() &&
-                    _activePlayback.value != null &&
-                    !antiSpoilerModePref.value
-                ) {
-                    val goal = com.example.data.football.GoalAlerts.findGoal(list, prevScores, asOf, nowMs) {
-                        isFixtureCurrentlyWatched(it)
-                    }
-                    if (goal != null) {
-                        val fx = goal.fixture
-                        _activeGoalAlert.value = LiveGoalAlert(
-                            fixture = fx,
-                            scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
-                            scoreText = "${fx.homeScore} - ${fx.awayScore}",
-                            replayFromMs = goal.replayFromMs
-                        )
-                    }
+        // Goals in OTHER live matches (never the one being watched). Each score reading keeps
+        // the time its data was fetched: a cached answer that only now shows a goal from minutes
+        // ago is old news, and a fresh goal can be replayed from just before it.
+        if (dayOffset == 0 && list.isNotEmpty()) {
+            val prevScores = lastKnownFixtureScores
+            val nowMs = System.currentTimeMillis()
+            val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
+            if (prevScores.isNotEmpty() &&
+                _activePlayback.value != null &&
+                !antiSpoilerModePref.value
+            ) {
+                val goal = com.example.data.football.GoalAlerts.findGoal(list, prevScores, asOf, nowMs) {
+                    isFixtureCurrentlyWatched(it)
                 }
-                lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
+                if (goal != null) {
+                    val fx = goal.fixture
+                    _activeGoalAlert.value = LiveGoalAlert(
+                        fixture = fx,
+                        scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
+                        scoreText = "${fx.homeScore} - ${fx.awayScore}",
+                        replayFromMs = goal.replayFromMs
+                    )
+                }
             }
-
-            _footballFixtures.value = list
-            if (!silent) _footballLoading.value = false
-            applyMatchChanges(day?.fresh.orEmpty())
-            if (dayOffset == 0 || dayOffset == 1) scheduleFixtureAutoReminders(list)
+            lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
         }
+
+        footballDays.publish(dayOffset, list)
+        if (!silent) _footballLoading.value = false
+        applyMatchChanges(day?.fresh.orEmpty())
+        if (dayOffset == 0 || dayOffset == 1) scheduleFixtureAutoReminders(list)
     }
 
     /** Followed teams' matches today/tomorrow, and guide keyword hits, get reminders by themselves. */
@@ -3136,7 +3152,7 @@ class LuminaViewModel(
     fun setAutoRemindFollowedTeams(enabled: Boolean) {
         safeScope.launch {
             prefsRepo.setAutoRemindFollowedTeams(enabled)
-            if (enabled) scheduleFixtureAutoReminders(_footballFixtures.value)
+            if (enabled) scheduleFixtureAutoReminders((footballDays.today.value + footballDays.shown.value).distinctBy { it.eventId })
         }
     }
 
@@ -3157,7 +3173,9 @@ class LuminaViewModel(
     fun toggleFollowedLeague(slug: String) {
         safeScope.launch {
             prefsRepo.toggleFollowedLeague(slug)
-            refreshFootballFixtures(_footballDayOffset.value)
+            refreshFootballFixtures()
+            // The home card and the goal check follow the chosen leagues too.
+            if (footballDays.selectedDay.value != 0) loadFootballDay(0, silent = true)
         }
     }
 
@@ -3536,7 +3554,7 @@ class LuminaViewModel(
         // The hub is what's on screen now: its matches replace a drawer prefetch still running.
         if (watchPrefetchJob?.isActive == true && watchPrefetchIsHub) return
         watchPrefetchJob?.cancel()
-        val fixtures = _footballFixtures.value.sortedByDescending { it.isLive }
+        val fixtures = footballDays.shown.value.sortedByDescending { it.isLive }
         prefetchWatchTargets(fixtures, currentWatchLookupStamp(), limit = 12, forHub = true)
     }
 

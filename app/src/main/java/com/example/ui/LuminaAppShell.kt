@@ -203,6 +203,7 @@ fun LuminaAuthenticatedRoot(
     val highlightlyUsage by luminaViewModel.highlightlyUsage.collectAsStateWithLifecycle()
     val footballDayOffset by luminaViewModel.footballDayOffset.collectAsStateWithLifecycle()
     val footballFixtures by luminaViewModel.footballFixtures.collectAsStateWithLifecycle()
+    val todayFootballFixtures by luminaViewModel.todayFootballFixtures.collectAsStateWithLifecycle()
     val footballLoading by luminaViewModel.footballLoading.collectAsStateWithLifecycle()
     val pendingStreamPicker by luminaViewModel.pendingStreamPicker.collectAsStateWithLifecycle()
     val shownFixtureWatchTarget by luminaViewModel.shownFixtureWatchTarget.collectAsStateWithLifecycle()
@@ -500,7 +501,7 @@ fun LuminaAuthenticatedRoot(
                                         onNavigateToMovies = { currentTab = LuminaTab.MOVIES },
                                         onNavigateToSeries = { currentTab = LuminaTab.SERIES },
                                         sportsHub = sportsHub,
-                                        footballFixtures = footballFixtures,
+                                        footballFixtures = todayFootballFixtures,
                                         followedTeams = followedTeamsPref,
                                         antiSpoilerMode = antiSpoilerModePref,
                                         watchedMovieKeys = watchedMovieKeys,
