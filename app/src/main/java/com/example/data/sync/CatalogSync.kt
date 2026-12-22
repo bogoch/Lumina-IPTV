@@ -65,6 +65,7 @@ object CatalogSync {
                     includeIsraeliEpg = prefsRepo.autoIsraeliEpg.first(),
                     liveOnly = prefsRepo.liveOnlyMode.first(),
                     providerEpgOffsetMinutes = offsetUsed,
+                    storedEpgOffsetMinutes = prefsRepo.epgAppliedOffset(profile.id).first(),
                     onProgress = onProgress
                 )
             }

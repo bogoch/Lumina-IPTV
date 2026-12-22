@@ -4,12 +4,14 @@ import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
+import com.example.data.net.stringLimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.BufferedSource
 import org.json.JSONObject
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -21,6 +23,11 @@ class XtreamClient(
     val okHttpClient: OkHttpClient = defaultIptvOkHttpClient()
 ) {
     companion object {
+        /** Category of items whose own category is unknown. */
+        const val DEFAULT_LIVE_CATEGORY = "כללי"
+        const val DEFAULT_VOD_CATEGORY = "סרטים"
+        const val DEFAULT_SERIES_CATEGORY = "סדרות"
+
         const val USER_AGENT = "LuminaTV/1.0 (Android; IPTV Player)"
 
         /**
@@ -60,6 +67,31 @@ class XtreamClient(
             return cleaned
         }
 
+        /** Link of a movie ([kind] "movie") or an episode ("series"). */
+        fun vodStreamUrl(kind: String, serverUrl: String, username: String, password: String, id: String, ext: String): String =
+            "${normalizeServerUrl(serverUrl)}/$kind/${username.trim()}/${password.trim()}/$id.$ext"
+
+        /**
+         * A saved movie or episode link with the provider's current address and login, or null when
+         * [savedUrl] isn't this provider type's [kind] link for [id].
+         */
+        fun refreshStreamUrl(
+            kind: String,
+            savedUrl: String,
+            id: String,
+            serverUrl: String,
+            username: String,
+            password: String
+        ): String? {
+            if (id.isBlank() || serverUrl.isBlank() || username.isBlank() || password.isBlank()) return null
+            val path = savedUrl.trim().substringBefore('?')
+            val fileName = path.substringAfterLast('/')
+            if (!path.contains("/$kind/") || !fileName.startsWith("$id.")) return null
+            val ext = fileName.removePrefix("$id.")
+            if (ext.isEmpty() || !ext.all { it.isLetterOrDigit() }) return null
+            return vodStreamUrl(kind, serverUrl, username, password, id, ext)
+        }
+
         fun defaultXmltvUrl(serverUrl: String, username: String, password: String): String {
             val base = normalizeServerUrl(serverUrl)
             return "$base/xmltv.php?username=${urlEncode(username)}&password=${urlEncode(password)}"
@@ -92,6 +124,7 @@ class XtreamClient(
             return "$base/timeshift/${username.trim()}/${password.trim()}/$safeDuration/$startFormatted/$streamId.ts"
         }
 
+        private const val NO_ITEMS_MAX_BYTES = 64L
         private val CATEGORY_KEYS = setOf("category_id", "category_name")
         private val LIVE_KEYS = setOf(
             "stream_id", "name", "category_id", "stream_icon", "epg_channel_id",
@@ -144,7 +177,7 @@ class XtreamClient(
             if (!response.isSuccessful) {
                 throw IOException("השרת החזיר שגיאה (${response.code}). בדוק את פרטי ההתחברות.")
             }
-            response.body?.string() ?: throw IOException("תגובה ריקה משרת ה-IPTV.")
+            response.body?.stringLimited() ?: throw IOException("תגובה ריקה משרת ה-IPTV.")
         }
     }
 
@@ -193,6 +226,8 @@ class XtreamClient(
         action: String,
         idKey: String,
         wantedKeys: Set<String>,
+        /** Accept `{}` and `null`, which some panels send for a list with nothing in it. */
+        allowNoItems: Boolean = false,
         onItem: (fields: Map<String, String>, index: Int) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -204,6 +239,7 @@ class XtreamClient(
                 throw IOException("השרת החזיר שגיאה (${response.code}). בדוק את פרטי ההתחברות.")
             }
             val body = response.body ?: throw IOException("תגובה ריקה משרת ה-IPTV.")
+            if (allowNoItems && isNoItems(body.source())) return@withContext
             var validItems = 0
             val isArray = XtreamJsonStream.readObjects(body.source(), wantedKeys) { fields, index ->
                 if (!fields[idKey].isNullOrBlank()) validItems++
@@ -216,15 +252,28 @@ class XtreamClient(
         }
     }
 
+    private fun isNoItems(source: BufferedSource): Boolean {
+        if (source.request(NO_ITEMS_MAX_BYTES + 1)) return false
+        val text = source.buffer.snapshot().utf8().filterNot { it.isWhitespace() }
+        return text == "{}" || text == "null"
+    }
+
+    /**
+     * Category names by id. When the list can't be loaded and [required] is set (there are saved
+     * category names to lose), it throws, so the whole section fails and the cached one stays.
+     * Otherwise it is empty and every item goes under the default category: a provider whose
+     * category list never works must still sync.
+     */
     private suspend fun fetchCategoryMap(
         serverUrl: String,
         username: String,
         password: String,
-        action: String
+        action: String,
+        required: Boolean
     ): Map<String, String> {
         return try {
             val map = HashMap<String, String>()
-            streamList(serverUrl, username, password, action, "category_id", CATEGORY_KEYS) { obj, _ ->
+            streamList(serverUrl, username, password, action, "category_id", CATEGORY_KEYS, allowNoItems = true) { obj, _ ->
                 val id = obj["category_id"].orEmpty()
                 val name = obj["category_name"].orEmpty().trim()
                 if (id.isNotBlank() && name.isNotBlank()) {
@@ -234,7 +283,8 @@ class XtreamClient(
             map
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (required) throw e
             emptyMap()
         }
     }
@@ -243,16 +293,18 @@ class XtreamClient(
         playlistId: String,
         serverUrl: String,
         username: String,
-        password: String
+        password: String,
+        /** Fail when the category list can't be loaded, instead of using the default category. */
+        requireCategories: Boolean = true
     ): List<CachedChannelEntity> {
         val base = normalizeServerUrl(serverUrl)
-        val categories = fetchCategoryMap(serverUrl, username, password, "get_live_categories")
+        val categories = fetchCategoryMap(serverUrl, username, password, "get_live_categories", requireCategories)
         val result = ArrayList<CachedChannelEntity>()
         streamList(serverUrl, username, password, "get_live_streams", "stream_id", LIVE_KEYS) { obj, i ->
             val streamId = obj["stream_id"].orEmpty()
             if (streamId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Channel $streamId" }
-            val catName = categories[obj["category_id"].orEmpty()] ?: "כללי"
+            val catName = categories[obj["category_id"].orEmpty()] ?: DEFAULT_LIVE_CATEGORY
             val logo = obj["stream_icon"].orEmpty().trim()
             val epgId = obj["epg_channel_id"].orEmpty().trim()
             val num = obj["num"]?.toIntOrNull() ?: (i + 1)
@@ -284,16 +336,18 @@ class XtreamClient(
         playlistId: String,
         serverUrl: String,
         username: String,
-        password: String
+        password: String,
+        /** Fail when the category list can't be loaded, instead of using the default category. */
+        requireCategories: Boolean = true
     ): List<CachedVodEntity> {
         val base = normalizeServerUrl(serverUrl)
-        val categories = fetchCategoryMap(serverUrl, username, password, "get_vod_categories")
+        val categories = fetchCategoryMap(serverUrl, username, password, "get_vod_categories", requireCategories)
         val result = ArrayList<CachedVodEntity>()
         streamList(serverUrl, username, password, "get_vod_streams", "stream_id", VOD_KEYS) { obj, _ ->
             val streamId = obj["stream_id"].orEmpty()
             if (streamId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Movie $streamId" }
-            val catName = categories[obj["category_id"].orEmpty()] ?: "סרטים"
+            val catName = categories[obj["category_id"].orEmpty()] ?: DEFAULT_VOD_CATEGORY
             val poster = obj["stream_icon"].orEmpty().trim()
             val ext = obj["container_extension"].orEmpty().ifBlank { "mp4" }
             val rating = obj["rating"].orEmpty().take(5)
@@ -322,15 +376,17 @@ class XtreamClient(
         playlistId: String,
         serverUrl: String,
         username: String,
-        password: String
+        password: String,
+        /** Fail when the category list can't be loaded, instead of using the default category. */
+        requireCategories: Boolean = true
     ): List<CachedSeriesEntity> {
-        val categories = fetchCategoryMap(serverUrl, username, password, "get_series_categories")
+        val categories = fetchCategoryMap(serverUrl, username, password, "get_series_categories", requireCategories)
         val result = ArrayList<CachedSeriesEntity>()
         streamList(serverUrl, username, password, "get_series", "series_id", SERIES_KEYS) { obj, _ ->
             val seriesId = obj["series_id"].orEmpty()
             if (seriesId.isBlank()) return@streamList
             val name = obj["name"].orEmpty().trim().ifBlank { "Series $seriesId" }
-            val catName = categories[obj["category_id"].orEmpty()] ?: "סדרות"
+            val catName = categories[obj["category_id"].orEmpty()] ?: DEFAULT_SERIES_CATEGORY
 
             result.add(
                 CachedSeriesEntity(
@@ -413,7 +469,6 @@ class XtreamClient(
         username: String,
         password: String
     ): SeriesDetails {
-        val base = normalizeServerUrl(serverUrl)
         val raw = fetchJsonText(
             serverUrl,
             username,
@@ -450,7 +505,7 @@ class XtreamClient(
                     val epDuration = epInfo?.optString("duration", "") ?: ""
                     val epThumb = epInfo?.optString("movie_image", "")?.ifBlank { series.posterUrl }
                         ?: series.posterUrl
-                    val epStreamUrl = "$base/series/${username.trim()}/${password.trim()}/$epId.$ext"
+                    val epStreamUrl = vodStreamUrl("series", serverUrl, username, password, epId, ext)
 
                     epList.add(
                         SeriesEpisode(

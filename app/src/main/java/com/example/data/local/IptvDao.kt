@@ -30,6 +30,9 @@ interface IptvDao {
     @Query("SELECT * FROM cached_vod WHERE playlistId = :playlistId ORDER BY addedTimestamp DESC, name ASC")
     fun observeVod(playlistId: String): Flow<List<CachedVodEntity>>
 
+    @Query("SELECT streamUrl FROM cached_vod WHERE playlistId = :playlistId AND streamId = :streamId LIMIT 1")
+    suspend fun vodStreamUrl(playlistId: String, streamId: String): String?
+
     @Query("SELECT DISTINCT categoryName FROM cached_vod WHERE playlistId = :playlistId ORDER BY categoryName ASC")
     fun observeVodCategories(playlistId: String): Flow<List<String>>
 
@@ -51,6 +54,16 @@ interface IptvDao {
 
     @Query("DELETE FROM cached_series WHERE playlistId = :playlistId")
     suspend fun deleteSeriesForPlaylist(playlistId: String)
+
+    // --- REAL CATEGORY NAMES (anything but the default one) ---
+    @Query("SELECT EXISTS(SELECT 1 FROM cached_channels WHERE playlistId = :playlistId AND categoryName != :defaultName)")
+    suspend fun hasNamedChannelCategories(playlistId: String, defaultName: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM cached_vod WHERE playlistId = :playlistId AND categoryName != :defaultName)")
+    suspend fun hasNamedVodCategories(playlistId: String, defaultName: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM cached_series WHERE playlistId = :playlistId AND categoryName != :defaultName)")
+    suspend fun hasNamedSeriesCategories(playlistId: String, defaultName: String): Boolean
 
     // --- EPG PROGRAMS ---
     @Query(
@@ -90,6 +103,12 @@ interface IptvDao {
     @Query("DELETE FROM cached_epg WHERE playlistId = :playlistId")
     suspend fun deleteEpgForPlaylist(playlistId: String)
 
+    @Query("DELETE FROM cached_epg WHERE playlistId = :playlistId AND endTimeMs <= :nowMs")
+    suspend fun deleteEndedEpg(playlistId: String, nowMs: Long)
+
+    @Query("DELETE FROM cached_epg WHERE playlistId = :playlistId AND channelEpgId IN (:channelKeys)")
+    suspend fun deleteEpgForChannels(playlistId: String, channelKeys: List<String>)
+
     // --- GLOBAL LOCAL SEARCH ---
     @Query("SELECT * FROM cached_channels WHERE playlistId = :playlistId AND (name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%') LIMIT 60")
     fun searchChannels(playlistId: String, query: String): Flow<List<CachedChannelEntity>>
@@ -124,6 +143,20 @@ interface IptvDao {
     @Transaction
     suspend fun replaceEpg(playlistId: String, programs: List<CachedEpgEntity>) {
         deleteEpgForPlaylist(playlistId)
+        programs.chunked(500).forEach { insertEpgPrograms(it) }
+    }
+
+    /**
+     * Like [replaceEpg], but a channel with nothing on now or later in [programs] keeps its stored
+     * programmes that have not ended yet. Used when a guide feed could not be downloaded. Works in
+     * SQL only: the stored guide is never read into memory.
+     */
+    @Transaction
+    suspend fun replaceEpgKeepingUncovered(playlistId: String, programs: List<CachedEpgEntity>, nowMs: Long) {
+        deleteEndedEpg(playlistId, nowMs)
+        val covered = programs.asSequence().filter { it.endTimeMs > nowMs }.mapTo(HashSet()) { it.channelEpgId }
+        // SQLite takes at most 999 values in one query.
+        covered.chunked(500).forEach { deleteEpgForChannels(playlistId, it) }
         programs.chunked(500).forEach { insertEpgPrograms(it) }
     }
 

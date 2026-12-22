@@ -52,6 +52,10 @@ class IptvCatalogRepository(
     fun observeVod(playlistId: String): Flow<List<CachedVodEntity>> =
         dao.observeVod(playlistId)
 
+    /** The movie's link in the synced catalog, or null when it isn't there. */
+    suspend fun vodStreamUrl(playlistId: String, streamId: String): String? =
+        dao.vodStreamUrl(playlistId, streamId)?.takeIf { it.isNotBlank() }
+
     fun observeVodCategories(playlistId: String): Flow<List<String>> =
         dao.observeVodCategories(playlistId)
 
@@ -121,6 +125,8 @@ class IptvCatalogRepository(
         liveOnly: Boolean = false,
         /** The viewer's guide-time correction; applies to the provider's own XMLTV only. */
         providerEpgOffsetMinutes: Int = 0,
+        /** The correction the stored provider guide was downloaded with. */
+        storedEpgOffsetMinutes: Int = providerEpgOffsetMinutes,
         onProgress: (SyncProgress) -> Unit
     ): Result<XtreamAccountInfo?> {
         return try {
@@ -134,11 +140,13 @@ class IptvCatalogRepository(
                     )
 
                     onProgress(SyncProgress(true, "טוען ערוצי שידור חי...", 0.30f))
+                    // A failed category list only fails a section that has category names to lose.
                     val liveChannels = xtreamClient.fetchLiveChannels(
                         profile.id,
                         profile.serverUrl,
                         profile.username,
-                        profile.password
+                        profile.password,
+                        requireCategories = dao.hasNamedChannelCategories(profile.id, XtreamClient.DEFAULT_LIVE_CATEGORY)
                     )
 
                     // Live-only: an empty list (not null) also clears movies/series cached before.
@@ -148,7 +156,8 @@ class IptvCatalogRepository(
                             profile.id,
                             profile.serverUrl,
                             profile.username,
-                            profile.password
+                            profile.password,
+                            requireCategories = dao.hasNamedVodCategories(profile.id, XtreamClient.DEFAULT_VOD_CATEGORY)
                         )
                     }.onFailure { rethrowIfCancelled(it) }.getOrNull()
 
@@ -158,7 +167,8 @@ class IptvCatalogRepository(
                             profile.id,
                             profile.serverUrl,
                             profile.username,
-                            profile.password
+                            profile.password,
+                            requireCategories = dao.hasNamedSeriesCategories(profile.id, XtreamClient.DEFAULT_SERIES_CATEGORY)
                         )
                     }.onFailure { rethrowIfCancelled(it) }.getOrNull()
 
@@ -178,7 +188,7 @@ class IptvCatalogRepository(
                             profile.password
                         )
                     }
-                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), liveChannels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes)
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), liveChannels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes, storedEpgOffsetMinutes)
                     onProgress(SyncProgress(false, "", 1f))
                     Result.success(accountInfo)
                 }
@@ -194,7 +204,7 @@ class IptvCatalogRepository(
                     dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
 
                     val epgTarget = profile.epgUrl.ifBlank { parsed.discoveredEpgUrl }
-                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes)
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes, storedEpgOffsetMinutes)
                     onProgress(SyncProgress(false, "", 1f))
                     Result.success(null)
                 }
@@ -211,7 +221,7 @@ class IptvCatalogRepository(
                     dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
 
                     val epgTarget = profile.epgUrl.ifBlank { parsed.discoveredEpgUrl }
-                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes)
+                    syncEpgBestEffort(profile.id, listOf(epgTarget, extraEpgUrl), parsed.channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes, storedEpgOffsetMinutes)
                     onProgress(SyncProgress(false, "", 1f))
                     Result.success(null)
                 }
@@ -238,6 +248,8 @@ class IptvCatalogRepository(
         extraEpgUrl: String = "",
         includeIsraeliEpg: Boolean = true,
         providerEpgOffsetMinutes: Int = 0,
+        /** The correction the stored provider guide was downloaded with. */
+        storedEpgOffsetMinutes: Int = providerEpgOffsetMinutes,
         onProgress: (SyncProgress) -> Unit
     ): Result<EpgRefreshSummary> {
         val primaryTarget = when {
@@ -255,9 +267,12 @@ class IptvCatalogRepository(
             return Result.failure(IllegalStateException("לא הוגדרה כתובת EPG לספק זה."))
         }
         return try {
-            val summary = syncEpgBestEffort(profile.id, urls, channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes)
+            val summary = syncEpgBestEffort(profile.id, urls, channels, includeIsraeliEpg, onProgress, providerEpgOffsetMinutes, storedEpgOffsetMinutes)
             onProgress(SyncProgress(false, "", 1f))
             Result.success(summary)
+        } catch (e: CancellationException) {
+            onProgress(SyncProgress())
+            throw e
         } catch (e: Exception) {
             onProgress(SyncProgress(false, "", 0f, e.localizedMessage))
             Result.failure(e)
@@ -295,7 +310,7 @@ class IptvCatalogRepository(
             val uncovered = channels.filter { it.streamId !in claimedStreamIds }
             val primary = runCatching {
                 epgParser.fetchAndParse(playlistId, PUBLIC_ISRAEL_EPG_PRIMARY, uncovered, assumeIsraeliFeed = true)
-            }.getOrDefault(emptyList())
+            }.onFailure { rethrowIfCancelled(it) }.getOrDefault(emptyList())
             acceptSourceBatch(primary)
         }
 
@@ -304,7 +319,7 @@ class IptvCatalogRepository(
             for ((_, suppUrl) in PUBLIC_ISRAEL_EPG_SUPPLEMENTS) {
                 val suppBatch = runCatching {
                     epgParser.fetchAndParse(playlistId, suppUrl, stillMissing, assumeIsraeliFeed = true)
-                }.getOrDefault(emptyList())
+                }.onFailure { rethrowIfCancelled(it) }.getOrDefault(emptyList())
                 if (suppBatch.isNotEmpty()) {
                     acceptSourceBatch(suppBatch)
                     stillMissing = findMissingIsraeliChannels(channels, claimedStreamIds)
@@ -386,7 +401,8 @@ class IptvCatalogRepository(
         channels: List<CachedChannelEntity>,
         includeIsraeliEpg: Boolean,
         onProgress: (SyncProgress) -> Unit,
-        providerEpgOffsetMinutes: Int = 0
+        providerEpgOffsetMinutes: Int = 0,
+        storedEpgOffsetMinutes: Int = providerEpgOffsetMinutes
     ): EpgRefreshSummary {
         val validUrls = epgUrls
             .flatMap { it.split('\n', ',') }
@@ -404,6 +420,13 @@ class IptvCatalogRepository(
         // one coherent source, NO later source can inject overlapping/conflicting programs onto it!
         val claimedStreamIds = HashSet<String>()
         val sourceStats = mutableListOf<String>()
+        // A feed that could not be read: channels no other feed covers keep their stored guide.
+        var feedFailed = false
+
+        fun onFeedFailure(error: Throwable) {
+            rethrowIfCancelled(error)
+            feedFailed = true
+        }
 
         fun acceptSourceBatch(sourceName: String, batch: List<CachedEpgEntity>) {
             val newlyClaimed = HashSet<String>()
@@ -426,7 +449,7 @@ class IptvCatalogRepository(
             onProgress(SyncProgress(true, "מוריד לוח שידורים ישראלי (ספורט וערוצי ישראל)...", 0.89f))
             val ilPrimary = runCatching {
                 epgParser.fetchAndParse(playlistId, PUBLIC_ISRAEL_EPG_PRIMARY, channels, assumeIsraeliFeed = true)
-            }.getOrDefault(emptyList())
+            }.onFailure(::onFeedFailure).getOrDefault(emptyList())
             acceptSourceBatch("epgshare01", ilPrimary)
 
             var stillMissing = findMissingIsraeliChannels(channels, claimedStreamIds)
@@ -435,7 +458,7 @@ class IptvCatalogRepository(
                 for ((sourceLabel, suppUrl) in PUBLIC_ISRAEL_EPG_SUPPLEMENTS) {
                     val suppPrograms = runCatching {
                         epgParser.fetchAndParse(playlistId, suppUrl, stillMissing, assumeIsraeliFeed = true)
-                    }.getOrDefault(emptyList())
+                    }.onFailure(::onFeedFailure).getOrDefault(emptyList())
                     if (suppPrograms.isNotEmpty()) {
                         acceptSourceBatch(sourceLabel, suppPrograms)
                         stillMissing = findMissingIsraeliChannels(channels, claimedStreamIds)
@@ -464,13 +487,14 @@ class IptvCatalogRepository(
             )
             val parsed = runCatching {
                 epgParser.fetchAndParse(playlistId, url, remainingChannels)
-            }.getOrDefault(emptyList()).let { list ->
+            }.onFailure(::onFeedFailure).getOrDefault(emptyList()).let { list ->
                 // The "guide time offset" setting fixes a provider feed that is hours off. It is
                 // applied here, to that feed only: the Israeli public guides and the Xtream short
                 // guide already carry correct times.
                 EpgOffset.applyToFeed(list, url, providerEpgOffsetMinutes)
             }
-            if (parsed.isNotEmpty()) providerFeedParsed = true
+            // A busy server may also answer with an empty guide: treated like a failed download.
+            if (parsed.isNotEmpty()) providerFeedParsed = true else feedFailed = true
             acceptSourceBatch(if (idx == 0) "ספק" else "חיצוני", parsed)
         }
 
@@ -483,7 +507,16 @@ class IptvCatalogRepository(
         )
         merged.clear()
         if (finalPrograms.isNotEmpty()) {
-            dao.replaceEpg(playlistId, finalPrograms)
+            // Stored times already include the correction they were downloaded with. When the viewer
+            // changed it and a provider feed arrived with the new one, old rows are dropped rather
+            // than kept hours off; when no provider feed arrived they stay, and the new correction
+            // is not marked as applied (providerGuideStored), so it is tried again later.
+            val storedTimesStillFit = storedEpgOffsetMinutes == providerEpgOffsetMinutes || !providerFeedParsed
+            if (feedFailed && storedTimesStillFit) {
+                dao.replaceEpgKeepingUncovered(playlistId, finalPrograms, nowMs)
+            } else {
+                dao.replaceEpg(playlistId, finalPrograms)
+            }
         }
         providerGuideStored[playlistId] = providerFeedParsed && finalPrograms.isNotEmpty()
 
