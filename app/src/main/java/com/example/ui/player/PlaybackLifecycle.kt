@@ -10,6 +10,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSession
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Pauses [players] when the app leaves the screen (Home on the TV remote, switching apps, screen
@@ -100,8 +104,10 @@ fun PlayerMediaSession(player: Player?, sessionId: String) {
 
 /** Whether a player screen (single or multiview) is open in this process. Read by background work. */
 object PlayerPresence {
-    private val open = java.util.concurrent.atomic.AtomicInteger(0)
-    val isOpen: Boolean get() = open.get() > 0
-    fun opened() { open.incrementAndGet() }
-    fun closed() { open.updateAndGet { (it - 1).coerceAtLeast(0) } }
+    private val open = MutableStateFlow(0)
+    /** How many player screens are open; the screens under them can stop their clocks. */
+    val openCount: StateFlow<Int> = open.asStateFlow()
+    val isOpen: Boolean get() = open.value > 0
+    fun opened() { open.update { it + 1 } }
+    fun closed() { open.update { (it - 1).coerceAtLeast(0) } }
 }

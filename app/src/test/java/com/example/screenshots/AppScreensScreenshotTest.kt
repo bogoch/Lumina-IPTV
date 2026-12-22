@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
@@ -331,7 +332,15 @@ class AppScreensScreenshotTest {
             programmeStopAtMs = stopAt, chosenStopAtMs = stopAt)
     }
 
+    @Composable private fun Guide(isTv: Boolean) = com.example.ui.screens.EpgGridView(
+        channels = channels, epgMap = epg, onPlayChannel = {}, onPlayCatchup = { _, _ -> }, onOpenArchive = {},
+        horizontalPadding = if (isTv) 24.dp else 16.dp, isTv = isTv
+    )
+
     // ---------- TV (960x540dp) ----------
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun guide_tv() = capture("guide_tv") { Shell(true, LuminaTab.LIVE) { Guide(true) } }
+
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun player_goal_tv() = goalBanner("player_goal_tv", isTv = true)
 

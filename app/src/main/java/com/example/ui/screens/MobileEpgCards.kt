@@ -27,6 +27,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,7 +119,8 @@ internal fun MobileEpgCardsList(
     channels: List<CachedChannelEntity>,
     epgMap: Map<String, List<CachedEpgEntity>>,
     scheduledReminderKeys: Set<String>,
-    nowMs: Long,
+    /** The guide's clock. Read through derived values: a card changes when its programme does. */
+    now: () -> Long,
     isLiveFilterActive: Boolean,
     isTv: Boolean,
     onPlayChannel: (CachedChannelEntity) -> Unit,
@@ -151,6 +154,10 @@ internal fun MobileEpgCardsList(
                     ?: epgMap[channel.epgChannelId]?.takeIf { channel.epgChannelId.isNotBlank() && it.isNotEmpty() }
                     ?: emptyList()).sortedBy { it.startTimeMs }
             }
+            val cardNowMs by remember(programs) {
+                derivedStateOf { GuideClock.lastChangeMs(programs, now()) }
+            }
+            val nowMs = cardNowMs
             val currentProg = remember(programs, nowMs) {
                 programs.firstOrNull { it.startTimeMs <= nowMs && it.endTimeMs > nowMs }
             }
@@ -282,7 +289,6 @@ internal fun MobileEpgCardsList(
                 if (currentProg != null) {
                     val isLiveTagged = isLiveBroadcastProgram(currentProg, channel)
                     val span = (currentProg.endTimeMs - currentProg.startTimeMs).coerceAtLeast(1L)
-                    val progress = ((nowMs - currentProg.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
 
                     Column(
                         modifier = Modifier
@@ -333,7 +339,7 @@ internal fun MobileEpgCardsList(
                             overflow = TextOverflow.Ellipsis
                         )
                         LuminaProgressBar(
-                            progress = { progress },
+                            progress = { ((now() - currentProg.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)
