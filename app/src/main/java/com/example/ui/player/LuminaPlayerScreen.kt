@@ -1988,7 +1988,10 @@ fun LuminaPlayerScreen(
                 // CENTER PLAYBACK CONTROLS (Always LTR so Previous/Rewind is left and Next/Forward is right)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            // They stay while one of them does the zapping (touch, or focus on TV).
+                            .graphicsLayer { alpha = if (zapPreview != null && !hudHoldsFocus) 0f else 1f },
                         horizontalArrangement = Arrangement.spacedBy(24.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2081,7 +2084,9 @@ fun LuminaPlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.BottomCenter),
+                        .align(Alignment.BottomCenter)
+                        // Still about the channel being left: hidden while zapping.
+                        .graphicsLayer { alpha = if (zapPreview != null) 0f else 1f },
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (request.isCatchup && request.itemKey.startsWith("catchup_")) {
