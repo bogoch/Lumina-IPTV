@@ -49,6 +49,29 @@ class ContinueWatchingTest {
     }
 
     @Test
+    fun shortEpisodeLeftForTheNextOneIsFinished() {
+        fun ep(remainingMs: Long, dur: Long) = item(MediaContentType.EPISODE, dur - remainingMs, dur)
+        assertTrue(ContinueWatching.isFinished(ep(30_000L, 300_000L)))
+        assertFalse(ContinueWatching.isFinished(ep(40_000L, 300_000L)))
+        // A clip where that is still a real part of it, a movie, and an unknown length.
+        assertFalse(ContinueWatching.isFinished(ep(30_000L, 120_000L)))
+        assertFalse(ContinueWatching.isFinished(item(MediaContentType.MOVIE, 270_000L, 300_000L)))
+        assertFalse(ContinueWatching.isFinished(item(MediaContentType.EPISODE, 270_000L, 0L)))
+    }
+
+    @Test
+    fun launcherCardOpensTheActiveProvidersItemAndNeverAChannel() {
+        val history = listOf(
+            item(MediaContentType.LIVE, 0L, key = "9", pl = "p1"),
+            item(MediaContentType.MOVIE, 600_000L, key = "9", pl = "p2"),
+            item(MediaContentType.MOVIE, 700_000L, key = "9", pl = "p1")
+        )
+        assertEquals(700_000L, ContinueWatching.launcherItem(history, "9", "p1")?.positionMs)
+        assertEquals("p2", ContinueWatching.launcherItem(history, "9", "p3")?.playlistId)
+        assertEquals(null, ContinueWatching.launcherItem(history.take(1), "9", "p1"))
+    }
+
+    @Test
     fun rowHidesShortFinishedLiveAndOtherProviders() {
         val history = listOf(
             item(MediaContentType.MOVIE, 30_000L, key = "short"),

@@ -15,6 +15,13 @@ object ContinueWatching {
     private const val FINISHED_FRACTION = 0.95f
 
     /**
+     * The next episode starts about 15 s before the end, and the position is saved every 15 s, so
+     * the last save can be about 30 s before the end.
+     */
+    private const val EPISODE_TAIL_MS = 35_000L
+    private const val SHORT_EPISODE_MIN_FRACTION = 0.8f
+
+    /**
      * Whether to write progress for an item. Live channels are always recorded (they feed "recent
      * channels" and auto-play). A movie or episode is recorded once it has played [MIN_RESUME_MS],
      * or when it already has an entry (keep that entry current). A finished entry is the
@@ -26,7 +33,13 @@ object ContinueWatching {
     }
 
     /** Watched to the end, or marked as watched (stored with the position equal to the duration). */
-    fun isFinished(item: WatchProgress): Boolean = item.progressFraction >= FINISHED_FRACTION
+    fun isFinished(item: WatchProgress): Boolean {
+        if (item.progressFraction >= FINISHED_FRACTION) return true
+        // A short episode followed by the next one is left before it reaches that fraction.
+        return MediaContentType.fromRaw(item.contentType) == MediaContentType.EPISODE &&
+            item.progressFraction >= SHORT_EPISODE_MIN_FRACTION &&
+            item.durationMs - item.positionMs <= EPISODE_TAIL_MS
+    }
 
     /** Where a movie or episode starts: its saved position, or 0 when it is new or finished. */
     fun resumePositionMs(item: WatchProgress?): Long =
@@ -43,6 +56,14 @@ object ContinueWatching {
 
     /** Watch-history entries whose key starts with this are app signals, not something watched. */
     const val INTERNAL_KEY_PREFIX = "__"
+
+    /** The movie or episode a TV launcher card points at; the active provider's one comes first. */
+    fun launcherItem(history: List<WatchProgress>, itemKey: String, activePlaylistId: String?): WatchProgress? {
+        val matches = history.filter {
+            it.itemKey == itemKey && MediaContentType.fromRaw(it.contentType) != MediaContentType.LIVE
+        }
+        return matches.firstOrNull { it.playlistId == activePlaylistId } ?: matches.firstOrNull()
+    }
 
     fun rowFor(history: List<WatchProgress>, playlistId: String, limit: Int = 15): List<WatchProgress> =
         history.asSequence()

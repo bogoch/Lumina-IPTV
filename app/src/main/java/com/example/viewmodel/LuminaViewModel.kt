@@ -844,7 +844,7 @@ class LuminaViewModel(
                 .filter {
                     it.playlistId == plId &&
                         it.contentType == MediaContentType.EPISODE.name &&
-                        it.progressFraction >= 0.88f
+                        (it.progressFraction >= 0.88f || ContinueWatching.isFinished(it))
                 }
                 .map { it.itemKey }
                 .toSet()
@@ -1411,7 +1411,7 @@ class LuminaViewModel(
         }
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
-        _activePlayback.value = PlaybackRequest(
+        val request = PlaybackRequest(
             playlistId = cmd.playlistId,
             itemKey = key,
             contentType = when (cmd.contentType) {
@@ -1429,6 +1429,8 @@ class LuminaViewModel(
             episodeNumber = cmd.episodeNumber.toInt(),
             isCatchup = key.startsWith("catchup_")
         )
+        _activePlayback.value = request
+        loadNextEpisodeFor(request)
         _statusBanner.value = "מנגן מהטלפון: ${cmd.title}"
     }
 
@@ -2521,9 +2523,8 @@ class LuminaViewModel(
         episode: SeriesEpisode,
         allSeasons: Map<Int, List<SeriesEpisode>> = emptyMap()
     ) {
-        val pl = activePlaylist.value ?: return
         val saved = watchHistory.value.firstOrNull {
-            it.playlistId == pl.id &&
+            it.playlistId == series.playlistId &&
                 it.contentType == MediaContentType.EPISODE.name &&
                 it.itemKey == episode.id
         }
@@ -2532,7 +2533,7 @@ class LuminaViewModel(
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
         _activePlayback.value = PlaybackRequest(
-            playlistId = pl.id,
+            playlistId = series.playlistId,
             itemKey = episode.id,
             contentType = MediaContentType.EPISODE,
             title = series.name,
@@ -2608,33 +2609,30 @@ class LuminaViewModel(
      * and login of the day it was watched, so it stops working when they change.
      */
     private suspend fun currentStreamUrl(progress: WatchProgress): String {
-        val fresh = try {
-            when (MediaContentType.fromRaw(progress.contentType)) {
-                MediaContentType.MOVIE -> catalogRepo.vodStreamUrl(progress.playlistId, progress.itemKey)
-                MediaContentType.EPISODE -> {
-                    // From a launcher card the app may have just started: wait for the profile.
-                    val pl = withTimeoutOrNull(PROFILE_WAIT_MS) { playlists.first { it.isNotEmpty() } }
-                        ?.firstOrNull { it.id == progress.playlistId }
-                    if (pl?.playlistType == PlaylistType.XTREAM) {
-                        XtreamClient.refreshEpisodeStreamUrl(
-                            savedUrl = progress.streamUrl,
-                            episodeId = progress.itemKey,
-                            serverUrl = pl.serverUrl,
-                            username = pl.username,
-                            password = pl.password
-                        )
-                    } else {
-                        null
-                    }
-                }
-                else -> null
-            }
+        val isMovie = MediaContentType.fromRaw(progress.contentType) == MediaContentType.MOVIE
+        // From a launcher card the app may have just started: wait for the profile.
+        val pl = withTimeoutOrNull(PROFILE_WAIT_MS) { playlists.first { it.isNotEmpty() } }
+            ?.firstOrNull { it.id == progress.playlistId }
+        if (pl?.playlistType == PlaylistType.XTREAM) {
+            XtreamClient.refreshStreamUrl(
+                kind = if (isMovie) "movie" else "series",
+                savedUrl = progress.streamUrl,
+                id = progress.itemKey,
+                serverUrl = pl.serverUrl,
+                username = pl.username,
+                password = pl.password
+            )?.let { return it }
+        }
+        if (!isMovie) return progress.streamUrl
+        // The catalog is only as fresh as this device's last sync, so it comes after the profile.
+        val cached = try {
+            catalogRepo.vodStreamUrl(progress.playlistId, progress.itemKey)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
-        return fresh ?: progress.streamUrl
+        return cached ?: progress.streamUrl
     }
 
     private fun startResumed(progress: WatchProgress) {
@@ -2845,9 +2843,11 @@ class LuminaViewModel(
     /** A TV launcher card: resume that movie or episode once the history has loaded. */
     fun resumeHistoryItemByKey(itemKey: String) {
         safeScope.launch {
-            val item = withTimeoutOrNull(CATALOG_WAIT_MS) {
-                watchHistory.first { list -> list.any { it.itemKey == itemKey } }
-            }?.firstOrNull { it.itemKey == itemKey }
+            val history = withTimeoutOrNull(CATALOG_WAIT_MS) {
+                watchHistory.first { ContinueWatching.launcherItem(it, itemKey, null) != null }
+            }.orEmpty()
+            val activeId = withTimeoutOrNull(PROFILE_WAIT_MS) { activePlaylist.filterNotNull().first() }?.id
+            val item = ContinueWatching.launcherItem(history, itemKey, activeId)
             if (item == null) {
                 _statusBanner.value = "הפריט כבר לא נמצא בהמשך צפייה."
                 return@launch
