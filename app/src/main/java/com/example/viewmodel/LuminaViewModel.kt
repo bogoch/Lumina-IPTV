@@ -1008,6 +1008,11 @@ class LuminaViewModel(
         safeScope.launch {
             delay(1200L)
             loadFootballDay(0, silent = true)
+            // Open past midnight: yesterday's lists leave, and the new day's are loaded.
+            while (isActive) {
+                delay(60_000L)
+                if (footballDays.dropOld()) refreshFootballFixtures()
+            }
         }
 
         // Staggered background EPG enrichment (public Israeli XMLTV + capped Short-EPG)
@@ -1522,6 +1527,8 @@ class LuminaViewModel(
                     }
                     if (confirmed) prefsRepo.adoptOldSyncedReminderKeys(currentUserId, cloudKeys.keys)
                     val scheduled = prefsRepo.scheduledReminderKeys.first()
+                    AutoReminders.newlyShared(scheduled, prefsRepo.syncedReminderKeys(currentUserId), cloudKeys.keys, confirmed)
+                        .forEach { prefsRepo.addSyncedReminderKey(currentUserId, it) }
                     val synced = prefsRepo.syncedReminderKeys(currentUserId)
                     if (reminderAlarms.canNotify()) {
                         for ((key, e) in cloudKeys) {
@@ -1546,7 +1553,7 @@ class LuminaViewModel(
                         }
                     }
                     // Cancelled on another device: its shared entry was here and is gone now.
-                    // Only shared reminders; auto reminders and other local ones are never touched.
+                    // Only shared reminders; ones that exist on this device alone are never touched.
                     // The keys are read first and the cloud after them: time has passed since [entries],
                     // and a reminder shared meanwhile is in the newer list.
                     val shared = prefsRepo.syncedReminderKeys(currentUserId)
@@ -1854,7 +1861,9 @@ class LuminaViewModel(
         if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
         val day = ReminderFixture.dayOffset(record.startTimeMs, System.currentTimeMillis())
         refreshFootballFixtures(if (day in -1..1) day else 0, userInitiated = true)
-        _footballHubNotice.value = "לא נמצא ערוץ שמשדר את ${com.example.ui.components.Bidi.isolate(record.programTitle)}. אפשר לחפש את המשחק ברשימה כאן."
+        val notFound = "לא נמצא ערוץ שמשדר את ${com.example.ui.components.Bidi.isolate(record.programTitle)}."
+        // The hub has only yesterday, today and tomorrow.
+        _footballHubNotice.value = if (day in -1..1) "$notFound אפשר לחפש את המשחק ברשימה כאן." else notFound
     }
 
     /**
@@ -3061,6 +3070,8 @@ class LuminaViewModel(
     ) {
         footballDays.select(dayOffset)
         safeScope.launch { loadFootballDay(dayOffset, userInitiated = userInitiated) }
+        // The home card follows today also while the hub is left on another day.
+        if (dayOffset != 0) safeScope.launch { loadFootballDay(0, silent = true) }
     }
 
     /**
@@ -3076,6 +3087,7 @@ class LuminaViewModel(
         userInitiated: Boolean = false
     ) {
         if (!silent) _footballLoading.value = true
+        val loadedOn = footballDays.date()
         val leagues = prefsRepo.followedLeagues.first()
         val day = runCatching {
             val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
@@ -3111,7 +3123,7 @@ class LuminaViewModel(
             lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
         }
 
-        footballDays.publish(dayOffset, list)
+        footballDays.publish(dayOffset, list, loadedOn)
         // Another tab pressed meanwhile is still loading; its own load turns this off.
         if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
         applyMatchChanges(day?.fresh.orEmpty())
@@ -3318,8 +3330,6 @@ class LuminaViewModel(
         safeScope.launch {
             prefsRepo.toggleFollowedLeague(slug)
             refreshFootballFixtures()
-            // The home card and the goal check follow the chosen leagues too.
-            if (footballDays.selectedDay.value != 0) loadFootballDay(0, silent = true)
         }
     }
 

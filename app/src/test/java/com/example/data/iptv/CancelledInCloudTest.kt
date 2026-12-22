@@ -53,6 +53,14 @@ class CancelledInCloudTest {
     }
 
     @Test
+    fun aReminderThatIsAlsoInTheCloudBecomesShared() {
+        val own = setOf("auto::5000", "ch1::2000", "local::7000")
+        val cloud = setOf("auto::5000", "ch1::2000", "other::8000")
+        assertEquals(setOf("auto::5000"), AutoReminders.newlyShared(own, synced, cloud, confirmed = true))
+        assertEquals(emptySet<String>(), AutoReminders.newlyShared(own, synced, cloud, confirmed = false))
+    }
+
+    @Test
     fun sharedKeysBelongToOneAccount() = runBlocking {
         val prefs = PreferencesRepository(ApplicationProvider.getApplicationContext())
         prefs.addSyncedReminderKey("userA", "ch1::2000")

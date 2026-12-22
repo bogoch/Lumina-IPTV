@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
@@ -326,7 +327,12 @@ class FootballApiClient(
         private const val LATE_MATCH_UNTIL_HOUR = 4
         /** A match "live" for longer than this is an old cached answer. */
         private const val LONGEST_MATCH_MS = 4 * 3_600_000L
+        private const val LATE_CHECK_MS = 5 * 60_000L
     }
+
+    /** When yesterday's matches were last asked for after midnight, and when one was last seen live. */
+    private data class LateCheck(val night: String, val leagues: Set<String>, val askedAtMs: Long, val liveSeenAtMs: Long)
+    @Volatile private var lateCheck: LateCheck? = null
 
     /** Per match: when the score last read for it was fetched from its source (see [dataAsOfMs]). */
     private val dataAsOf = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -360,6 +366,10 @@ class FootballApiClient(
     /**
      * Today's matches, and in the first hours after midnight also the ones from yesterday that are
      * still being played. They come from the same sources and under the same [quota].
+     *
+     * The background check runs every 20 seconds, so when no late match was seen in the last few
+     * minutes it asks for yesterday only every [LATE_CHECK_MS]. Never "no more tonight": a league
+     * that failed to load also looks like one without matches.
      */
     suspend fun fetchToday(leagueSlugs: Set<String>, quota: QuotaUse = QuotaUse.CACHE_ONLY): ScoreboardDay {
         val now = clock()
@@ -367,10 +377,19 @@ class FootballApiClient(
         if (hour >= LATE_MATCH_UNTIL_HOUR) return fetchScoreboardDay(leagueSlugs, 0, quota)
         return coroutineScope {
             val today = async { fetchScoreboardDay(leagueSlugs, 0, quota) }
+            val night = synchronized(dateParamFormat) { dateParamFormat.format(Date(now)) }
+            val last = lateCheck?.takeIf { it.night == night && it.leagues == leagueSlugs }
+            val due = quota == QuotaUse.USER || last == null ||
+                now - last.askedAtMs !in 0 until LATE_CHECK_MS || now - last.liveSeenAtMs in 0 until LATE_CHECK_MS
+            if (!due) return@coroutineScope today.await()
             val yesterday = async { fetchScoreboardDay(leagueSlugs, -1, quota) }
             fun List<FootballFixture>.stillPlaying() = filter { it.isLive && now - it.kickoffMs < LONGEST_MATCH_MS }
             val day = today.await()
             val late = yesterday.await()
+            lateCheck = LateCheck(
+                night, leagueSlugs, askedAtMs = now,
+                liveSeenAtMs = if (late.fixtures.stillPlaying().isNotEmpty()) now else last?.liveSeenAtMs ?: 0L
+            )
             ScoreboardDay(
                 fixtures = (late.fixtures.stillPlaying() + day.fixtures).distinctBy { it.eventId }.sortedBy { !it.isLive },
                 fresh = (late.fresh.stillPlaying() + day.fresh).distinctBy { it.eventId }

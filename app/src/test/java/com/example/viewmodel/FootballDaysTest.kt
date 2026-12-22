@@ -56,6 +56,23 @@ class FootballDaysTest {
     }
 
     @Test
+    fun yesterdaysListsLeaveAfterMidnight() {
+        var now = java.util.Calendar.getInstance().apply { clear(); set(2026, 11, 31, 23, 59) }.timeInMillis
+        val days = FootballDays { now }
+        days.publish(0, today)
+        val startedOn = days.date()
+        assertEquals(false, days.dropOld())
+        now += 2 * 60_000L
+        days.publish(0, tomorrow, loadedOn = startedOn)
+        assertEquals("a load that crossed midnight is ignored", today, days.today.value)
+        assertEquals(true, days.dropOld())
+        assertEquals(emptyList<FootballFixture>(), days.today.value + days.shown.value)
+        assertEquals("reported once", false, days.dropOld())
+        days.publish(0, tomorrow)
+        assertEquals(tomorrow, days.today.value)
+    }
+
+    @Test
     fun backgroundCheckAlsoRefreshesTheHubWhenItShowsToday() {
         val days = FootballDays()
         days.publish(0, today)

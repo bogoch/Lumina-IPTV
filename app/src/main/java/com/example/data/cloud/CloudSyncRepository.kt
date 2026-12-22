@@ -96,7 +96,7 @@ class CloudSyncRepository(
                             FavoriteItem::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) },
-                        confirmed = !snapshot.metadata.isFromCache
+                        confirmed = !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()
                     )
                 }
                 .catch { error ->

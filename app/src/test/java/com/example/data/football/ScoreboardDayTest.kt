@@ -28,7 +28,9 @@ class ScoreboardDayTest {
          "competitors":[{"homeAway":"home","team":{"shortDisplayName":"H$id"}},{"homeAway":"away","team":{"shortDisplayName":"A$id"}}]}]}"""
 
     /** ESPN on 22 and 23 December; matches of the 22nd are in [yesterday], of the 23rd in "today". */
-    private fun clientAt(hour: Int, yesterday: String, asked: MutableList<String> = mutableListOf()) = FootballApiClient(
+    private fun clientAt(
+        hour: Int, yesterday: String, asked: MutableList<String> = mutableListOf(), clock: () -> Long = { localTime(23, hour) }
+    ) = FootballApiClient(
         OkHttpClient.Builder().addInterceptor { chain ->
             val day = chain.request().url.queryParameter("dates").orEmpty()
             synchronized(asked) { asked += day }
@@ -40,7 +42,7 @@ class ScoreboardDayTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("{\"events\":[$events]}".toResponseBody("application/json".toMediaType())).build()
         }.build(),
-        clock = { localTime(23, hour) }
+        clock = clock
     )
 
     private fun localTime(day: Int, hour: Int, minute: Int = 30) =
@@ -68,6 +70,30 @@ class ScoreboardDayTest {
         val day = clientAt(4, espnAt("live", "in", localTime(22, 22)), asked).fetchToday(setOf("eng.1"))
         assertEquals(listOf("today"), day.fixtures.map { it.eventId })
         assertEquals(listOf("20261223"), asked)
+    }
+
+    @Test
+    fun yesterdayIsAskedAgainSoonOnlyWhileAMatchIsStillPlaying() = runBlocking {
+        val leagues = setOf("eng.1")
+        fun MutableList<String>.yesterday() = count { it == "20261222" }
+
+        val quiet = mutableListOf<String>()
+        var now = localTime(23, 0)
+        val client = clientAt(0, espnAt("over", "post", localTime(22, 20)), quiet) { now }
+        repeat(2) { client.fetchToday(leagues) }
+        assertEquals(1, quiet.yesterday())
+        client.fetchToday(leagues, QuotaUse.USER)
+        assertEquals("the viewer always gets it", 2, quiet.yesterday())
+        client.fetchToday(setOf("esp.1"))
+        assertEquals("other leagues", 3, quiet.yesterday())
+        now += 5 * 60_000L
+        client.fetchToday(setOf("esp.1"))
+        assertEquals("never stops for good", 4, quiet.yesterday())
+
+        val live = mutableListOf<String>()
+        val busy = clientAt(0, espnAt("live", "in", localTime(22, 22)), live)
+        repeat(2) { busy.fetchToday(leagues) }
+        assertEquals(2, live.yesterday())
     }
 
     @Test

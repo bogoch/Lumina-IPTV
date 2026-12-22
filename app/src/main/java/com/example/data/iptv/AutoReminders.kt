@@ -185,6 +185,13 @@ object AutoReminders {
             RemoteCommands.REMINDER_PREFIX + key !in cloudKeys && RemoteCommands.REMINDER_PREFIX + newKey !in cloudKeys
 
     /**
+     * Reminders this device set by itself that another device has in the cloud too. From now on they
+     * are shared: cancelling there cancels here.
+     */
+    fun newlyShared(scheduled: Set<String>, synced: Set<String>, cloudKeys: Set<String>, confirmed: Boolean): Set<String> =
+        if (confirmed) cloudKeys.intersect(scheduled) - synced else emptySet()
+
+    /**
      * The reminders in [synced] (known to have been in the account's cloud) that another device
      * cancelled: their entry is missing from [cloudKeys]. A wrong answer here silently loses a
      * reminder, so only a list the server [confirmed] counts, and an empty one only for entries
