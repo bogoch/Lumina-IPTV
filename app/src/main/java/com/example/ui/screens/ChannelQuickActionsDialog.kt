@@ -49,8 +49,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.local.CachedChannelEntity
+import com.example.data.local.CachedEpgEntity
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.Bidi
 import com.example.ui.components.formatTimeRangeHm
 import com.example.ui.components.luminaInteractive
 import com.example.ui.theme.CinemaGold
@@ -157,7 +159,7 @@ fun ChannelQuickActionsDialog(
                             ) {
                                 LiveBadge()
                                 Text(
-                                    text = "${currentProg.title} • ${formatTimeRangeHm(currentProg.startTimeMs, currentProg.endTimeMs)}",
+                                    text = menuNowPlayingLine(currentProg),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateMutedText,
                                     maxLines = 1,
@@ -348,3 +350,9 @@ private fun QuickActionRowButton(
         }
     }
 }
+
+/** The header's "now" line: the time comes first, so a narrow menu only ever cuts the title. */
+internal fun menuNowPlayingLine(prog: CachedEpgEntity): String = listOf(
+    formatTimeRangeHm(prog.startTimeMs, prog.endTimeMs),
+    Bidi.isolate(prog.title)
+).filter { it.isNotEmpty() }.joinToString(" • ")
