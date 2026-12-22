@@ -93,6 +93,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.ContinueWatching
 import com.example.viewmodel.DetailOverlayState
 import com.example.viewmodel.favoriteCompositeKey
 
@@ -567,14 +568,15 @@ private fun MovieDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val hasResume = (savedProgress?.positionMs ?: 0L) > 15_000L
+                    val resumeMs = ContinueWatching.resumePositionMs(savedProgress)
+                    val hasResume = resumeMs > 15_000L
                     Box(
                         modifier = Modifier
                             .testTag("movie_detail_play_button")
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
                                 tvScale = 1.06f,
-                                onClick = { onPlay(if (hasResume) savedProgress?.positionMs else 0L) }
+                                onClick = { onPlay(if (hasResume) resumeMs else 0L) }
                             )
                             .background(MaterialTheme.colorScheme.primary)
                             .padding(horizontal = 24.dp, vertical = 13.dp)

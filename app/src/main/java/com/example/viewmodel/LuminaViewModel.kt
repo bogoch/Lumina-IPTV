@@ -1800,6 +1800,7 @@ class LuminaViewModel(
                     durationMs = 3_600_000L
                 )
                 cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+                withContext(Dispatchers.IO) { watchNext.remove(progress.itemKey) }
                 _statusBanner.value = "הסרט \"${vod.name}\" סומן כנצפה ✓"
             }
         }
@@ -1836,6 +1837,7 @@ class LuminaViewModel(
                     episodeNumber = episode.episodeNum.toLong()
                 )
                 cloudRepo.upsertWatchProgress(currentUserId, progress, existing?.id)
+                withContext(Dispatchers.IO) { watchNext.remove(progress.itemKey) }
             }
         }
     }
@@ -2498,7 +2500,7 @@ class LuminaViewModel(
                 it.contentType == MediaContentType.MOVIE.name &&
                 it.itemKey == vod.streamId
         }
-        val startMs = resumeMs ?: saved?.positionMs ?: 0L
+        val startMs = resumeMs ?: ContinueWatching.resumePositionMs(saved)
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
         _activePlayback.value = PlaybackRequest(
@@ -2536,7 +2538,7 @@ class LuminaViewModel(
             subtitle = "$seasonLabel — ${episode.title}",
             posterUrl = episode.thumbnailUrl.ifBlank { series.posterUrl },
             streamUrl = episode.streamUrl,
-            startPositionMs = saved?.positionMs ?: 0L,
+            startPositionMs = ContinueWatching.resumePositionMs(saved),
             seriesId = series.seriesId,
             seasonNumber = episode.seasonNum,
             episodeNumber = episode.episodeNum,
@@ -2584,7 +2586,7 @@ class LuminaViewModel(
             subtitle = matchedChannel?.categoryName ?: progress.subtitle,
             posterUrl = matchedChannel?.logoUrl?.ifBlank { progress.posterUrl } ?: progress.posterUrl,
             streamUrl = matchedChannel?.streamUrl?.ifBlank { progress.streamUrl } ?: progress.streamUrl,
-            startPositionMs = if (type == MediaContentType.LIVE) 0L else progress.positionMs,
+            startPositionMs = if (type == MediaContentType.LIVE) 0L else ContinueWatching.resumePositionMs(progress),
             epgChannelId = epgId,
             seriesId = progress.seriesId,
             seasonNumber = progress.seasonNumber.toInt(),
@@ -2723,7 +2725,7 @@ class LuminaViewModel(
                     it.itemKey == request.itemKey
             }
             // A movie or episode opened for a moment doesn't go into "continue watching".
-            if (!ContinueWatching.shouldSave(request.contentType, positionMs, existing != null)) return@launch
+            if (!ContinueWatching.shouldSave(request.contentType, positionMs, existing)) return@launch
             val progress = WatchProgress(
                 userId = currentUserId,
                 playlistId = request.playlistId,
