@@ -199,6 +199,7 @@ import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
@@ -285,6 +286,10 @@ fun LuminaPlayerScreen(
     // so it doesn't count as a live pause.
     val skipLivePause = remember { booleanArrayOf(false) }
     LaunchedEffect(request.streamUrl) { livePausedAt.longValue = 0L }
+    // While a Chromecast plays this stream the one here is stopped, not paused: a paused player
+    // keeps its connection to the provider, and many accounts allow only one.
+    val stoppedForCast = remember { booleanArrayOf(false) }
+    val castPositionMs = remember { longArrayOf(0L) }
     val latestCanTimeshift by rememberUpdatedState(isTrueLive && supportsCatchup)
     val latestOnResumeLiveFromPause by rememberUpdatedState(onResumeLiveFromPause)
     val isSeekable = !isTrueLive
@@ -609,6 +614,13 @@ fun LuminaPlayerScreen(
             // from that moment through the provider's archive instead of jumping to live.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 playRequested = playWhenReady
+                if (playWhenReady && stoppedForCast[0]) {
+                    // Play here takes the stream back from the Chromecast.
+                    stoppedForCast[0] = false
+                    com.example.data.cast.Chromecast.stop()
+                    exoPlayer.resumeAfterCast(latestIsTrueLive, castPositionMs[0])
+                    return
+                }
                 if (!latestCanTimeshift) return
                 val now = System.currentTimeMillis()
                 if (!playWhenReady) {
@@ -708,8 +720,8 @@ fun LuminaPlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            val pos = if (stoppedForCast[0]) castPositionMs[0] else exoPlayer.currentPosition.coerceAtLeast(0L)
+            val dur = if (stoppedForCast[0]) durationMs else exoPlayer.duration.coerceAtLeast(0L)
             latestOnSaveProgress(latestRequest, pos, dur)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -736,6 +748,7 @@ fun LuminaPlayerScreen(
 
     // Load media whenever streamUrl or exoPlayer changes (including fast channel zapping & Next Episode!)
     LaunchedEffect(exoPlayer, request.streamUrl) {
+        stoppedForCast[0] = false
         errorText = null
         isReconnecting = false
         reconnectAttempts = 0
@@ -787,6 +800,11 @@ fun LuminaPlayerScreen(
         var tick = 0
         while (true) {
             delay(1000L)
+            if (stoppedForCast[0]) {
+                com.example.data.cast.Chromecast.positionMs(request.streamUrl)?.let { castPositionMs[0] = it }
+                currentPosMs = castPositionMs[0]
+                continue
+            }
             currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             tick++
@@ -945,6 +963,30 @@ fun LuminaPlayerScreen(
         }
     }
 
+    fun stopForCast() {
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (isSeekable) onSaveProgress(request, pos, exoPlayer.duration.coerceAtLeast(0L))
+        castPositionMs[0] = pos
+        skipLivePause[0] = exoPlayer.playWhenReady
+        exoPlayer.pause()
+        exoPlayer.stop()
+        stoppedForCast[0] = true
+        livePausedAt.longValue = 0L
+        isReconnecting = false
+        errorText = null
+        playerNotice = "משודר ב־Chromecast. ניגון יחזיר לטלפון"
+    }
+
+    // The device couldn't be reached: go on here.
+    LaunchedEffect(exoPlayer) {
+        com.example.data.cast.Chromecast.startFailures.drop(1).collect {
+            if (stoppedForCast[0]) {
+                exoPlayer.play()
+                playerNotice = "אין חיבור ל־Chromecast. ממשיך כאן"
+            }
+        }
+    }
+
     fun retryPlayback() {
         errorText = null
         reconnectAttempts = 0
@@ -985,8 +1027,8 @@ fun LuminaPlayerScreen(
             showControls && isTv -> showControls = false
             else -> {
                 BackgroundAudioService.stop(context)
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                val pos = if (stoppedForCast[0]) castPositionMs[0] else exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = if (stoppedForCast[0]) durationMs else exoPlayer.duration.coerceAtLeast(0L)
                 onSaveProgress(request, pos, dur)
                 onClose()
             }
@@ -2604,7 +2646,7 @@ fun LuminaPlayerScreen(
                         isLive = isTrueLive,
                         positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     ),
-                    onCastStarted = { skipLivePause[0] = exoPlayer.playWhenReady; exoPlayer.pause() },
+                    onCastStarted = ::stopForCast,
                     onDismiss = { showCastPicker = false }
                 )
             }

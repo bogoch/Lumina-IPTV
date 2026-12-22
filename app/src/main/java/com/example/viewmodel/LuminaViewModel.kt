@@ -143,7 +143,11 @@ data class PlaybackRequest(
     val episodeNumber: Int = 0,
     val isCatchup: Boolean = false,
     val nextEpisode: NextEpisodeInfo? = null
-)
+) {
+    /** The same thing playing, whatever was added to the request since (e.g. the next episode). */
+    fun isSameItemAs(other: PlaybackRequest?): Boolean =
+        other != null && playlistId == other.playlistId && contentType == other.contentType && itemKey == other.itemKey
+}
 
 data class EpgNowNext(
     val current: CachedEpgEntity?,
@@ -229,6 +233,7 @@ class LuminaViewModel(
         private const val GUIDE_WAIT_MS = 5_000L
         private const val REMINDER_FIXTURE_WAIT_MS = 8_000L
         private const val PROFILE_WAIT_MS = 5_000L
+        private const val CAST_HANDOVER_MS = 20_000L
         private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
@@ -1417,6 +1422,11 @@ class LuminaViewModel(
             val res = cloudRepo.sendCastCommand(currentUserId, progress, RemoteCommands.castDocId(nowMs))
             _statusBanner.value = if (res.isSuccess) "נשלח לטלוויזיה. האפליקציה צריכה להיות פתוחה שם."
             else "השליחה לטלוויזיה נכשלה. בדוק חיבור לאינטרנט."
+            // The TV takes over: closing the player here saves the position and frees the provider's
+            // connection. Not when the viewer moved on, or the send waited for a lost network.
+            if (res.isSuccess && request.isSameItemAs(_activePlayback.value) &&
+                System.currentTimeMillis() - nowMs < CAST_HANDOVER_MS
+            ) closePlayer()
         }
     }
 

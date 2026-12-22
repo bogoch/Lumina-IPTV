@@ -79,6 +79,19 @@ internal fun Player.rejoinLive() {
 }
 
 /**
+ * Back on this device after a Chromecast played the stream: a film goes on from [castPositionMs],
+ * live from the live edge. The stream was stopped, not paused, so it is loaded again.
+ */
+internal fun Player.resumeAfterCast(isLive: Boolean, castPositionMs: Long) {
+    if (isLive) {
+        rejoinLive()
+    } else {
+        seekTo(castPositionMs)
+        prepare()
+    }
+}
+
+/**
  * Play/pause from the controls or the remote. Goes by what was asked for, not by whether a picture
  * is moving, so a stream that is still loading or reconnecting can be paused too.
  */
