@@ -2979,13 +2979,7 @@ class LuminaViewModel(
             _statusBanner.value = "נדרשים לפחות 2 ערוצים זמינים למצב מסך מפוצל."
             return
         }
-        val currentLive = primaryChannel ?: _activePlayback.value?.let { req ->
-            if (req.contentType == MediaContentType.LIVE && !req.isCatchup) {
-                channelById(req.itemKey)
-            } else {
-                null
-            }
-        }
+        val currentLive = primaryChannel ?: _activePlayback.value.liveChannel(::channelById)
         val first = currentLive ?: all[0]
         val second = all.firstOrNull { it.streamId != first.streamId && it.categoryName == first.categoryName }
             ?: all.firstOrNull { it.streamId != first.streamId }
@@ -4019,20 +4013,9 @@ class LuminaViewModel(
                 _statusBanner.value = "הקטלוג עדיין נטען — נסה שוב בעוד רגע."
                 return@launch
             }
-            val curLive = _activePlayback.value?.let { req ->
-                all.firstOrNull { it.streamId == req.itemKey }
-            }
-            val resolution = withContext(Dispatchers.Default) {
-                runCatching {
-                    MatchStreamMatcher.resolveStreamsForFixture(
-                        fixture = fixture,
-                        channels = all,
-                        epgByChannelId = epgByChannelId.value,
-                        favoriteKeys = favoriteKeys.value,
-                        preferIsraeliStreams = preferIsraeliStreamsPref.value
-                    )
-                }.getOrNull()
-            }
+            // Also a hidden channel, when it is the one playing.
+            val curLive = _activePlayback.value.liveChannel(::channelById)
+            val resolution = watchResolutionForPress(fixture, currentWatchLookupStamp())
             val second = resolution?.candidates?.firstOrNull { it.channel.streamId != curLive?.streamId }?.channel
             if (curLive != null && second != null) {
                 leavePlayerForSplitScreen()
