@@ -546,7 +546,7 @@ fun LuminaPlayerScreen(
         BackgroundAudioService.commands.collect { cmd ->
             when (cmd) {
                 BackgroundAudioCommand.TOGGLE_PLAY_PAUSE -> {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    exoPlayer.togglePlay(hasError = errorText != null)
                 }
                 BackgroundAudioCommand.STOP_AUDIO_MODE -> {
                     isAudioOnlyMode = false
@@ -1492,7 +1492,7 @@ fun LuminaPlayerScreen(
                                 .size(64.dp)
                                 .luminaInteractive(
                                     shape = CircleShape,
-                                    onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
+                                    onClick = { exoPlayer.togglePlay(hasError = errorText != null) }
                                 )
                                 .background(MaterialTheme.colorScheme.primary),
                             contentAlignment = Alignment.Center
