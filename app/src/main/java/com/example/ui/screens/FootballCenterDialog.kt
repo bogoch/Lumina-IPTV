@@ -743,7 +743,8 @@ private fun FixtureMatchCard(
         }
 
         // Live or just played: replay it from kickoff from the archive, scores hidden.
-        if (!fixture.isUpcoming && fixture.kickoffMs > 0L) {
+        val canReplay = !fixture.isUpcoming && fixture.kickoffMs > 0L
+        if (canReplay) {
             RowAction(
                 icon = Icons.Filled.Replay,
                 description = "צפה מההתחלה בלי תוצאה",
@@ -762,7 +763,8 @@ private fun FixtureMatchCard(
         }
 
         // Watch cue: filled for a live match, quiet otherwise. The row itself is the button.
-        Box(
+        // On a phone it gives its width to the club names when the replay button is there.
+        if (isTv || !canReplay) Box(
             modifier = Modifier
                 .size(if (isTv) 38.dp else 34.dp)
                 .clip(CircleShape)
@@ -864,7 +866,8 @@ private fun FixtureTeamLine(
                 style = if (isTv) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
                 color = PlatinumText,
                 fontWeight = if (winning) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
+                // A phone row is narrow: a long club name wraps instead of losing its end.
+                maxLines = if (isTv) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
