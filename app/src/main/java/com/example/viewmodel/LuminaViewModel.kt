@@ -2922,7 +2922,7 @@ class LuminaViewModel(
         }
         val currentLive = primaryChannel ?: _activePlayback.value?.let { req ->
             if (req.contentType == MediaContentType.LIVE && !req.isCatchup) {
-                all.firstOrNull { it.streamId == req.itemKey }
+                channelById(req.itemKey)
             } else {
                 null
             }
