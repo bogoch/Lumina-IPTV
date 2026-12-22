@@ -1836,7 +1836,7 @@ fun LuminaPlayerScreen(
                 )
                 if (isTv) {
                     Text(
-                        text = "OK = נסה שוב  ·  למעלה / למטה = ערוץ אחר",
+                        text = "לחיצה על OK = נסה שוב  ·  למעלה / למטה = ערוץ אחר",
                         style = MaterialTheme.typography.labelMedium,
                         color = CinemaGold,
                         textAlign = TextAlign.Center
@@ -2427,7 +2427,7 @@ fun LuminaPlayerScreen(
                                         )
                                         if (canHintHoldOk && showHoldOkHint) {
                                             Text(
-                                                text = "לחיצה ארוכה על אישור: לערוץ הקודם",
+                                                text = "לחיצה ארוכה על OK: לערוץ הקודם",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = SlateMutedText,
                                                 maxLines = 1,
@@ -2437,7 +2437,7 @@ fun LuminaPlayerScreen(
                                     }
                                 } else if (isTv) {
                                     Text(
-                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • לחיצה ארוכה על אישור לערוץ הקודם • אישור כאן ללוח שידורים מלא",
+                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • לחיצה ארוכה על OK לערוץ הקודם • לחיצה על OK כאן ללוח שידורים מלא",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateMutedText
                                     )
