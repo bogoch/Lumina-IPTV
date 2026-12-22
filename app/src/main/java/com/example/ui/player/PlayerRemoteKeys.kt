@@ -84,6 +84,36 @@ internal fun resolvePlayerKey(key: Key, state: PlayerKeyState): PlayerRemoteActi
     }
 }
 
+/** What OK does in the player, before the ordinary key map ([resolvePlayerKey]). */
+internal enum class OkRoute {
+    /** A button or a drawer owns OK, or the ordinary key map decides. */
+    KEY_MAP,
+    RETRY,
+    PLAY_NEXT_EPISODE,
+    /** The half-time offer is on screen. */
+    ACCEPT_OFFER,
+    /** Watching live: a short press shows the controls on release, holding goes to the previous channel. */
+    PRESS_OR_HOLD,
+    /** Auto-repeat of a held OK: only counts for a press that started as [PRESS_OR_HOLD]. */
+    HELD
+}
+
+internal fun resolveOkKey(
+    repeatCount: Int,
+    state: PlayerKeyState,
+    hasError: Boolean,
+    nextEpisodeCard: Boolean,
+    halfTimeOffer: Boolean = false
+): OkRoute = when {
+    state.controlsVisible || state.drawerOpen -> OkRoute.KEY_MAP
+    repeatCount > 0 -> OkRoute.HELD
+    hasError -> OkRoute.RETRY
+    nextEpisodeCard -> OkRoute.PLAY_NEXT_EPISODE
+    halfTimeOffer && !state.hasPendingDigits -> OkRoute.ACCEPT_OFFER
+    state.isTrueLive && !state.hasPendingDigits -> OkRoute.PRESS_OR_HOLD
+    else -> OkRoute.KEY_MAP
+}
+
 internal fun Key.isOkKey(): Boolean = this == Key.DirectionCenter || this == Key.Enter || this == Key.NumPadEnter
 
 /**

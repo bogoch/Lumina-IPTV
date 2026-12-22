@@ -68,7 +68,7 @@ class MatchBreakRemoteTest {
             request = PlaybackRequest("p", "5", MediaContentType.LIVE, "ספורט 5", "", "", ""),
             contextChannels = emptyList(), allLiveChannels = emptyList(), favoriteKeys = emptySet(),
             aspectRatioMode = AspectRatioMode.values().first(), isFavorite = false,
-            nowNext = EpgNowNext(null, null), findNowNext = { EpgNowNext(null, null) }, onChangeAspectRatio = {},
+            findNowNext = { EpgNowNext(null, null) }, onChangeAspectRatio = {},
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = { log += "zap $it" },
             onPlayNextEpisode = {}, onOpenMultiView = {}, onSaveProgress = { _, _, _ -> }, onClose = { log += "close" },
             breakUi = ui, onStartBreak = { log += "start $it" }, halfTimeOffer = offer.value,

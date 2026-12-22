@@ -40,6 +40,7 @@ class BidiTextTest {
         assertEquals("3 עונות", heCount(3, "עונה אחת", "עונות"))
         assertEquals("14,000 ערוצים", heCount(14000, "ערוץ אחד", "ערוצים"))
         assertEquals("0 ערוצים", heCount(0, "ערוץ אחד", "ערוצים"))
+        assertEquals("14,000", formatCount(14000))
     }
 
     @Test

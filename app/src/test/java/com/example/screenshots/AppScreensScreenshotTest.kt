@@ -11,6 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -53,6 +56,7 @@ import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.forChannel
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
+import com.example.ui.player.SleepTimerDialog
 import com.example.ui.screens.DetailOverlayScreen
 import com.example.ui.components.NotificationsOffDialog
 import com.example.ui.screens.FootballCenterDialog
@@ -121,7 +125,7 @@ class AppScreensScreenshotTest {
         Coil.setImageLoader(loader)
     }
 
-    private fun capture(name: String, focusTag: String? = null, content: @Composable () -> Unit) {
+    private fun capture(name: String, focusTag: String? = null, beforeCapture: () -> Unit = {}, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         val tv = name.contains("_tv")
         composeRule.setContent {
@@ -138,6 +142,7 @@ class AppScreensScreenshotTest {
             composeRule.onNodeWithTag(focusTag, useUnmergedTree = true).requestFocus()
             composeRule.mainClock.advanceTimeBy(600)
         }
+        beforeCapture()
         captureScreenRoboImage("build/screenshots/$name.png")
     }
 
@@ -285,17 +290,38 @@ class AppScreensScreenshotTest {
         onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
     )
 
-    @Composable private fun Player(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+    @Composable private fun Player(
+        isTv: Boolean,
+        zapTo: CachedChannelEntity? = null,
+        findNowNext: (String) -> EpgNowNext = this.findNowNext
+    ) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val ch = channels[6]
         LuminaPlayerScreen(
             request = PlaybackRequest("p1", ch.streamId, MediaContentType.LIVE, ch.name, ch.categoryName, ch.logoUrl, "", epgChannelId = ch.epgChannelId),
             contextChannels = channels, allLiveChannels = channels, favoriteKeys = favKeys,
             aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
-            nowNext = findNowNext.forChannel(ch), findNowNext = findNowNext, onChangeAspectRatio = {},
-            onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
+            findNowNext = findNowNext, onChangeAspectRatio = {},
+            onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, zapPreview = zapTo, onPlayNextEpisode = {},
             onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
             onSaveProgress = { _, _, _ -> }, onClose = {}
         )
+    }
+
+    /** The controls have faded out and the next programme of the guide starts. */
+    private fun programmeStarted(name: String, isTv: Boolean) {
+        val programmes = epg.getValue(channels[6].streamId)
+        var guide by mutableStateOf(EpgNowNext(programmes[0], programmes[1]))
+        capture(name, beforeCapture = {
+            composeRule.mainClock.advanceTimeBy(5_000)
+            guide = EpgNowNext(programmes[1].copy(startTimeMs = System.currentTimeMillis() - 1_000), programmes[2])
+            composeRule.mainClock.advanceTimeBy(600)
+        }) { val shown = guide; Player(isTv, findNowNext = { shown }) }
+    }
+
+    @Composable private fun SleepTimer(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+        val stopAt = now + 55 * 60_000L
+        SleepTimerDialog(remainingSeconds = 55 * 60, onSelectMinutes = {}, onDismiss = {},
+            programmeStopAtMs = stopAt, chosenStopAtMs = stopAt)
     }
 
     // ---------- TV (960x540dp) ----------
@@ -364,12 +390,29 @@ class AppScreensScreenshotTest {
     fun player_tv() = capture("player_tv") { Player(true) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_zap_tv() = capture("player_zap_tv") { Player(true, zapTo = channels[5]) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_zap_no_guide_tv() = capture("player_zap_no_guide_tv") {
+        Player(true, zapTo = channels[5].copy(streamId = "none", epgChannelId = ""))
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun multiview_tv() = capture("multiview_tv") {
         CompositionLocalProvider(LocalIsTvMode provides true) {
             MultiViewPlayerScreen(channels = channels.subList(4, 8), allChannels = channels, onReplaceChannel = { _, _ -> },
                 onPromoteToFullscreen = {}, onClose = {})
         }
     }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_no_guide_tv() = capture("player_no_guide_tv") { Player(true, findNowNext = { EpgNowNext(null, null) }) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_programme_started_tv() = programmeStarted("player_programme_started_tv", isTv = true)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_sleep_timer_tv() = capture("player_sleep_timer_tv") { SleepTimer(true) }
 
     // ---------- "הפסקה" ----------
     private val awayChip = com.example.viewmodel.BreakUi(
@@ -392,7 +435,7 @@ class AppScreensScreenshotTest {
                 request = PlaybackRequest("p1", channel.streamId, MediaContentType.LIVE, channel.name, channel.categoryName, channel.logoUrl, "", epgChannelId = channel.epgChannelId),
                 contextChannels = channels, allLiveChannels = channels, favoriteKeys = favKeys,
                 aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
-                nowNext = findNowNext.forChannel(channel), findNowNext = findNowNext, onChangeAspectRatio = {},
+                findNowNext = findNowNext, onChangeAspectRatio = {},
                 onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
                 onOpenMultiView = {}, onSaveProgress = { _, _, _ -> }, onClose = {}, supportsCatchup = true,
                 previousChannel = channels[6], breakUi = state, halfTimeOffer = offer
@@ -498,4 +541,13 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
     fun player_phone_land() = capture("player_phone_land") { Player(false) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun player_programme_started_phone() = programmeStarted("player_programme_started_phone", isTv = false)
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun player_sleep_timer_phone() = capture("player_sleep_timer_phone") { SleepTimer(false) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun player_zap_phone() = capture("player_zap_phone") { Player(false, zapTo = channels[5]) }
 }

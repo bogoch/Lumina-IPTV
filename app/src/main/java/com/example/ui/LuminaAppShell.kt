@@ -839,11 +839,6 @@ fun LuminaAuthenticatedRoot(
                     favoriteKeys = favoriteKeys,
                     aspectRatioMode = aspectRatioPref,
                     isFavorite = favoriteCompositeKey(favType, favKey) in favoriteKeys,
-                    nowNext = luminaViewModel.findNowNextForChannel(
-                        epgChannelId = playback.itemKey,
-                        epgMap = epgByChannel,
-                        fallbackKey = playback.epgChannelId
-                    ),
                     findNowNext = { epgId -> luminaViewModel.findNowNextForChannel(epgId, epgByChannel) },
                     onChangeAspectRatio = luminaViewModel::setAspectRatio,
                     onToggleFavorite = {
