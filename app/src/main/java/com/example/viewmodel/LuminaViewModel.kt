@@ -32,6 +32,7 @@ import com.example.data.football.ReminderFixture
 import com.example.data.local.StreamQualityMemory
 import com.example.data.iptv.ReminderEvents
 import com.example.data.iptv.ProviderCheck
+import com.example.data.iptv.ProviderRefusedException
 import com.example.data.iptv.SyncErrorText
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
@@ -2158,6 +2159,8 @@ class LuminaViewModel(
                     _statusBanner.value = "הקטלוג של \"${target.name}\" סונכרן בהצלחה."
                 }
                 is CatalogSync.Outcome.Failure -> {
+                    // An ended account still shows its status and date in the settings.
+                    (outcome.error as? ProviderRefusedException)?.accountInfo?.let { _accountInfo.value = it }
                     val friendly = SyncErrorText.friendly(outcome.error)
                     _lastSyncError.value = SyncFailure(target.id, friendly, System.currentTimeMillis())
                     _cloudError.value = friendly

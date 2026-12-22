@@ -27,6 +27,8 @@ class IptvCatalogRepository(
     private val epgParser: XmltvEpgParser = XmltvEpgParser(xtreamClient.okHttpClient, memoryBudget)
 ) {
     companion object {
+        private const val EMPTY_PROVIDER_MESSAGE =
+            "הספק לא החזיר אף ערוץ. בדוק את הכתובת, ואם היא נכונה בדוק מול הספק שהמנוי בתוקף."
         const val PUBLIC_ISRAEL_EPG_PRIMARY = "https://epgshare01.online/epgshare01/epg_ripper_IL1.xml.gz"
         val PUBLIC_ISRAEL_EPG_SUPPLEMENTS = listOf(
             "iptv-epg" to "https://iptv-epg.org/files/epg-il.xml.gz",
@@ -137,7 +139,7 @@ class IptvCatalogRepository(
                         profile.serverUrl,
                         profile.username,
                         profile.password
-                    )
+                    ).requireUsable()
 
                     onProgress(SyncProgress(true, "טוען ערוצי שידור חי...", 0.30f))
                     // A failed category list only fails a section that has category names to lose.
@@ -177,6 +179,9 @@ class IptvCatalogRepository(
                     if (liveChannels.isEmpty() && hasCachedCatalog(profile.id)) {
                         throw IOException("השרת החזיר רשימת ערוצים ריקה. הקטלוג הקיים נשמר.")
                     }
+                    if (liveChannels.isEmpty() && vodMovies.isNullOrEmpty() && seriesList.isNullOrEmpty()) {
+                        throw IOException(EMPTY_PROVIDER_MESSAGE)
+                    }
 
                     onProgress(SyncProgress(true, "שומר קטלוג במטמון המהיר...", 0.84f))
                     dao.replaceCatalog(profile.id, liveChannels, vodMovies, seriesList)
@@ -197,8 +202,11 @@ class IptvCatalogRepository(
                     onProgress(SyncProgress(true, "מוריד ומנתח רשימת M3U...", 0.35f))
                     val parsed = m3uParser.parseFromUrl(profile.id, profile.serverUrl, liveOnly)
                     // An expired account or an error page parses to nothing: keep the cached catalog.
-                    if (parsed.channels.isEmpty() && parsed.vod.isEmpty() && parsed.series.isEmpty() && hasCachedCatalog(profile.id)) {
-                        throw IOException("הרשימה מהספק הגיעה ריקה. הקטלוג הקיים נשמר.")
+                    if (parsed.channels.isEmpty() && parsed.vod.isEmpty() && parsed.series.isEmpty()) {
+                        throw IOException(
+                            if (hasCachedCatalog(profile.id)) "הרשימה מהספק הגיעה ריקה. הקטלוג הקיים נשמר."
+                            else EMPTY_PROVIDER_MESSAGE
+                        )
                     }
                     onProgress(SyncProgress(true, "שומר ${parsed.channels.size} ערוצים במטמון...", 0.75f))
                     dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)
@@ -214,8 +222,11 @@ class IptvCatalogRepository(
                         ?: return Result.failure(IllegalArgumentException("יש לבחור קובץ M3U מהמכשיר."))
                     onProgress(SyncProgress(true, "מנתח קובץ M3U מקומי...", 0.40f))
                     val parsed = m3uParser.parseFromContentUri(context, profile.id, uri, liveOnly)
-                    if (parsed.channels.isEmpty() && parsed.vod.isEmpty() && parsed.series.isEmpty() && hasCachedCatalog(profile.id)) {
-                        throw IOException("הקובץ לא הכיל ערוצים. הקטלוג הקיים נשמר.")
+                    if (parsed.channels.isEmpty() && parsed.vod.isEmpty() && parsed.series.isEmpty()) {
+                        throw IOException(
+                            if (hasCachedCatalog(profile.id)) "הקובץ לא הכיל ערוצים. הקטלוג הקיים נשמר."
+                            else "לא נמצאו ערוצים בקובץ. בדוק שזה קובץ M3U."
+                        )
                     }
                     onProgress(SyncProgress(true, "שומר ${parsed.channels.size} ערוצים...", 0.78f))
                     dao.replaceCatalog(profile.id, parsed.channels, parsed.vod, parsed.series)

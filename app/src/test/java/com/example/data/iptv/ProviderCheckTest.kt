@@ -41,6 +41,8 @@ class ProviderCheckTest {
             ProviderCheck.Refused("שם המשתמש או הסיסמה שגויים."),
             check { 200 to """{"user_info":{"auth":0}}""" }
         )
+        val expired = check { 200 to """{"user_info":{"auth":1,"status":"Expired"}}""" }
+        assertTrue((expired as ProviderCheck.Refused).message.contains("הסתיים"))
         assertTrue(check(server = "http://bad address") { 200 to "" } is ProviderCheck.Refused)
     }
 

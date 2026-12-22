@@ -9,7 +9,21 @@ import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 /** The provider answered and said no. Trying again with the same details won't help. */
-class ProviderRefusedException(message: String) : IOException(message)
+class ProviderRefusedException(message: String, val accountInfo: XtreamAccountInfo? = null) : IOException(message)
+
+/**
+ * Stops when the provider says in clear words that the account is over. Any other status counts as
+ * working: some panels send an odd one, or none, for an account that plays fine.
+ */
+internal fun XtreamAccountInfo.requireUsable(): XtreamAccountInfo {
+    val problem = when (status.trim().lowercase()) {
+        "expired" -> "המנוי אצל הספק הסתיים. צריך לחדש אותו אצל הספק."
+        "banned" -> "הספק חסם את החשבון הזה. צריך לפנות לספק."
+        "disabled" -> "הספק השבית את החשבון הזה. צריך לפנות לספק."
+        else -> return this
+    }
+    throw ProviderRefusedException(problem, this)
+}
 
 /** Result of trying a new Xtream login before saving it. Messages are for the viewer: never a link or a login. */
 sealed interface ProviderCheck {
@@ -30,7 +44,7 @@ sealed interface ProviderCheck {
         ): ProviderCheck {
             val client = XtreamClient(httpClient.newBuilder().callTimeout(TIMEOUT_SEC, TimeUnit.SECONDS).build())
             return try {
-                client.authenticate(serverUrl, username, password)
+                client.authenticate(serverUrl, username, password).requireUsable()
                 Ok
             } catch (e: CancellationException) {
                 throw e
