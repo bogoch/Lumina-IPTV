@@ -47,7 +47,7 @@ class NextMatchWidgetScreenshotTest {
     /** All states on one sheet over a launcher-like wallpaper colour. */
     private fun sheet(name: String, wallpaper: Int) {
         val d = context.resources.displayMetrics.density
-        val sheet = Bitmap.createBitmap((390 * d).toInt(), (1030 * d).toInt(), Bitmap.Config.ARGB_8888)
+        val sheet = Bitmap.createBitmap((390 * d).toInt(), (1190 * d).toInt(), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(sheet)
         canvas.drawColor(wallpaper)
         fun draw(v: View, x: Int, y: Int) {
@@ -65,8 +65,9 @@ class NextMatchWidgetScreenshotTest {
         val wides = listOf(WidgetState.Upcoming(match), WidgetState.Live(long), WidgetState.NotLoaded)
         wides.forEachIndexed { i, s -> draw(view(s, true, 320, 120), 30, 525 + i * 125) }
         // The smallest size a launcher may give it.
-        val tiny = listOf(WidgetState.Upcoming(long), WidgetState.NoTeam, WidgetState.NoMatch)
-        tiny.forEachIndexed { i, s -> draw(view(s, false, 130, 130), i * 130, 890) }
+        val farMatch = WidgetState.Upcoming(long.copy(kickoffMs = now + 5 * 86_400_000L))
+        val tiny = listOf(WidgetState.Upcoming(long), WidgetState.NoTeam, WidgetState.NoMatch, farMatch)
+        tiny.forEachIndexed { i, s -> draw(view(s, false, 130, 130), (i % 3) * 130, 905 + (i / 3) * 135) }
         sheet.captureRoboImage("build/screenshots/$name.png")
     }
 
@@ -75,6 +76,19 @@ class NextMatchWidgetScreenshotTest {
 
     @Test @Config(qualifiers = "+night")
     fun dark() = sheet("widget_dark", 0xFF2A2440.toInt())
+
+    @Test
+    fun theKickoffTimeIsWholeAtTheSmallestSize() = assertTimeIsWhole()
+
+    @Test @Config(fontScale = 1.3f)
+    fun theKickoffTimeIsWholeWithLargeText() = assertTimeIsWhole()
+
+    private fun assertTimeIsWhole() {
+        val v = view(WidgetState.Upcoming(long.copy(kickoffMs = now + 5 * 86_400_000L)), false, 130, 130)
+        val time = v.findViewById<TextView>(R.id.widget_time)
+        assertTrue("${time.width}", time.width >= time.paint.measureText(time.text.toString()))
+        assertTrue("${time.left}", time.left >= 0)
+    }
 
     @Test
     fun liveShowsNoScoreAndNoStaleChannel() {

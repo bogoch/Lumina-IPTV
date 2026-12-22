@@ -86,10 +86,13 @@
             android:layout_marginTop="4dp"
             android:orientation="horizontal">
 
+            <!-- The weight makes the day give way when the row is too narrow, never the time. -->
             <TextView
                 android:id="@+id/widget_day"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:layout_marginEnd="6dp"
                 android:maxLines="1"
