@@ -69,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,7 +144,9 @@ fun EpgGridView(
     onPlayCatchup: (CachedChannelEntity, CachedEpgEntity) -> Unit,
     onOpenArchive: (CachedChannelEntity) -> Unit,
     onOpenChannelSchedule: (CachedChannelEntity) -> Unit = {},
-    onLongClickChannel: (CachedChannelEntity) -> Unit = {},
+    /** The channel, and the rows as shown here (its neighbours). */
+    onLongClickChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit = { _, _ -> },
+    rowFocusModifier: (String) -> Modifier = { Modifier },
     onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
     horizontalPadding: Dp,
     isTv: Boolean,
@@ -154,10 +157,10 @@ fun EpgGridView(
     // guide on each tick. Rows read it through derived values and drawing/placement lambdas.
     val openedAtMs = remember { clock() }
     val now = remember { mutableLongStateOf(openedAtMs) }
-    var presentationMode by remember(isTv) {
+    var presentationMode by rememberSaveable(isTv) {
         mutableStateOf(if (isTv) EpgPresentationMode.TIMELINE else EpgPresentationMode.CARDS)
     }
-    var liveBroadcastsOnly by remember { mutableStateOf(false) }
+    var liveBroadcastsOnly by rememberSaveable { mutableStateOf(false) }
 
     var windowStartMs by remember { mutableLongStateOf(GuideClock.windowStartMs(openedAtMs, HOURS_BEFORE_NOW)) }
     // Reads the guide of every channel, so it runs off the main thread, when the channels or the
@@ -167,7 +170,10 @@ fun EpgGridView(
             value = withContext(Dispatchers.Default) { channelsLiveNowOrSoon(channels, epgMap, nowMs) }
         }
     }
-    val displayedChannels = if (liveBroadcastsOnly) liveChannelsFiltered ?: channels else channels
+    val displayedChannels = if (liveBroadcastsOnly) liveChannelsFiltered.orEmpty() else channels
+    // Coming back to the tab with the filter on: no rows until its first answer. Showing every channel
+    // meanwhile would also lose the place in the list.
+    val isWaitingForFilter = liveBroadcastsOnly && liveChannelsFiltered == null
     val halfHourMs = 30L * 60_000L
     val windowEndMs = windowStartMs + TOTAL_MINUTES * 60_000L
 
@@ -356,6 +362,7 @@ fun EpgGridView(
         }
 
         if (presentationMode == EpgPresentationMode.CARDS) {
+            if (isWaitingForFilter) return
             MobileEpgCardsList(
                 channels = displayedChannels,
                 epgMap = epgMap,
@@ -365,7 +372,8 @@ fun EpgGridView(
                 isTv = isTv,
                 onPlayChannel = onPlayChannel,
                 onOpenChannelSchedule = onOpenChannelSchedule,
-                onLongClickChannel = onLongClickChannel,
+                onLongClickChannel = { onLongClickChannel(it, displayedChannels) },
+                rowFocusModifier = rowFocusModifier,
                 onToggleReminder = onToggleReminder
             )
             return
@@ -543,6 +551,8 @@ fun EpgGridView(
             }
         }
 
+        if (isWaitingForFilter) return
+
         // Scrollable Channel Rows
         LazyColumn(
             modifier = Modifier
@@ -581,12 +591,13 @@ fun EpgGridView(
                         modifier = Modifier
                             .width(channelColWidth)
                             .fillMaxHeight()
+                            .then(rowFocusModifier(channel.streamId))
                             .luminaInteractive(
                                 shape = RoundedCornerShape(10.dp),
                                 tvScale = 1.02f,
                                 onFocused = { focusedProgramme[0] = null },
                                 onClick = { onOpenChannelSchedule(channel) },
-                                onLongClick = { onLongClickChannel(channel) }
+                                onLongClick = { onLongClickChannel(channel, displayedChannels) }
                             )
                             .background(ObsidianSurfaceElevated.copy(alpha = 0.65f))
                             .padding(horizontal = 8.dp, vertical = 6.dp)

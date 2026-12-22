@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import coil.Coil
 import coil.ImageLoader
 import coil.intercept.Interceptor
@@ -34,6 +35,10 @@ import coil.decode.DataSource
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.WatchProgress
+import com.example.data.football.MatchStreamResolution
+import com.example.data.football.RankedStreamCandidate
+import com.example.data.iptv.SeriesDetails
+import com.example.data.iptv.SeriesEpisode
 import com.example.data.iptv.SportsHubData
 import com.example.data.iptv.SportsMatchItem
 import com.example.data.iptv.SyncProgress
@@ -45,6 +50,7 @@ import com.example.data.local.CachedEpgEntity
 import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
 import com.example.data.local.DisplayModePreference
+import com.example.data.local.HiddenChannel
 import com.example.ui.LuminaBottomNavigationBar
 import com.example.ui.LuminaSideNavigationRail
 import com.example.ui.LuminaTab
@@ -55,9 +61,15 @@ import com.example.ui.components.forChannel
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.player.SleepTimerDialog
+import com.example.ui.providers.DeleteProviderDialog
+import com.example.ui.providers.HiddenChannelsDialog
+import com.example.ui.screens.ChannelQuickActionsDialog
 import com.example.ui.screens.DetailOverlayScreen
 import com.example.ui.components.NotificationsOffDialog
+import com.example.ui.providers.CatchupArchiveDialog
+import com.example.ui.providers.CategoryManagerDialog
 import com.example.ui.screens.FootballCenterDialog
+import com.example.ui.screens.MatchStreamPickerDialog
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTvScreen
 import com.example.ui.screens.MoviesScreen
@@ -67,6 +79,7 @@ import com.example.ui.screens.SettingsCategory
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LuminaTheme
 import com.example.ui.theme.ObsidianCanvas
+import com.example.viewmodel.CatchupDialogState
 import com.example.viewmodel.DetailOverlayState
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.EpgSearchHit
@@ -128,11 +141,13 @@ class AppScreensScreenshotTest {
     private fun capture(name: String, focusTag: String? = null, beforeCapture: () -> Unit = {}, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         val tv = name.contains("_tv")
+        // A remote on TV and a finger on the phone: buttons show their focus only for a remote.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(!tv)
         composeRule.setContent {
             LuminaTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     // Same TV look as the app (focus highlight for Material controls, larger small text).
-                    ProvideTvFocusIndication(tv) { content() }
+                    CompositionLocalProvider(LocalIsTvMode provides tv) { ProvideTvFocusIndication(tv) { content() } }
                 }
             }
         }
@@ -264,20 +279,20 @@ class AppScreensScreenshotTest {
         accountInfo = XtreamAccountInfo("Active", "01/06/2027", "1", "2", "Asia/Jerusalem"), syncProgress = SyncProgress(),
         displayModePref = DisplayModePreference.AUTO, isHardwareTv = isTv, cleanChannelNames = true,
         autoSyncInterval = AutoSyncInterval.DAILY, autoSyncWifiOnly = true, lastLocalSyncMs = now - 3_600_000,
-        pinnedCategoriesCount = 3, hiddenCategoriesCount = 12, channelCount = 4210, vodCount = 18342, seriesCount = 2210,
+        pinnedCategoriesCount = 3, hiddenCategoriesCount = 12, hiddenChannelsCount = 5, channelCount = 4210, vodCount = 18342, seriesCount = 2210,
         onAddProvider = {}, onEditProvider = {}, onSelectProvider = {}, onDeleteProvider = {}, onSyncNow = {},
         onRefreshEpg = {}, onChangeDisplayMode = {}, onToggleCleanChannelNames = {}, onChangeAutoSyncInterval = {},
         onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}, initialCategory = category
     )
 
-    @Composable private fun Football(isTv: Boolean, notice: String? = null) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+    @Composable private fun Football(isTv: Boolean, notice: String? = null, pickedTab: Int? = null) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         FootballCenterDialog(
             sportsHub = sportsHub, fixtures = SampleFootball.fixtures, fixturesLoading = false, dayOffset = 0,
             followedLeagues = setOf("uefa.europa"), followedTeams = setOf("Juventus"), antiSpoilerMode = false,
             preferIsraeliStreams = true, scheduledReminderKeys = emptySet(), onSelectDayOffset = {}, onRefreshFixtures = {},
             onToggleLeague = {}, onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {},
             onWatchFixture = {}, onToggleFixtureReminder = {}, onPlayChannel = { _, _ -> }, onOpenSportsMultiView = {},
-            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice
+            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice, pickedTab = pickedTab
         )
     }
 
@@ -290,11 +305,28 @@ class AppScreensScreenshotTest {
         onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
     )
 
+    @Composable private fun SeriesDetail(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+        val seasons = (1..4).associateWith { season ->
+            (1..6).map { e ->
+                SeriesEpisode("s${season}e$e", e, season, "שם הפרק", "תקציר קצר של הפרק.", "45:00", "http://ep/$season/$e", "mp4", "http://s/$season/$e")
+            }
+        }
+        DetailOverlayScreen(
+            state = DetailOverlayState.Series(series[0], SeriesDetails("0", "פאודה",
+                "יחידת מסתערבים יוצאת למרדף אחרי מבוקש שחזר לפעילות.", "ליאור רז", "אסף ברנשטיין", "דרמה, מתח", "2015",
+                "8.2", "http://poster/s0", "http://bd/s0", seasons)),
+            watchHistory = history.map { if (it.itemKey == "s0e3") it.copy(itemKey = "s3e4") else it },
+            favoriteKeys = emptySet(), onBack = {}, onPlayMovie = { _, _ -> },
+            onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
+        )
+    }
+
     @Composable private fun Player(
         isTv: Boolean,
         zapTo: CachedChannelEntity? = null,
         findNowNext: (String) -> EpgNowNext = this.findNowNext,
-        goal: LiveGoalAlert? = null
+        goal: LiveGoalAlert? = null,
+        previous: CachedChannelEntity? = null
     ) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val ch = channels[6]
         LuminaPlayerScreen(
@@ -305,6 +337,7 @@ class AppScreensScreenshotTest {
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, zapPreview = zapTo, onPlayNextEpisode = {},
             onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
             activeGoalAlert = goal,
+            previousChannel = previous,
             onSaveProgress = { _, _, _ -> }, onClose = {}
         )
     }
@@ -361,6 +394,19 @@ class AppScreensScreenshotTest {
         }
     }
 
+    @Composable private fun ChannelMenu(isTv: Boolean) = Shell(isTv, LuminaTab.LIVE) {
+        Live(grid = false)
+        ChannelQuickActionsDialog(
+            channel = channels[6], nowNext = findNowNext.forChannel(channels[6]), isFavorite = true, canMultiView = true,
+            onWatchLive = {}, onToggleFavorite = {}, onOpenSchedule = {}, onOpenArchive = {}, onOpenMultiView = {},
+            onHide = {}, onDismiss = {}
+        )
+    }
+
+    @Composable private fun HiddenChannels(isTv: Boolean, count: Int = 5) = Shell(isTv, LuminaTab.SETTINGS) {
+        HiddenChannelsDialog(channels.take(count).map { HiddenChannel(it.streamId, it.name) }, {}, {}, {})
+    }
+
     // ---------- TV (960x540dp) ----------
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun provider_unverified_tv() = providerDialog("provider_unverified_tv", failed = true)
@@ -376,6 +422,31 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun player_goal_tv() = goalBanner("player_goal_tv", isTv = true)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun channel_menu_tv() = capture("channel_menu_tv", focusTag = "quick_action_hide") { ChannelMenu(true) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun channel_menu_phone() = capture("channel_menu_phone") { ChannelMenu(false) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun hidden_channels_tv() = capture("hidden_channels_tv", focusTag = "hidden_channel_1") { HiddenChannels(true) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun hidden_channels_phone() = capture("hidden_channels_phone") { HiddenChannels(false) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun delete_provider_phone() = capture("delete_provider_phone") {
+        Shell(false, LuminaTab.SETTINGS) { Settings(false); DeleteProviderDialog("הספק שלי", {}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun delete_provider_tv() = capture("delete_provider_tv", focusTag = "delete_provider_cancel") {
+        Shell(true, LuminaTab.SETTINGS) { Settings(true); DeleteProviderDialog("Best IPTV", {}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun hidden_channels_empty_phone() = capture("hidden_channels_empty_phone") { HiddenChannels(false, count = 0) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun home_tv() = capture("home_tv") { Shell(true, LuminaTab.HOME) { Home() } }
@@ -401,6 +472,9 @@ class AppScreensScreenshotTest {
     fun movie_detail_tv() = capture("movie_detail_tv") { CompositionLocalProvider(LocalIsTvMode provides true) { MovieDetail() } }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun series_detail_tv() = capture("series_detail_tv") { SeriesDetail(true) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun search_tv() = capture("search_tv") { Shell(true, LuminaTab.SEARCH) { Search() } }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
@@ -419,6 +493,28 @@ class AppScreensScreenshotTest {
     fun football_tv() = capture("football_tv") { Football(true) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun football_all_matches_tv() = capture("football_all_matches_tv") { Football(true, pickedTab = 0) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun football_channel_picker_tv() = capture("football_channel_picker_tv") {
+        MatchStreamPickerDialog(
+            MatchStreamResolution(SampleFootball.main, null, listOf(6, 7, 4).mapIndexed { i, c ->
+                RankedStreamCandidate(channels[c], 100 - i, if (i == 0) "מופיע בלוח השידורים" else "ערוץ ספורט", "FHD", true, i == 0)
+            }), {}, {}
+        )
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun category_manager_tv() = capture("category_manager_tv") {
+        CategoryManagerDialog(channelNames.map { it.second }.distinct(), listOf("ספורט"), emptySet(), {}, {}, {}, {})
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun catchup_archive_tv() = capture("catchup_archive_tv") {
+        CatchupArchiveDialog(CatchupDialogState.Ready(channels[0], epg.getValue("0")), { _, _ -> }, { _, _ -> }, {})
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun notifications_off_tv() = capture("notifications_off_tv") { NotificationsOffDialog({}, {}) }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
@@ -433,7 +529,7 @@ class AppScreensScreenshotTest {
     fun football_notice_phone() = capture("football_notice_phone") { Football(false, noChannelNotice) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun football_tv_focused() = capture("football_tv_focused", focusTag = "fixture_watch_2") { Football(true) }
+    fun football_tv_focused() = capture("football_tv_focused", focusTag = "fixture_watch_2") { Football(true, pickedTab = 0) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun settings_catalog_tv_focused() = capture("settings_catalog_tv_focused", focusTag = "settings_category_catalog") {
@@ -445,6 +541,12 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun player_tv() = capture("player_tv") { Player(true) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_hold_ok_hint_tv() = capture("player_hold_ok_hint_tv", beforeCapture = {
+        // The counter is read off the main thread.
+        repeat(40) { Thread.sleep(10); composeRule.mainClock.advanceTimeBy(20) }
+    }) { Player(true, previous = channels[0]) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun player_zap_tv() = capture("player_zap_tv") { Player(true, zapTo = channels[5]) }
@@ -492,6 +594,9 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun settings_phone() = capture("settings_phone") { Shell(false, LuminaTab.SETTINGS) { Settings(false) } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun series_detail_phone() = capture("series_detail_phone") { SeriesDetail(false) }
 
     @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
     fun player_phone_land() = capture("player_phone_land") { Player(false) }

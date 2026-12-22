@@ -165,6 +165,7 @@ import com.example.data.football.FootballFixture
 import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.FootballMatchDetails
 import com.example.data.iptv.XtreamClient
+import com.example.data.local.HoldOkHint
 import com.example.data.local.MeasuredQuality
 import com.example.data.local.StreamQualityMemory
 import com.example.data.local.AudioDelayMemory
@@ -208,6 +209,8 @@ fun LuminaPlayerScreen(
     request: PlaybackRequest,
     contextChannels: List<CachedChannelEntity>,
     allLiveChannels: List<CachedChannelEntity>,
+    /** Hidden from the lists, but one of them can be playing (a reminder, "send to TV"). */
+    hiddenChannels: List<CachedChannelEntity> = emptyList(),
     favoriteKeys: Set<String>,
     aspectRatioMode: AspectRatioMode,
     isFavorite: Boolean,
@@ -563,10 +566,9 @@ fun LuminaPlayerScreen(
     }
 
     // TV Numeric Channel Keypad auto-tune timer (1.3s after last digit)
-    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels) {
+    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels, hiddenChannels) {
         val num = channelDigitBuffer.toIntOrNull() ?: return@remember null
-        allLiveChannels.firstOrNull { it.number == num }
-            ?: allLiveChannels.getOrNull(num - 1)
+        channelForDigits(num, allLiveChannels, hiddenChannels)
     }
 
     LaunchedEffect(channelDigitBuffer) {
@@ -940,6 +942,19 @@ fun LuminaPlayerScreen(
         if (isGoalBannerAlone) {
             delay(GOAL_BANNER_OK_DELAY_MS)
             goalBannerTakesOk = true
+        }
+    }
+
+    // TV: the first few times the controls are up, they say that holding OK goes back a channel.
+    var showHoldOkHint by remember { mutableStateOf(false) }
+    val canHintHoldOk = isTv && isTrueLive && isHudVisible && nowNext.next != null &&
+        previousChannel != null && previousChannel.streamId != request.itemKey
+    LaunchedEffect(canHintHoldOk) {
+        if (!canHintHoldOk) return@LaunchedEffect
+        showHoldOkHint = HoldOkHint.isNeeded(context)
+        if (showHoldOkHint) {
+            delay(HoldOkHint.READ_MS)
+            HoldOkHint.recordShown(context)
         }
     }
 
@@ -2401,13 +2416,25 @@ fun LuminaPlayerScreen(
                                     )
                                 }
                                 if (nextProg != null) {
-                                    Text(
-                                        text = "הבא בתור (${Bidi.ltr(formatTimeHm(nextProg.startTimeMs))}): ${Bidi.isolate(nextProg.title)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateMutedText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        Text(
+                                            text = "הבא בתור (${Bidi.ltr(formatTimeHm(nextProg.startTimeMs))}): ${Bidi.isolate(nextProg.title)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateMutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (canHintHoldOk && showHoldOkHint) {
+                                            Text(
+                                                text = "לחיצה ארוכה על אישור: לערוץ הקודם",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateMutedText,
+                                                maxLines = 1,
+                                                modifier = Modifier.testTag("player_hold_ok_hint")
+                                            )
+                                        }
+                                    }
                                 } else if (isTv) {
                                     Text(
                                         text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • לחיצה ארוכה על אישור לערוץ הקודם • אישור כאן ללוח שידורים מלא",
@@ -2610,8 +2637,9 @@ fun LuminaPlayerScreen(
 
         // IN-PLAYER FULL 24H CHANNEL SCHEDULE OVERLAY (playback keeps running seamlessly!)
         if (showScheduleDialog && isTrueLive && !isInPipMode) {
-            val activeChannel = remember(allLiveChannels, request.itemKey) {
+            val activeChannel = remember(allLiveChannels, hiddenChannels, request.itemKey) {
                 allLiveChannels.firstOrNull { it.streamId == request.itemKey }
+                    ?: hiddenChannels.firstOrNull { it.streamId == request.itemKey }
             }
             if (activeChannel == null) {
                 // Nothing to show for this stream: don't leave an invisible menu holding the remote.

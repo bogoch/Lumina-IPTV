@@ -138,6 +138,7 @@ internal fun MobileEpgCardsList(
     onPlayChannel: (CachedChannelEntity) -> Unit,
     onOpenChannelSchedule: (CachedChannelEntity) -> Unit,
     onLongClickChannel: (CachedChannelEntity) -> Unit,
+    rowFocusModifier: (String) -> Modifier = { Modifier },
     onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit
 ) {
     if (channels.isEmpty()) {
@@ -181,6 +182,7 @@ internal fun MobileEpgCardsList(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("epg_mobile_card_${channel.streamId}")
+                    .then(rowFocusModifier(channel.streamId))
                     .luminaInteractive(
                         shape = RoundedCornerShape(20.dp),
                         tvScale = 1.02f,
