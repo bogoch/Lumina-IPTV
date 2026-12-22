@@ -56,7 +56,7 @@ import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.rememberTvInitialFocus
-import com.example.ui.components.formatTimeHm
+import com.example.ui.components.formatTimeRangeHm
 import com.example.ui.components.luminaInteractive
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
@@ -349,7 +349,7 @@ fun CatchupArchiveDialog(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "${formatTimeHm(prog.startTimeMs)} – ${formatTimeHm(prog.endTimeMs)}",
+                                            text = formatTimeRangeHm(prog.startTimeMs, prog.endTimeMs),
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = CinemaGold
                                         )
