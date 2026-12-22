@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.example.ui.theme.LiveCrimsonText
+import com.example.ui.components.heCount
 import com.example.ui.components.Bidi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -944,7 +949,7 @@ fun SettingsScreen(
                 item(key = "settings_epg_tuning") {
                     var backupEpgInput by remember(extraEpgUrl) { mutableStateOf(extraEpgUrl) }
                     val coverageText = if (channelCount > 0) {
-                        "כיסוי נוכחי: $epgMatchedCount מתוך $channelCount ערוצים עם לוח שידורים"
+                        "כיסוי נוכחי: ${heCount(epgMatchedCount, "ערוץ אחד", "ערוצים")} מתוך ${"%,d".format(Locale.US, channelCount)} עם לוח שידורים"
                     } else {
                         "כוונן הפרשי שעות או הוסף מקור XMLTV משלים להשלמת ערוצים חסרים"
                     }
@@ -1125,7 +1130,11 @@ fun SettingsScreen(
                 item(key = "settings_active_stats") {
                     SettingsSectionCard(
                         title = "סטטוס ספק פעיל: ${Bidi.isolate(activePlaylist.name)}",
-                        subtitle = "$channelCount ערוצים • $vodCount סרטים • $seriesCount סדרות"
+                        subtitle = listOf(
+                            heCount(channelCount, "ערוץ אחד", "ערוצים"),
+                            heCount(vodCount, "סרט אחד", "סרטים"),
+                            heCount(seriesCount, "סדרה אחת", "סדרות")
+                        ).joinToString(" • ")
                     ) {
                         if (accountInfo != null) {
                             Row(
@@ -1136,10 +1145,17 @@ fun SettingsScreen(
                                     .padding(12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                val status = xtreamStatus(accountInfo.status)
                                 Text(
-                                    text = "סטטוס: ${accountInfo.status} • תוקף: ${accountInfo.expiryDateFormatted}",
+                                    text = buildAnnotatedString {
+                                        append("סטטוס: ")
+                                        withStyle(SpanStyle(color = if (status.isProblem) LiveCrimsonText else PlatinumText)) {
+                                            append(Bidi.isolate(status.label))
+                                        }
+                                        append(" • תוקף: ${accountInfo.expiryDateFormatted}")
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = CinemaGold
+                                    color = PlatinumText
                                 )
                                 Text(
                                     text = "חיבורים: ${accountInfo.activeConnections}/${accountInfo.maxConnections}",
@@ -1600,4 +1616,17 @@ private fun ErrorLogSettingsCard() {
             }
         )
     }
+}
+
+/** The provider's account status in Hebrew; [isProblem] when the account can't be watched. */
+internal data class XtreamStatus(val label: String, val isProblem: Boolean)
+
+/** Translates the status values Xtream servers send; anything else is shown as it came. */
+internal fun xtreamStatus(raw: String): XtreamStatus = when (raw.trim().lowercase(Locale.ROOT)) {
+    "active" -> XtreamStatus("פעיל", isProblem = false)
+    "trial" -> XtreamStatus("ניסיון", isProblem = false)
+    "expired" -> XtreamStatus("פג תוקף", isProblem = true)
+    "banned" -> XtreamStatus("חסום", isProblem = true)
+    "disabled" -> XtreamStatus("מושבת", isProblem = true)
+    else -> XtreamStatus(raw, isProblem = false)
 }
