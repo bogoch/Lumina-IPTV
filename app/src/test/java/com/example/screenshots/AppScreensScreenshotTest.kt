@@ -48,6 +48,7 @@ import com.example.ui.components.forChannel
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.screens.DetailOverlayScreen
+import com.example.ui.components.NotificationsOffDialog
 import com.example.ui.screens.FootballCenterDialog
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTvScreen
@@ -327,6 +328,12 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun football_tv() = capture("football_tv") { Football(true) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun notifications_off_tv() = capture("notifications_off_tv") { NotificationsOffDialog({}, {}) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun notifications_off_phone() = capture("notifications_off_phone") { NotificationsOffDialog({}, {}) }
 
     private val noChannelNotice = "לא נמצא ערוץ שמשדר את \u2068Arsenal - Chelsea\u2069. אפשר לחפש את המשחק ברשימה כאן."
 

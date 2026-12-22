@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -88,6 +87,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.ui.components.NotificationsOffDialog
+import com.example.data.iptv.NotificationAccess
+import com.example.data.iptv.MatchReminderManager
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.signOutGoogle
@@ -300,6 +302,7 @@ fun LuminaAuthenticatedRoot(
     var scheduleDialogChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
     var quickActionsChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
     var pendingReminder by remember { mutableStateOf<Pair<CachedChannelEntity, CachedEpgEntity>?>(null) }
+    var showNotificationsOff by remember { mutableStateOf(false) }
     var pendingFixtureReminder by remember { mutableStateOf<FootballFixture?>(null) }
 
     // A reminder's match without a channel: the hub opens by itself and says why.
@@ -328,35 +331,33 @@ fun LuminaAuthenticatedRoot(
             if (pendingFx != null) {
                 luminaViewModel.toggleFixtureReminder(context, pendingFx)
             }
+        } else if (pending != null || pendingFx != null) {
+            showNotificationsOff = true
         }
     }
 
+    fun mustAskForNotifications(reminderIsSet: Boolean): Boolean = NotificationAccess.mustAsk(
+        reminderIsSet = reminderIsSet,
+        granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    )
+
     fun requestOrToggleMatchReminder(channel: CachedChannelEntity, program: CachedEpgEntity) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                pendingReminder = channel to program
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return
-            }
+        val isSet = MatchReminderManager.reminderKey(channel.streamId, program.startTimeMs) in scheduledReminderKeys
+        if (mustAskForNotifications(isSet)) {
+            pendingReminder = channel to program
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
         }
         luminaViewModel.toggleMatchReminder(context, channel, program)
     }
 
     fun requestOrToggleFixtureReminder(fixture: FootballFixture) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                pendingFixtureReminder = fixture
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return
-            }
+        val isSet = MatchReminderManager.reminderKey("fix_${fixture.eventId}", fixture.kickoffMs) in scheduledReminderKeys
+        if (mustAskForNotifications(isSet)) {
+            pendingFixtureReminder = fixture
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
         }
         luminaViewModel.toggleFixtureReminder(context, fixture)
     }
@@ -1092,6 +1093,19 @@ fun LuminaAuthenticatedRoot(
                         luminaViewModel.cancelReminderByKey(context, record)
                     },
                     onDismiss = { showMyReminders = false }
+                )
+            }
+
+            // 5h. The bell was pressed while notifications are blocked. After the dialogs that have bells.
+            if (showNotificationsOff) {
+                NotificationsOffDialog(
+                    onOpenSettings = {
+                        showNotificationsOff = false
+                        if (!NotificationAccess.openSettings(context)) {
+                            luminaViewModel.showStatus("לא נמצא מסך הגדרות במכשיר הזה.")
+                        }
+                    },
+                    onDismiss = { showNotificationsOff = false }
                 )
             }
 
