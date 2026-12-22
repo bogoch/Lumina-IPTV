@@ -1,5 +1,6 @@
 package com.example.data.football
 
+import com.example.data.net.stringLimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -222,7 +223,7 @@ class HighlightlyClient(
                     status = status
                 )
                 if (!resp.isSuccessful) return@use null
-                resp.body?.string()?.takeIf { it.isNotBlank() }
+                resp.body?.stringLimited()?.takeIf { it.isNotBlank() }
             }
         }.getOrElse {
             _usage.value = _usage.value.copy(status = HighlightlyUsage.Status.ERROR, updatedAtMs = clock())

@@ -1,6 +1,7 @@
 package com.example.data.football
 
 import com.example.data.iptv.XtreamClient
+import com.example.data.net.stringLimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -401,7 +402,7 @@ class FootballApiClient(
         val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
         okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body?.stringLimited().orEmpty()
             if (body.isBlank()) return emptyList()
             return TheSportsDb.parseEventsDay(body, leagueSlug, FootballDirectory.leagueNameHe(leagueSlug), tsdbLeagueId)
         }
@@ -416,7 +417,7 @@ class FootballApiClient(
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body?.stringLimited().orEmpty()
             if (body.isBlank()) return emptyList()
             val root = JSONObject(body)
             val events = root.optJSONArray("events") ?: return emptyList()
@@ -451,7 +452,7 @@ class FootballApiClient(
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@withContext FootballMatchDetails(fixture)
-            val body = resp.body?.string().orEmpty()
+            val body = resp.body?.stringLimited().orEmpty()
             if (body.isBlank()) return@withContext FootballMatchDetails(fixture)
             val root = JSONObject(body)
 

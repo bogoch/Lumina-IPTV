@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.data.net.stringLimited
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -289,7 +290,7 @@ object AppUpdateManager {
         http.newCall(request).execute().use { response ->
             if (response.code == 404) return null
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val json = JSONObject(response.body?.string().orEmpty())
+            val json = JSONObject(response.body?.stringLimited().orEmpty())
             return parseRelease(json)
         }
     }

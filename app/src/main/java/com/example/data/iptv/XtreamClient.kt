@@ -4,6 +4,7 @@ import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
+import com.example.data.net.stringLimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -146,7 +147,7 @@ class XtreamClient(
             if (!response.isSuccessful) {
                 throw IOException("השרת החזיר שגיאה (${response.code}). בדוק את פרטי ההתחברות.")
             }
-            response.body?.string() ?: throw IOException("תגובה ריקה משרת ה-IPTV.")
+            response.body?.stringLimited() ?: throw IOException("תגובה ריקה משרת ה-IPTV.")
         }
     }
 
