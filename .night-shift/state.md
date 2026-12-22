@@ -1,11 +1,11 @@
 profile: lite
 # State 2026-12-22
-## עכשיו (11:15)
-רץ: ערוץ לפי ליגה והמשחק הבא
-נכנסו: 60 · נכשלו: 0 · מחכים לך: 4
-אחרון שנכנס: באגים יומיומיים (PR 50)
+## עכשיו (11:30)
+רץ: בדיקה של כל הלילה ביחד
+נכנסו: 63 · נכשלו: 0 · מחכים לך: 4
+אחרון שנכנס: ערוץ לפי ליגה והמשחק הבא (PR 51)
 בריאות: טסטים pass · build pass
-הבא בתור: בדיקת אבטחה לקוד של הלילה, בדיקת הלילה, דוח
+הבא בתור: תיקונים מבדיקת הלילה, עדכון הטיוטות, דוח
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -46,3 +46,9 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - 11:22 PR 50 merged (P1-P9, D9) · lite · opus · build 379k, fix 172k, review 201k
 - N7+N8+P10 · lite · sonnet · PR 51, waiting for CI · build 173k then 190k after the fix, review 136k then 151k
 - security lens on tonight's diff · lite · opus · running
+- 11:29 PR 51 merged (N7, N8, P10) · lite · sonnet
+- PR 50 main build success, release v4.1.148-b248
+- robustness pass on tonight's diff · lite · opus · one small item (background polling), 324k
+- R1+R2+R3 · lite · opus · reviewed, ship; waiting for the whole-night review so both land in one build · build 126k then 137k after the fix, review 109k
+- whole-night review · lite · opus · running
+- drafts 43, 45, 46, 48 · lite · opus · merging the new main into them
