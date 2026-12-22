@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.iptv.SyncProgress
 import com.example.data.local.AutoSyncInterval
@@ -59,6 +60,8 @@ class DeleteProviderConfirmTest {
 
     @Test
     fun onTvTheFocusIsOnCancel() {
+        // A remote, not a finger: buttons take the focus only then.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         pressBin(isTv = true)
         composeRule.onNodeWithTag("delete_provider_cancel").assertIsFocused()
         composeRule.onNodeWithTag("delete_provider_cancel").performClick()

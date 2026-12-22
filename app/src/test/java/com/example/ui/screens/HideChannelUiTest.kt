@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.local.CachedChannelEntity
@@ -36,6 +37,7 @@ import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.favoriteCompositeKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +49,10 @@ import org.robolectric.annotation.Config
 class HideChannelUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    /** A remote, not a finger: buttons take the focus only then. */
+    @Before
+    fun remoteMode() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
 
     private val channel = CachedChannelEntity("p1-1", "p1", "1", 1, "כאן 11", "ישראלי", "", "http://s/1", "")
 

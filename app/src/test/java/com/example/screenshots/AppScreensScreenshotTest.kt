@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import coil.Coil
 import coil.ImageLoader
 import coil.intercept.Interceptor
@@ -126,6 +127,8 @@ class AppScreensScreenshotTest {
     private fun capture(name: String, focusTag: String? = null, beforeCapture: () -> Unit = {}, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         val tv = name.contains("_tv")
+        // A remote on TV and a finger on the phone: buttons show their focus only for a remote.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(!tv)
         composeRule.setContent {
             LuminaTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
