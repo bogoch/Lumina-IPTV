@@ -166,6 +166,7 @@ import com.example.data.local.MeasuredQuality
 import com.example.data.local.StreamQualityMemory
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.BufferProfile
+import com.example.data.iptv.MemoryBudget
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.PreferredLanguagePref
@@ -467,6 +468,9 @@ fun LuminaPlayerScreen(
                 bufferProfile.maxBufferMs,
                 bufferProfile.bufferForPlaybackMs,
                 bufferProfile.bufferForPlaybackAfterRebufferMs
+            )
+            .setTargetBufferBytes(
+                PlayerMemory.targetBufferBytes(isTv, MemoryBudget.forDevice(context), isMultiView = false)
             )
             .build()
         val renderersFactory = object : DefaultRenderersFactory(context) {
