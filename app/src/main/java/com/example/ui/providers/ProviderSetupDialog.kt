@@ -101,6 +101,8 @@ fun ProviderSetupDialog(
     var validationError by remember { mutableStateOf<String?>(null) }
     // The login couldn't be checked (no network, server down): offer to save it as it is.
     var canSaveAnyway by remember { mutableStateOf(false) }
+    // From the press until the answer: a second press must not add the provider twice.
+    var saving by remember { mutableStateOf(false) }
     // Closing the dialog stops a login check that is still running, so nothing is saved after "cancel".
     val submitJob = remember { arrayOfNulls<Job>(1) }
     val isOpen = remember { booleanArrayOf(true) }
@@ -112,6 +114,7 @@ fun ProviderSetupDialog(
     }
 
     fun submit(skipCheck: Boolean) {
+        if (saving) return
         val trimmedName = name.trim()
         val trimmedUrl = serverUrl.trim()
         canSaveAnyway = false
@@ -126,6 +129,7 @@ fun ProviderSetupDialog(
             else -> null
         }
         if (validationError != null) return
+        saving = true
         submitJob[0] = onSubmit(
             trimmedName,
             selectedType,
@@ -137,6 +141,7 @@ fun ProviderSetupDialog(
             initialProfile?.id.orEmpty(),
             skipCheck
         ) { result ->
+            saving = false
             when (result) {
                 ProviderSaveResult.Saved -> if (isOpen[0]) onDismiss()
                 is ProviderSaveResult.NotSaved -> {
@@ -180,6 +185,7 @@ fun ProviderSetupDialog(
                 .background(ObsidianSurface)
                 .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
                 .padding(24.dp)
+                .testTag("provider_dialog_content")
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -408,6 +414,7 @@ fun ProviderSetupDialog(
                     Text("ביטול")
                 }
                 Button(
+                    // Stays focusable while saving: disabling it would drop the TV remote's focus.
                     onClick = { submit(skipCheck = false) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -418,7 +425,7 @@ fun ProviderSetupDialog(
                         .testTag("save_provider_button")
                         .height(48.dp)
                 ) {
-                    Text("שמור וסנכרן", style = MaterialTheme.typography.labelLarge)
+                    Text(if (saving) "שומר..." else "שמור וסנכרן", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

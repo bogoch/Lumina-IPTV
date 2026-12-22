@@ -99,4 +99,20 @@ class ProviderSetupDialogTest {
         assertFalse(shown)
         assertTrue(job.isCancelled)
     }
+
+    @Test
+    fun aSecondPressWhileSavingDoesNothing_andAFailureAllowsAnotherTry() {
+        open()
+        press("save_provider_button")
+        press("save_provider_button")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("שומר...", useUnmergedTree = true).assertExists()
+        press("save_provider_button")
+        assertEquals(1, submits.size)
+        composeRule.runOnUiThread { answer(ProviderSaveResult.NotSaved("שגיאה", canSaveAnyway = false)) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("שמור וסנכרן", useUnmergedTree = true).assertExists()
+        press("save_provider_button")
+        assertEquals(2, submits.size)
+    }
 }
