@@ -29,6 +29,7 @@ import com.example.data.cloud.HighlightlyKeySync
 import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
 import com.example.data.football.ReminderFixture
+import com.example.data.local.ProviderCleanup
 import com.example.data.local.StreamQualityMemory
 import com.example.data.iptv.ReminderEvents
 import com.example.data.iptv.ProviderCheck
@@ -238,6 +239,8 @@ class LuminaViewModel(
         private const val GUIDE_WAIT_MS = 5_000L
         private const val REMINDER_FIXTURE_WAIT_MS = 8_000L
         private const val PROFILE_WAIT_MS = 5_000L
+        private const val PROVIDER_DELETE_WAIT_MS = 4_000L
+        private const val PLAYLISTS_READ_WAIT_MS = 15_000L
         private const val CAST_HANDOVER_MS = 20_000L
         private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
@@ -273,6 +276,8 @@ class LuminaViewModel(
             }
         }
     }
+
+    private val providerCleanup = ProviderCleanup(catalogRepo, prefsRepo, reminderAlarms::cancel, watchNext)
 
     private val _cloudError = MutableStateFlow<String?>(null)
     val cloudError: StateFlow<String?> = _cloudError.asStateFlow()
@@ -1181,6 +1186,30 @@ class LuminaViewModel(
             }
         }
 
+        // A provider deleted just before the app was closed: finish removing it from this device.
+        safeScope.launch {
+            val unfinished = prefsRepo.unfinishedProviderCleanups()
+            if (unfinished.isEmpty()) return@launch
+            // Read here, not from [playlists]: that one starts empty, which looks the same as "gone".
+            val present = withTimeoutOrNull(PLAYLISTS_READ_WAIT_MS) {
+                try {
+                    cloudRepo.fetchPlaylistsOnce(currentUserId).map { it.id }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } ?: return@launch // not known: the next start tries again
+            val (refused, gone) = unfinished.partition { it in present }
+            refused.forEach { prefsRepo.unmarkProviderDeleted(it) }
+            if (gone.isEmpty()) return@launch
+            // The account's entries say whose a reminder is.
+            val cloud = withTimeoutOrNull(PROFILE_WAIT_MS) {
+                cloudFavorites.first { it.confirmed || it.items.isNotEmpty() }
+            }?.items.orEmpty()
+            gone.forEach { providerCleanup.run(it, currentUserId, cloud, watchHistory.value) }
+        }
+
         // Auto-play last watched live channel on launch ("מצב ממיר") if enabled in Settings
         safeScope.launch {
             liveChannels.collect { channels ->
@@ -1641,8 +1670,11 @@ class LuminaViewModel(
                         .forEach { prefsRepo.addSyncedReminderKey(currentUserId, it) }
                     val synced = prefsRepo.syncedReminderKeys(currentUserId)
                     if (reminderAlarms.canNotify()) {
+                        val deletedProviders = prefsRepo.deletedProviders()
+                        val present = playlists.value.mapTo(HashSet()) { it.id }
                         for ((key, e) in cloudKeys) {
                             if (key in scheduled) continue
+                            if (ProviderCleanup.isOfDeletedProvider(e, deletedProviders, present)) continue
                             val (streamId, start) = RemoteCommands.parseReminderKey(e.itemKey) ?: continue
                             if (start <= nowMs || key in replacedReminderKeys) continue
                             val c = AutoReminders.Candidate(streamId, e.category, e.title, start)
@@ -2227,12 +2259,35 @@ class LuminaViewModel(
 
     fun deleteProvider(playlist: PlaylistProfile) {
         safeScope.launch {
-            catalogRepo.deleteLocalCache(playlist.id)
-            val res = cloudRepo.deletePlaylist(currentUserId, playlist.id)
-            if (res.isFailure) {
+            val cloud = rawCloudFavorites.value
+            val history = watchHistory.value
+            // Before the wait: if the app is closed meanwhile, the next start finishes the clean-up.
+            prefsRepo.markProviderDeleted(playlist.id)
+            // Offline the deletion waits in Firestore's queue and never answers: a few seconds are
+            // enough to hear that it was refused, and then nothing is removed here either.
+            val deletion = safeScope.async { cloudRepo.deletePlaylist(currentUserId, playlist.id) }
+            val res = withTimeoutOrNull(PROVIDER_DELETE_WAIT_MS) { deletion.await() }
+            if (res?.isFailure == true) {
+                prefsRepo.unmarkProviderDeleted(playlist.id)
                 _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "מחיקת הספק נכשלה."
-            } else {
-                _statusBanner.value = "הספק \"${playlist.name}\" נמחק."
+                return@launch
+            }
+            val reminders = providerCleanup.run(playlist.id, currentUserId, cloud, history)
+            _shortEpgByPlaylist.update { it - playlist.id }
+            _statusBanner.value = "הספק \"${playlist.name}\" נמחק." + when (reminders) {
+                0 -> ""
+                1 -> " תזכורת אחת שלו בוטלה."
+                else -> " $reminders תזכורות שלו בוטלו."
+            }
+            // After the clean-up, so a late refusal never syncs channels that are then wiped.
+            if (res == null) safeScope.launch {
+                // Refused only now: the provider is back in the list, so bring its channels back too.
+                val late = deletion.await()
+                if (late.isFailure) {
+                    prefsRepo.unmarkProviderDeleted(playlist.id)
+                    _cloudError.value = late.exceptionOrNull()?.localizedMessage ?: "מחיקת הספק נכשלה."
+                    syncProvider(playlist)
+                }
             }
         }
     }

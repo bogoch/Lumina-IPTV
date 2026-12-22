@@ -616,6 +616,55 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Providers deleted on this device. A reminder of theirs that is still in the account must not
+     * be set here again. Ids are never reused.
+     */
+    suspend fun deletedProviders(): Set<String> =
+        context.luminaDataStore.data.first()[keyDeletedProviders] ?: emptySet()
+
+    /** Deleted providers whose clean-up was cut short (the app was closed). */
+    suspend fun unfinishedProviderCleanups(): Set<String> =
+        context.luminaDataStore.data.first()[keyUnfinishedCleanups] ?: emptySet()
+
+    suspend fun markProviderDeleted(playlistId: String) {
+        context.luminaDataStore.edit { prefs ->
+            prefs[keyDeletedProviders] = (prefs[keyDeletedProviders] ?: emptySet()) + playlistId
+            prefs[keyUnfinishedCleanups] = (prefs[keyUnfinishedCleanups] ?: emptySet()) + playlistId
+        }
+    }
+
+    /** The provider is still there after all (the account refused to delete it). */
+    suspend fun unmarkProviderDeleted(playlistId: String) {
+        context.luminaDataStore.edit { prefs ->
+            prefs[keyDeletedProviders] = (prefs[keyDeletedProviders] ?: emptySet()) - playlistId
+            prefs[keyUnfinishedCleanups] = (prefs[keyUnfinishedCleanups] ?: emptySet()) - playlistId
+        }
+    }
+
+    private val keyDeletedProviders = stringSetPreferencesKey("deleted_providers")
+    private val keyUnfinishedCleanups = stringSetPreferencesKey("unfinished_provider_cleanups")
+
+    /** Forgets what this device kept about a deleted provider; the last step of its clean-up. */
+    suspend fun clearProvider(playlistId: String) {
+        AudioDelayMemory.forgetPlaylist(context, playlistId)
+        context.luminaDataStore.edit { prefs ->
+            prefs.remove(intPreferencesKey("epg_applied_offset_$playlistId"))
+            prefs.remove(stringPreferencesKey("server_tz_$playlistId"))
+            prefs.remove(hiddenChannelsKey(playlistId))
+            prefs.remove(leagueChannelsKey(playlistId))
+            if (prefs[stringPreferencesKey("last_watched_playlist_id")] == playlistId) {
+                prefs.remove(stringPreferencesKey("last_watched_playlist_id"))
+                prefs.remove(keyLastWatchedChannelId)
+            }
+            if (prefs[stringPreferencesKey("tonight_playlist")] == playlistId) {
+                prefs.remove(stringPreferencesKey("tonight_playlist"))
+                prefs.remove(stringSetPreferencesKey("tonight_channels"))
+            }
+            prefs[keyUnfinishedCleanups] = (prefs[keyUnfinishedCleanups] ?: emptySet()) - playlistId
+        }
+    }
+
     /** League slug to the channels picked by hand for its matches, see [LeagueChannelMemory]. */
     fun leagueChannels(playlistId: String): Flow<Map<String, List<String>>> = context.luminaDataStore.data
         .map { it[leagueChannelsKey(playlistId)].orEmpty() }
