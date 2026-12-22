@@ -1,11 +1,11 @@
 profile: lite
 # State 2026-12-22
-## עכשיו (10:13)
-רץ: ניווט בטלוויזיה ובאגים יומיומיים
-נכנסו: 41 · נכשלו: 0 · מחכים לך: 3
-אחרון שנכנס: תכונות לנגן (PR 44)
+## עכשיו (10:54)
+רץ: באגים יומיומיים
+נכנסו: 50 · נכשלו: 0 · מחכים לך: 4
+אחרון שנכנס: ניווט בשלט והסתרת ערוץ (PR 49)
 בריאות: טסטים pass · build pass
-הבא בתור: הסתרת ערוץ, ניווט, באגים יומיומיים
+הבא בתור: באגים יומיומיים, ערוץ מועדף לליגה, בדיקת הלילה
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -37,4 +37,9 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - 07:57 USAGE LIMIT HIT in night-shift mode, about 43 tasks merged or in PRs, 4 builders cut off mid-work
 - 10:12 resumed as night-shift-lite, same settings. Token counts at the switch (night-shift part): M1 build 347k (then compacted, 105k), hide-channel build 292k, navigation build 340k, everyday build 351k; whatever they add from here counts as lite
 - lite coverage: none yet
-- 10:20 M1 draft PR opened · build total at end 112k after compaction (lite part 8k), re-review ?
+- 10:20 M1 draft PR opened · build total at end 112k after compaction (lite part 8k), re-review 263k (lite part 42k)
+- F7+B22+delete question · opus · PR 47 waiting for CI · S6 draft PR (not verified, deletes local data) · build 318k (lite part 26k), review 270k (lite part 27k)
+- N1-N6 · opus build 347k (lite part 7k), opus review 158k · small fixes by sonnet
+- 10:56 PR 49 merged (N1-N6 + F7, B22, delete question; PR 47 folded in). fix-nav sonnet 90k, review-nav opus 165k
+- P1-P9+D9 · opus · in review · build 379k (lite part 28k)
+- lite note: folding ready branches into one PR saved a 12-minute build and a release
