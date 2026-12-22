@@ -2029,7 +2029,8 @@ class LuminaViewModel(
                         channels = channelsForEpg,
                         extraEpgUrl = backupEpgUrl,
                         includeIsraeliEpg = includeIsraeli,
-                        providerEpgOffsetMinutes = offsetUsed
+                        providerEpgOffsetMinutes = offsetUsed,
+                        storedEpgOffsetMinutes = prefsRepo.epgAppliedOffset(target.id).first()
                     ) { progress ->
                         _syncProgress.value = progress
                     }

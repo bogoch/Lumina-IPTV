@@ -90,6 +90,12 @@ interface IptvDao {
     @Query("DELETE FROM cached_epg WHERE playlistId = :playlistId")
     suspend fun deleteEpgForPlaylist(playlistId: String)
 
+    @Query("DELETE FROM cached_epg WHERE playlistId = :playlistId AND endTimeMs <= :nowMs")
+    suspend fun deleteEndedEpg(playlistId: String, nowMs: Long)
+
+    @Query("DELETE FROM cached_epg WHERE playlistId = :playlistId AND channelEpgId IN (:channelKeys)")
+    suspend fun deleteEpgForChannels(playlistId: String, channelKeys: List<String>)
+
     // --- GLOBAL LOCAL SEARCH ---
     @Query("SELECT * FROM cached_channels WHERE playlistId = :playlistId AND (name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%') LIMIT 60")
     fun searchChannels(playlistId: String, query: String): Flow<List<CachedChannelEntity>>
@@ -124,6 +130,20 @@ interface IptvDao {
     @Transaction
     suspend fun replaceEpg(playlistId: String, programs: List<CachedEpgEntity>) {
         deleteEpgForPlaylist(playlistId)
+        programs.chunked(500).forEach { insertEpgPrograms(it) }
+    }
+
+    /**
+     * Like [replaceEpg], but a channel with nothing on now or later in [programs] keeps its stored
+     * programmes that have not ended yet. Used when a guide feed could not be downloaded. Works in
+     * SQL only: the stored guide is never read into memory.
+     */
+    @Transaction
+    suspend fun replaceEpgKeepingUncovered(playlistId: String, programs: List<CachedEpgEntity>, nowMs: Long) {
+        deleteEndedEpg(playlistId, nowMs)
+        val covered = programs.asSequence().filter { it.endTimeMs > nowMs }.mapTo(HashSet()) { it.channelEpgId }
+        // SQLite takes at most 999 values in one query.
+        covered.chunked(500).forEach { deleteEpgForChannels(playlistId, it) }
         programs.chunked(500).forEach { insertEpgPrograms(it) }
     }
 
