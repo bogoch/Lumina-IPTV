@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TV launchers have no widgets: the component is not even registered there. -->
+<resources>
+    <bool name="next_match_widget_enabled">false</bool>
+</resources>

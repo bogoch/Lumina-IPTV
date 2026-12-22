@@ -26,4 +26,6 @@
     <string name="aspect_ratio">יחס מסך</string>
     <string name="tv_mode_title">תצוגת טלוויזיה (Android TV)</string>
     <string name="search_hint">חפש ערוצים, סרטים או סדרות...</string>
+    <string name="widget_next_match_name">המשחק הבא</string>
+    <string name="widget_next_match_description">המשחק הבא של הקבוצות שבמעקב</string>
 </resources>

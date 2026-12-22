@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="obsidian_bg">#090B10</color>
+    <!-- Home-screen widget, light launcher; dark values are in values-night. -->
+    <color name="widget_surface">#FFFFFF</color>
+    <color name="widget_border">#D5DAE4</color>
+    <color name="widget_text">#121622</color>
+    <color name="widget_muted">#4F586B</color>
+    <color name="widget_accent">#147A50</color>
+    <color name="widget_live">#D01F3C</color>
 </resources>

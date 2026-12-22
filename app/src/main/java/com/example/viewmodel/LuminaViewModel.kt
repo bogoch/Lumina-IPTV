@@ -21,6 +21,7 @@ import com.example.data.tv.WatchNextPublisher
 import com.example.data.football.FootballApiClient
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
+import com.example.widget.NextMatchWidget
 import com.example.data.football.awayNameHe
 import com.example.data.football.homeNameHe
 import com.example.data.football.FootballMatchDetails
@@ -198,6 +199,9 @@ class LuminaViewModel(
     private val watchNext: WatchNextPublisher = WatchNextPublisher.None,
     /** Turns the morning summary job on or off. */
     private val applyMorningSummary: (Boolean) -> Unit = {},
+    /** The home-screen widget: whether one is placed, and matches loaded outside the screens. */
+    private val widgetPlaced: () -> Boolean = { false },
+    private val publishToWidget: suspend (List<FootballFixture>) -> Unit = {},
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -249,7 +253,11 @@ class LuminaViewModel(
             }
             val watchNext = AndroidWatchNextPublisher.createIfTv(appCtx)
             val morning: (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
-            return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning) { interval, wifiOnly, lastSyncMs ->
+            return LuminaViewModel(
+                currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning,
+                widgetPlaced = { NextMatchWidget.isPlaced(appCtx) },
+                publishToWidget = { NextMatchWidget.publish(appCtx, it, emptyMap()) }
+            ) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
         }
@@ -3169,7 +3177,7 @@ class LuminaViewModel(
         safeScope.launch {
             delay(20_000L)
             // Also with auto reminders off, when there is a match reminder that may have moved.
-            if (!prefsRepo.autoRemindFollowedTeams.first() &&
+            if (!widgetPlaced() && !prefsRepo.autoRemindFollowedTeams.first() &&
                 prefsRepo.scheduledReminderRecords.first().none { it.isFootballFixture }
             ) return@launch
             val leagues = prefsRepo.followedLeagues.first()
@@ -3178,6 +3186,7 @@ class LuminaViewModel(
             }.getOrNull() ?: return@launch
             applyMatchChanges(tomorrow.fresh)
             scheduleFixtureAutoReminders(tomorrow.fixtures)
+            publishToWidget(tomorrow.fixtures)
         }
         // Guide keywords: rescanned when the guide, the channels or the words change.
         safeScope.launch {
