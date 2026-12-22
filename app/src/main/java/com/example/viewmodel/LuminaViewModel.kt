@@ -2117,7 +2117,7 @@ class LuminaViewModel(
     }
 
     /**
-     * Saves the provider, makes it the active one and syncs it. A new Xtream login is tried first
+     * Saves the provider, makes it the active one and syncs it. A new or changed Xtream login is tried first
      * (unless [skipCheck]), so a typo doesn't replace a working provider. Cancelling the returned
      * job stops the check; once saving has begun it runs to the end.
      */
@@ -2133,7 +2133,8 @@ class LuminaViewModel(
         skipCheck: Boolean = false,
         onComplete: (ProviderSaveResult) -> Unit = {}
     ): Job = safeScope.launch {
-        if (editingId.isBlank() && type == PlaylistType.XTREAM && !skipCheck) {
+        val saved = playlists.value.firstOrNull { it.id == editingId && editingId.isNotBlank() }
+        if (!skipCheck && ProviderCheck.isNeeded(saved, type, serverUrl, username, password)) {
             val check = ProviderCheck.xtream(catalogRepo.xtreamClient.okHttpClient, serverUrl, username, password)
             val problem = when (check) {
                 ProviderCheck.Ok -> null
