@@ -170,18 +170,34 @@ object AutoReminders {
     /**
      * A shared reminder whose entry is gone from the cloud, with none at the new time either, was
      * cancelled on another device: it must not come back at the new time. [cloudKeys] are all the
-     * favourites entries; when there are none, they may just not be loaded.
+     * favourites entries; when there are none, they may just not be loaded. Once the old start has
+     * passed, a missing entry says nothing: any device tidies up past ones.
      */
-    fun cancelledElsewhere(key: String, newKey: String, synced: Set<String>, cloudKeys: Set<String>): Boolean =
-        key in synced && cloudKeys.isNotEmpty() &&
+    fun cancelledElsewhere(
+        key: String,
+        newKey: String,
+        synced: Set<String>,
+        cloudKeys: Set<String>,
+        startMs: Long,
+        nowMs: Long
+    ): Boolean =
+        startMs >= nowMs && key in synced && cloudKeys.isNotEmpty() &&
             RemoteCommands.REMINDER_PREFIX + key !in cloudKeys && RemoteCommands.REMINDER_PREFIX + newKey !in cloudKeys
 
-    /** Marks a match the viewer cancelled, so it stays cancelled when its kickoff moves. */
-    private fun cancelledMatchPrefix(streamId: String) = "cancelled::$streamId::"
+    private const val CANCELLED_PREFIX = "cancelled::"
+
+    /**
+     * Marks a match the viewer cancelled, so it stays cancelled when its kickoff moves. The match
+     * itself is marked too: another source has another id, and often only a placeholder kickoff.
+     */
+    private fun cancelledMatchPrefix(streamId: String) = "$CANCELLED_PREFIX$streamId::"
 
     fun cancelledKeys(streamId: String, channelName: String, title: String, startMs: Long): List<String> =
         seenKeys(streamId, channelName, title, startMs) +
-            listOfNotNull("${cancelledMatchPrefix(streamId)}$startMs".takeIf { streamId.startsWith("fix_") })
+            listOfNotNull(
+                "${cancelledMatchPrefix(streamId)}$startMs".takeIf { streamId.startsWith("fix_") },
+                MatchIdentity.ofReminder(streamId, channelName, title, startMs)?.let { CANCELLED_PREFIX + it.seenKey }
+            )
 
     /**
      * The same programme on any channel: title + start. '|' becomes '/' as in the saved reminder,
@@ -226,6 +242,8 @@ object AutoReminders {
         // Grows as candidates are accepted, so one list with the match twice sets it once.
         val matches = (existing.mapNotNull { MatchIdentity.of(it) } + seen.mapNotNull { MatchIdentity.fromSeenKey(it) })
             .toMutableList()
+        val cancelledMatches = seen.filter { it.startsWith(CANCELLED_PREFIX) }
+            .mapNotNull { MatchIdentity.fromSeenKey(it.removePrefix(CANCELLED_PREFIX)) }
         return candidates.filter { c ->
             if (c.key in seen || c.key in scheduled) return@filter false
             if (c.streamId.startsWith("fix_")) {
@@ -236,6 +254,7 @@ object AutoReminders {
                     ?: return@filter true
                 // Two sources that disagree about the kickoff are still one match.
                 if (existing.any { MatchIdentity.of(it)?.isSameTeams(match, MOVED_MATCH_WINDOW_MS) == true }) return@filter false
+                if (cancelledMatches.any { it.isSameTeams(match, MOVED_MATCH_WINDOW_MS) }) return@filter false
                 return@filter matches.none { it.isSameMatch(match) }.also { isNew -> if (isNew) matches += match }
             }
             val programme = programmeKey(c.title, c.startMs)

@@ -1520,7 +1520,8 @@ class LuminaViewModel(
                         if (key in seenInCloud && key !in cloudKeys) {
                             seenInCloud -= key
                             prefsRepo.scheduledReminderRecords.first().firstOrNull { it.key == key }
-                                ?.let { rememberCancelledReminder(it.streamId, it.channelName, it.programTitle, it.startTimeMs) }
+                                // Not "cancelled by the viewer": the other device may have moved or dropped the match.
+                                ?.let { prefsRepo.addAutoReminderSeen(AutoReminders.seenKeys(it.streamId, it.channelName, it.programTitle, it.startTimeMs), nowMs) }
                             reminderAlarms.cancel(key)
                             prefsRepo.removeScheduledReminderKey(key)
                             prefsRepo.removeSyncedReminderKey(key)
@@ -1689,7 +1690,7 @@ class LuminaViewModel(
         safeScope.launch { prefsRepo.setPreferredSubtitleLanguage(lang) }
     }
 
-    /** A reminder the viewer cancelled, here or on another device, is not set again by itself. */
+    /** A reminder the viewer cancelled is not set again by itself, also when its match moves. */
     private suspend fun rememberCancelledReminder(streamId: String, channelName: String, title: String, startMs: Long) {
         prefsRepo.addAutoReminderSeen(
             AutoReminders.cancelledKeys(streamId, channelName, title, startMs), System.currentTimeMillis()
@@ -3047,7 +3048,9 @@ class LuminaViewModel(
                 val oldEntries = cloud.filter { it.itemKey == RemoteCommands.REMINDER_PREFIX + old.key }
                 val shared = old.key in synced || oldEntries.isNotEmpty()
                 val to = change.to?.takeUnless { c ->
-                    AutoReminders.cancelledElsewhere(old.key, c.key, synced, cloud.mapTo(HashSet()) { it.itemKey })
+                    AutoReminders.cancelledElsewhere(
+                        old.key, c.key, synced, cloud.mapTo(HashSet()) { it.itemKey }, old.startTimeMs, System.currentTimeMillis()
+                    )
                 }
                 var newEntry: FavoriteItem? = null
                 if (to != null) {
@@ -3668,13 +3671,15 @@ class LuminaViewModel(
         val key = MatchReminderManager.reminderKey("fix_${fixture.eventId}", fixture.kickoffMs)
         safeScope.launch {
             // Also the same match set from another source (its bell shows as set).
-            val current = prefsRepo.scheduledReminderRecords.first().filter { it.isFor(fixture) }.map { it.key }.toSet() +
+            val records = prefsRepo.scheduledReminderRecords.first().filter { it.isFor(fixture) }
+            val current = records.map { it.key }.toSet() +
                 prefsRepo.scheduledReminderKeys.first().filter { it == key }
             if (current.isNotEmpty()) {
                 rememberCancelledReminder(
                     "fix_${fixture.eventId}", fixture.leagueNameHe,
                     "${fixture.homeTeam} - ${fixture.awayTeam}", fixture.kickoffMs
                 )
+                records.forEach { rememberCancelledReminder(it.streamId, it.channelName, it.programTitle, it.startTimeMs) }
                 current.forEach {
                     MatchReminderManager.cancelReminder(context, it)
                     prefsRepo.removeScheduledReminderKey(it)

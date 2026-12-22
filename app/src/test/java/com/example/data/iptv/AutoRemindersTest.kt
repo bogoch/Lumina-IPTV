@@ -151,6 +151,17 @@ class MatchReminderDedupeTest {
     }
 
     @Test
+    fun cancelledMatchDoesNotComeBackFromASourceWithAPlaceholderKickoff() {
+        val hl = candidates(highlightly.copy(kickoffMs = kickoff)).single()
+        val seen = AutoReminders.cancelledKeys(hl.streamId, hl.channelName, hl.title, hl.startMs).toSet()
+        val tsdbLater = candidates(tsdb.copy(kickoffMs = kickoff + 30 * 60_000L))
+        assertEquals(1, tsdbLater.size)
+        assertEquals(emptyList<Any>(), AutoReminders.newOnly(tsdbLater, seen, emptySet()))
+        val other = candidates(fx("tsdb_2", "Beitar Jerusalem", "Maccabi Haifa", kickoff + 30 * 60_000L))
+        assertEquals(other, AutoReminders.newOnly(other, seen, emptySet()))
+    }
+
+    @Test
     fun hubBellShowsAReminderSetFromTheOtherSource() {
         val record = candidates(tsdb).single().record()
         val other = fx("hl_5", "Beitar Jerusalem", "Maccabi Haifa", kickoff + 86_400_000L)
@@ -233,12 +244,14 @@ class MatchChangesTest {
     @Test
     fun sharedReminderGoneFromTheCloudWasCancelledElsewhere() {
         val synced = setOf("fix_1::1")
-        fun check(vararg cloud: String) = AutoReminders.cancelledElsewhere("fix_1::1", "fix_1::2", synced, cloud.toSet())
+        fun check(vararg cloud: String) = AutoReminders.cancelledElsewhere("fix_1::1", "fix_1::2", synced, cloud.toSet(), startMs = 1L, nowMs = 0L)
         assertTrue(check("some_favourite"))
         assertEquals(false, check("some_favourite", "rm::fix_1::1"))
         assertEquals(false, check("some_favourite", "rm::fix_1::2")) // moved there already
         assertEquals(false, check()) // not loaded
-        assertEquals(false, AutoReminders.cancelledElsewhere("fix_1::1", "fix_1::2", emptySet(), setOf("some_favourite")))
+        assertEquals(false, AutoReminders.cancelledElsewhere("fix_1::1", "fix_1::2", emptySet(), setOf("some_favourite"), 1L, 0L))
+        // The old start has passed: the entry was probably just tidied up.
+        assertEquals(false, AutoReminders.cancelledElsewhere("fix_1::1", "fix_1::2", synced, setOf("some_favourite"), 1L, 2L))
     }
 }
 
