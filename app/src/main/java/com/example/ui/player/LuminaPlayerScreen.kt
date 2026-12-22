@@ -485,6 +485,9 @@ fun LuminaPlayerScreen(
                     .setAudioProcessors(arrayOf(audioSyncProcessor))
                     .build()
             }
+        }.apply {
+            // A video decoder that fails to start: try the device's next one before giving up.
+            setEnableDecoderFallback(true)
         }
         ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))

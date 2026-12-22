@@ -81,6 +81,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -193,7 +194,8 @@ fun MultiViewPlayerScreen(
         val dsFactory = OkHttpDataSource.Factory(okHttpClient)
         val targetBufferBytes = PlayerMemory.targetBufferBytes(isTv, MemoryBudget.forDevice(context), isMultiView = true)
         List(4) {
-            ExoPlayer.Builder(context)
+            // Several panes can run out of hardware decoders: fall back to the device's next one.
+            ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
                 .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
                 .build()
