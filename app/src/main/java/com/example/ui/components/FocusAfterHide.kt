@@ -30,24 +30,39 @@ internal fun <T> neighbourId(items: List<T>, id: String, idOf: (T) -> String): S
 internal class FocusAfterHide {
     private val requester = FocusRequester()
     private var targetId by mutableStateOf<String?>(null)
-    internal var pending: Pair<String, String>? = null
+    internal var pending: Pair<String, String?>? = null
 
     /** The menu of [id] opened from [items]: remember its neighbour while it is still in the list. */
     fun <T> menuOpened(items: List<T>, id: String, idOf: (T) -> String) {
-        pending = neighbourId(items, id, idOf)?.let { id to it }
+        pending = id to neighbourId(items, id, idOf)
     }
 
     /** For the row (or the box around it) of channel [id]. */
     fun modifierFor(id: String): Modifier =
         if (id == targetId) Modifier.focusRequester(requester) else Modifier
 
+    /** For the button shown in place of the list when its last channel was hidden. */
+    val emptyModifier: Modifier get() = modifierFor(EMPTY_LIST)
+
     internal suspend fun focus(id: String) {
         targetId = id
         // One frame to attach the requester, one more for a row that just scrolled in.
         withFrameNanos { }
         withFrameNanos { }
-        runCatching { requester.requestFocus() }
+        // The row or button can also come a moment later, with the next update of the screen.
+        repeat(ATTACH_FRAMES) {
+            if (runCatching { requester.requestFocus() }.isSuccess) {
+                targetId = null
+                return
+            }
+            withFrameNanos { }
+        }
         targetId = null
+    }
+
+    internal companion object {
+        const val EMPTY_LIST = "\u0000empty"
+        const val ATTACH_FRAMES = 30
     }
 }
 
@@ -64,6 +79,12 @@ internal fun <T> rememberFocusAfterHide(
     LaunchedEffect(items, hiddenId) {
         val (gone, target) = state.pending ?: return@LaunchedEffect
         if (!isTv || gone != hiddenId) return@LaunchedEffect
+        if (target == null) {
+            if (items.isNotEmpty()) return@LaunchedEffect
+            state.pending = null
+            state.focus(FocusAfterHide.EMPTY_LIST)
+            return@LaunchedEffect
+        }
         val index = withContext(Dispatchers.Default) {
             if (items.any { idOf(it) == gone }) -1 else items.indexOfFirst { idOf(it) == target }
         }

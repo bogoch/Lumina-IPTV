@@ -139,7 +139,10 @@ fun LiveTvScreen(
     restoreFocusChannelId: String? = null,
     restoreFocusToken: Int = 0,
     /** The channel hidden last from its menu: TV moves the focus to its neighbour. */
-    hiddenChannelId: String? = null
+    hiddenChannelId: String? = null,
+    /** The channels hidden one by one, to say so when nothing else is left in a list. */
+    hiddenChannels: List<CachedChannelEntity> = emptyList(),
+    onOpenHiddenChannels: () -> Unit = {}
 ) {
     if (activePlaylist == null) {
         EmptyProviderHero(onAddProviderClick = onAddProvider)
@@ -168,14 +171,13 @@ fun LiveTvScreen(
         else -> LiveViewMode.LIST
     }
 
+    fun isInFilter(ch: CachedChannelEntity): Boolean = when {
+        favoritesOnly -> favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys
+        selectedCategory != null -> ch.categoryName == selectedCategory
+        else -> true
+    }
     val filteredChannels = remember(channels, selectedCategory, favoritesOnly, favoriteKeys, favoriteChannelOrder) {
-        val base = channels.filter { ch ->
-            when {
-                favoritesOnly -> favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys
-                selectedCategory != null -> ch.categoryName == selectedCategory
-                else -> true
-            }
-        }
+        val base = channels.filter(::isInFilter)
         if (favoritesOnly) sortChannelsByFavoriteOrder(base, favoriteChannelOrder) else base
     }
 
@@ -346,6 +348,17 @@ fun LiveTvScreen(
                         description = "הרשימה מהספק בדרך. זה לוקח עד דקה בפעם הראשונה."
                     )
                 }
+                hiddenChannels.any(::isInFilter) -> SimpleEmptyState(
+                    title = when {
+                        favoritesOnly -> "כל הערוצים המועדפים מוסתרים"
+                        selectedCategory != null -> "כל הערוצים בקטגוריה הזו מוסתרים"
+                        else -> "כל הערוצים מוסתרים"
+                    },
+                    description = "אפשר להחזיר אותם ברשימת הערוצים המוסתרים.",
+                    actionLabel = "ערוצים מוסתרים",
+                    onAction = onOpenHiddenChannels,
+                    actionModifier = focusAfterHide.emptyModifier
+                )
                 favoritesOnly -> SimpleEmptyState(
                     title = "אין עדיין ערוצים מועדפים",
                     description = "לחץ על סמל הלב ליד כל ערוץ כדי לשמור אותו לגישה מהירה בכל המכשירים.",

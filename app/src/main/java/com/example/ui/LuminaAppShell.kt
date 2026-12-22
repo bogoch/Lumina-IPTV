@@ -604,7 +604,9 @@ fun LuminaAuthenticatedRoot(
                                         scheduledRemindersCount = scheduledReminders.size,
                                         onOpenMyReminders = { showMyReminders = true },
                                         onToggleReminder = ::requestOrToggleMatchReminder,
-                                        hiddenChannelId = lastHiddenChannelId
+                                        hiddenChannelId = lastHiddenChannelId,
+                                        hiddenChannels = hiddenLiveChannels,
+                                        onOpenHiddenChannels = { showHiddenChannels = true }
                                     )
 
                                     LuminaTab.MOVIES -> MoviesScreen(
