@@ -109,6 +109,18 @@ internal fun channelHasLiveBroadcastNowOrSoon(
     }
 }
 
+/** The guide's "live broadcasts" filter. Goes over every channel: call it off the main thread. */
+internal fun channelsLiveNowOrSoon(
+    channels: List<CachedChannelEntity>,
+    epgMap: Map<String, List<CachedEpgEntity>>,
+    nowMs: Long
+): List<CachedChannelEntity> = channels.filter { ch ->
+    val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
+        ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
+        ?: emptyList()
+    channelHasLiveBroadcastNowOrSoon(ch, progs, nowMs)
+}
+
 /**
  * Phone-first spacious vertical EPG cards:
  * Shows each channel's currently airing show (with progress bar) + next 2 upcoming shows

@@ -61,7 +61,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -113,7 +114,10 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -156,16 +160,14 @@ fun EpgGridView(
     var liveBroadcastsOnly by remember { mutableStateOf(false) }
 
     var windowStartMs by remember { mutableLongStateOf(GuideClock.windowStartMs(openedAtMs, HOURS_BEFORE_NOW)) }
-    val liveChannelsFiltered = remember(channels, epgMap, windowStartMs) {
-        val nowMs = Snapshot.withoutReadObservation { now.longValue }
-        channels.filter { ch ->
-            val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
-                ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
-                ?: emptyList()
-            channelHasLiveBroadcastNowOrSoon(ch, progs, nowMs)
+    // Reads the guide of every channel, so it runs off the main thread, when the channels or the
+    // guide change and on each tick of the clock. Null until the first answer.
+    val liveChannelsFiltered by produceState<List<CachedChannelEntity>?>(null, channels, epgMap) {
+        snapshotFlow { now.longValue }.collectLatest { nowMs ->
+            value = withContext(Dispatchers.Default) { channelsLiveNowOrSoon(channels, epgMap, nowMs) }
         }
     }
-    val displayedChannels = if (liveBroadcastsOnly) liveChannelsFiltered else channels
+    val displayedChannels = if (liveBroadcastsOnly) liveChannelsFiltered ?: channels else channels
     val halfHourMs = 30L * 60_000L
     val windowEndMs = windowStartMs + TOTAL_MINUTES * 60_000L
 
@@ -337,8 +339,9 @@ fun EpgGridView(
                 )
             }
             item(key = "epg_filter_live_now") {
-                val liveLabel = if (liveChannelsFiltered.isNotEmpty()) {
-                    "שידורים ישירים · ${formatCount(liveChannelsFiltered.size)}"
+                val liveCount = liveChannelsFiltered?.size ?: 0
+                val liveLabel = if (liveCount > 0) {
+                    "שידורים ישירים · ${formatCount(liveCount)}"
                 } else {
                     "שידורים ישירים"
                 }
