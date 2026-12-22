@@ -2769,6 +2769,9 @@ class LuminaViewModel(
             // Not opened from a channel list: up/down go through all the channels.
             _zapContextChannels.value = null
             zapAnchor = null
+            previousChannel.onOpen(_activePlayback.value, progress.playlistId, progress.itemKey) { id ->
+                liveChannels.value.firstOrNull { it.streamId == id }
+            }
         }
         val epgId = matchedChannel?.epgChannelId.orEmpty()
         _detailOverlay.value = DetailOverlayState.None
