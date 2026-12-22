@@ -305,6 +305,8 @@ class LuminaViewModel(
     private val _multiViewChannels = MutableStateFlow<List<CachedChannelEntity>>(emptyList())
     val multiViewChannels: StateFlow<List<CachedChannelEntity>> = _multiViewChannels.asStateFlow()
 
+    private val multiViewReturn = MultiViewReturn()
+
     private val _activeGoalAlert = MutableStateFlow<LiveGoalAlert?>(null)
     val activeGoalAlert: StateFlow<LiveGoalAlert?> = _activeGoalAlert.asStateFlow()
     private var lastKnownFixtureScores: Map<String, com.example.data.football.GoalAlerts.Reading> = emptyMap()
@@ -2898,6 +2900,7 @@ class LuminaViewModel(
         val second = all.firstOrNull { it.streamId != first.streamId && it.categoryName == first.categoryName }
             ?: all.firstOrNull { it.streamId != first.streamId }
             ?: all[1]
+        multiViewReturn.onOpen(_activePlayback.value)
         _activePlayback.value = null
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = listOf(first, second)
@@ -2908,6 +2911,7 @@ class LuminaViewModel(
         val candidates = (hub.liveMatches.map { it.channel } + hub.sportsChannels)
             .distinctBy { it.streamId }
         if (candidates.size >= 2) {
+            multiViewReturn.onOpen(_activePlayback.value)
             _activePlayback.value = null
             _detailOverlay.value = DetailOverlayState.None
             _multiViewChannels.value = listOf(candidates[0], candidates[1])
@@ -2950,12 +2954,16 @@ class LuminaViewModel(
     }
 
     fun promoteMultiViewChannel(channel: CachedChannelEntity) {
+        multiViewReturn.onOpen(null)
         _multiViewChannels.value = emptyList()
         playLiveChannel(channel)
     }
 
     fun closeMultiView() {
         _multiViewChannels.value = emptyList()
+        // The channel list for up/down and the match on screen were left as they were.
+        val back = multiViewReturn.take()
+        if (back != null && _activePlayback.value == null) _activePlayback.value = back
     }
 
     fun savePlaybackProgress(
@@ -2963,6 +2971,7 @@ class LuminaViewModel(
         positionMs: Long,
         durationMs: Long
     ) {
+        multiViewReturn.onPosition(request, positionMs)
         if (request.isCatchup) return
         safeScope.launch {
             val existing = watchHistory.value.firstOrNull {
@@ -3907,6 +3916,7 @@ class LuminaViewModel(
             }
             val second = resolution?.candidates?.firstOrNull { it.channel.streamId != curLive?.streamId }?.channel
             if (curLive != null && second != null) {
+                multiViewReturn.onOpen(_activePlayback.value)
                 _activePlayback.value = null
                 _detailOverlay.value = DetailOverlayState.None
                 _multiViewChannels.value = listOf(curLive, second)
