@@ -1,11 +1,11 @@
 profile: lite
 # State 2026-12-22
-## עכשיו (11:54)
-רץ: באגים שבועיים: סיכום בוקר, חיפוש, סדרות
+## עכשיו (12:08)
+רץ: בנייה אוטומטית של PR 53
 נכנסו: 73 · נכשלו: 0 · מחכים לך: 4
 אחרון שנכנס: תיקונים מבדיקת הלילה (PR 52)
 בריאות: טסטים pass · build pass
-הבא בתור: ביקורת, מיזוג, דוח
+הבא בתור: מיזוג, דוח
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -57,3 +57,7 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - drafts 43, 45, 46, 48 brought up to date · lite · opus · 272k, review 143k
 - third discovery (bugs, areas not covered) · lite · sonnet · 5 findings, 186k
 - Q1-Q6 · lite · opus · building
+- PR 52 main build success, release v4.1.158-b258
+- Q1-Q6 · lite · opus · PR 53 · build 247k then 252k after the fix, review 135k then 138k
+- fourth discovery (design, newest screens) · lite · sonnet · 5 findings, 99k
+- V1-V5 · lite · sonnet · PR 53 · build 154k, review 81k

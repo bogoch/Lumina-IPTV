@@ -79,3 +79,4 @@ Sources: 7 lenses. User-test lens skipped: the app can't run here (no emulator/K
 - Q4 [3·S·low] Editing a provider isn't checked before saving
 - Q5 [2·S·low] Google sign-out without a question
 - Q6 [2·S·low] Recording card shows no day; split screen while casting
+- V1 [4·S·low] Off switches invisible · V2 "+2 חיים" wording · V3 shot-map names cut · V4 archive times reversed · V5 channel menu time cut
