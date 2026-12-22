@@ -66,6 +66,7 @@ import com.example.ui.theme.ObsidianCanvas
 import com.example.viewmodel.DetailOverlayState
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.EpgSearchHit
+import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
 import com.example.viewmodel.favoriteCompositeKey
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -287,7 +288,8 @@ class AppScreensScreenshotTest {
     @Composable private fun Player(
         isTv: Boolean,
         zapTo: CachedChannelEntity? = null,
-        findNowNext: (String) -> EpgNowNext = this.findNowNext
+        findNowNext: (String) -> EpgNowNext = this.findNowNext,
+        goal: LiveGoalAlert? = null
     ) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val ch = channels[6]
         LuminaPlayerScreen(
@@ -297,6 +299,7 @@ class AppScreensScreenshotTest {
             findNowNext = findNowNext, onChangeAspectRatio = {},
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, zapPreview = zapTo, onPlayNextEpisode = {},
             onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
+            activeGoalAlert = goal,
             onSaveProgress = { _, _, _ -> }, onClose = {}
         )
     }
@@ -312,6 +315,16 @@ class AppScreensScreenshotTest {
         }) { val shown = guide; Player(isTv, findNowNext = { shown }) }
     }
 
+    /** The controls have faded out and a goal is scored in another match. */
+    private fun goalBanner(name: String, isTv: Boolean) {
+        var goal by mutableStateOf<LiveGoalAlert?>(null)
+        capture(name, beforeCapture = {
+            composeRule.mainClock.advanceTimeBy(5_000)
+            goal = LiveGoalAlert(SampleFootball.fixtures[1], "C Palace", "1 - 2")
+            composeRule.mainClock.advanceTimeBy(1_600)
+        }) { Player(isTv, goal = goal) }
+    }
+
     @Composable private fun SleepTimer(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val stopAt = now + 55 * 60_000L
         SleepTimerDialog(remainingSeconds = 55 * 60, onSelectMinutes = {}, onDismiss = {},
@@ -319,6 +332,9 @@ class AppScreensScreenshotTest {
     }
 
     // ---------- TV (960x540dp) ----------
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_goal_tv() = goalBanner("player_goal_tv", isTv = true)
+
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun home_tv() = capture("home_tv") { Shell(true, LuminaTab.HOME) { Home() } }
 

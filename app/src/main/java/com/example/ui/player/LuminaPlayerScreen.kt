@@ -575,10 +575,10 @@ fun LuminaPlayerScreen(
         }
     }
 
-    // Auto-dismiss live goal alert banner after 8s
+    // Auto-dismiss live goal alert banner
     LaunchedEffect(activeGoalAlert?.timestampMs) {
         if (activeGoalAlert != null) {
-            delay(8000L)
+            delay(goalBannerDurationMs(isTv))
             onDismissGoalAlert()
         }
     }
@@ -912,6 +912,19 @@ fun LuminaPlayerScreen(
         if (!showControls) hudInteractive = false
     }
 
+    // TV: with nothing else on screen, OK switches to the match of the goal banner.
+    val isGoalBannerVisible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode
+    val isGoalBannerAlone = isTv && isGoalBannerVisible && !isHudVisible && !isDrawerOpen && !isLocked &&
+        errorText == null && !showNextEpisodeCard
+    var goalBannerTakesOk by remember { mutableStateOf(false) }
+    LaunchedEffect(isGoalBannerAlone, activeGoalAlert?.timestampMs) {
+        goalBannerTakesOk = false
+        if (isGoalBannerAlone) {
+            delay(GOAL_BANNER_OK_DELAY_MS)
+            goalBannerTakesOk = true
+        }
+    }
+
     LaunchedEffect(isTv, hudHoldsFocus, isDrawerOpen, isLocked, isInPipMode) {
         if (hudHoldsFocus && isTv) {
             withFrameNanos { }
@@ -983,6 +996,8 @@ fun LuminaPlayerScreen(
     BackHandler(onBack = ::handleBackAction)
 
     val okPress = remember { DpadPressState() }
+    // The goal banner that was up when OK went down (null = the press is for the player).
+    val okPressGoal = remember { arrayOfNulls<LiveGoalAlert>(1) }
 
     fun showControlsActive() {
         hudFocusTarget = HudFocusTarget.PLAY_PAUSE
@@ -995,6 +1010,16 @@ fun LuminaPlayerScreen(
             onSwitchPreviousChannel()
         } else {
             playerNotice = "אין עדיין ערוץ קודם לחזור אליו"
+        }
+    }
+
+    fun onOkShortPress() {
+        val goal = okPressGoal[0]
+        if (goal != null) {
+            onDismissGoalAlert()
+            onWatchGoal(goal)
+        } else {
+            showControlsActive()
         }
     }
 
@@ -1014,7 +1039,7 @@ fun LuminaPlayerScreen(
                 if (keyEvent.type == KeyEventType.KeyUp && keyEvent.key.isOkKey()) {
                     val startedHere = okPress.isDown
                     if (isLocked || isDrawerOpen) okPress.reset()
-                    else okPress.handle(keyEvent, ::showControlsActive, ::recallPreviousChannel)
+                    else okPress.handle(keyEvent, ::onOkShortPress, ::recallPreviousChannel)
                     return@onPreviewKeyEvent startedHere
                 }
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -1054,8 +1079,12 @@ fun LuminaPlayerScreen(
                 )
                 if (keyEvent.key.isOkKey()) {
                     val repeatCount = keyEvent.nativeKeyEvent.repeatCount
-                    if (repeatCount == 0) okPress.reset()
-                    when (resolveOkKey(repeatCount, keyState, errorText != null, showNextEpisodeCard)) {
+                    if (repeatCount == 0) {
+                        okPress.reset()
+                        okPressGoal[0] = null
+                    }
+                    val goalBanner = goalBannerTakesOk && isGoalBannerAlone
+                    when (resolveOkKey(repeatCount, keyState, errorText != null, showNextEpisodeCard, goalBanner)) {
                         // A playback error is on screen and the controls are not: OK retries.
                         OkRoute.RETRY -> {
                             retryPlayback()
@@ -1066,8 +1095,14 @@ fun LuminaPlayerScreen(
                             onPlayNextEpisode()
                             return@onPreviewKeyEvent true
                         }
+                        OkRoute.WATCH_GOAL -> {
+                            okPressGoal[0] = activeGoalAlert
+                            okPress.handle(keyEvent, ::onOkShortPress, null)
+                            return@onPreviewKeyEvent true
+                        }
                         OkRoute.PRESS_OR_HOLD, OkRoute.HELD -> {
-                            okPress.handle(keyEvent, ::showControlsActive, ::recallPreviousChannel)
+                            // Holding OK is "previous channel" only on live TV.
+                            okPress.handle(keyEvent, ::onOkShortPress, if (isTrueLive) ::recallPreviousChannel else null)
                             return@onPreviewKeyEvent true
                         }
                         OkRoute.KEY_MAP -> Unit
@@ -1564,7 +1599,7 @@ fun LuminaPlayerScreen(
 
         // Smart Live Goal Alert Banner (only for OTHER parallel matches; active match is auto-silenced!)
         AnimatedVisibility(
-            visible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode,
+            visible = isGoalBannerVisible,
             enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
             exit = fadeOut(tween(150)),
             modifier = Modifier
@@ -1648,12 +1683,30 @@ fun LuminaPlayerScreen(
                                         }
                                     )
                             ) {
-                                Text(
-                                    text = "עבור למשחק",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = PlatinumText,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "עבור למשחק",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PlatinumText
+                                    )
+                                    // TV: the remote's OK does this while nothing else is on screen.
+                                    if (isGoalBannerAlone) {
+                                        Text(
+                                            text = "OK",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ObsidianCanvas,
+                                            modifier = Modifier
+                                                .testTag("goal_banner_ok_hint")
+                                                .graphicsLayer { alpha = if (goalBannerTakesOk) 1f else 0.4f }
+                                                .background(PlatinumText, RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
                             Surface(
                                 color = ElectricSapphire.copy(alpha = 0.22f),

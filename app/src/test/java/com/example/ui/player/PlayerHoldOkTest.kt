@@ -19,8 +19,10 @@ import com.example.data.cloud.MediaContentType
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LocalIsTvMode
+import com.example.screenshots.SampleFootball
 import com.example.ui.theme.LuminaTheme
 import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -44,6 +46,10 @@ class PlayerHoldOkTest {
     private var playing by mutableStateOf(channels[0])
     private var previous by mutableStateOf<CachedChannelEntity?>(null)
     private var switches = 0
+    private var goal by mutableStateOf<LiveGoalAlert?>(null)
+    private var spoilersHidden by mutableStateOf(false)
+    private val watched = mutableListOf<LiveGoalAlert>()
+    private val goalAlert = LiveGoalAlert(SampleFootball.main, "Juventus", "0 - 5", timestampMs = 7L)
 
     private fun openPlayer() {
         composeRule.mainClock.autoAdvance = false
@@ -67,6 +73,8 @@ class PlayerHoldOkTest {
                             previous = playing
                             playing = back
                         },
+                        activeGoalAlert = goal, antiSpoilerMode = spoilersHidden,
+                        onDismissGoalAlert = { goal = null }, onWatchGoal = { watched += it },
                         onSaveProgress = { _, _, _ -> }, onClose = {}
                     )
                 }
@@ -113,5 +121,62 @@ class PlayerHoldOkTest {
         pressOk(holdMs = 1_000)
         assertEquals(0, switches)
         composeRule.onNodeWithText("אין עדיין ערוץ קודם לחזור אליו").assertExists()
+    }
+
+    /** A goal in another match, [msAgo] before the press, with the controls already hidden. */
+    private fun goalWithControlsHidden(msAgo: Long) {
+        openPlayer()
+        composeRule.mainClock.advanceTimeBy(5_000)
+        goal = goalAlert
+        composeRule.mainClock.advanceTimeBy(msAgo)
+    }
+
+    @Test
+    fun okOnAGoalBanner_switchesToTheMatch() {
+        goalWithControlsHidden(msAgo = 1_500)
+        composeRule.onNodeWithTag("goal_banner_ok_hint", useUnmergedTree = true).assertExists()
+        pressOk(holdMs = 80)
+        assertEquals(listOf(goalAlert), watched)
+        assertEquals(null, goal)
+    }
+
+    @Test
+    fun okJustAsTheBannerAppears_opensTheControlsInstead() {
+        goalWithControlsHidden(msAgo = 300)
+        pressOk(holdMs = 80)
+        assertEquals(emptyList<LiveGoalAlert>(), watched)
+        composeRule.onNodeWithTag("player_play_pause_button").assertIsFocused()
+        // The controls are up now, so OK is theirs also later.
+        composeRule.mainClock.advanceTimeBy(1_500)
+        composeRule.onNodeWithTag("goal_banner_ok_hint", useUnmergedTree = true).assertDoesNotExist()
+        pressOk(holdMs = 80)
+        assertEquals(emptyList<LiveGoalAlert>(), watched)
+    }
+
+    @Test
+    fun holdingOkOnAGoalBanner_stillGoesToThePreviousChannel() {
+        previous = channels[1]
+        goalWithControlsHidden(msAgo = 1_500)
+        pressOk(holdMs = 2_000)
+        assertEquals(1, switches)
+        assertEquals(emptyList<LiveGoalAlert>(), watched)
+    }
+
+    @Test
+    fun hiddenSpoilers_noBannerAndOkIsForTheControls() {
+        spoilersHidden = true
+        goalWithControlsHidden(msAgo = 1_500)
+        composeRule.onNodeWithTag("player_live_goal_banner").assertDoesNotExist()
+        pressOk(holdMs = 80)
+        assertEquals(emptyList<LiveGoalAlert>(), watched)
+        composeRule.onNodeWithTag("player_play_pause_button").assertIsFocused()
+    }
+
+    @Test
+    fun goalBannerStaysLongerOnTv() {
+        goalWithControlsHidden(msAgo = 13_000)
+        assertEquals(goalAlert, goal)
+        composeRule.mainClock.advanceTimeBy(3_000)
+        assertEquals(null, goal)
     }
 }
