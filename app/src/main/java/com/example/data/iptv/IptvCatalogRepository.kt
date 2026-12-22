@@ -52,6 +52,10 @@ class IptvCatalogRepository(
     fun observeVod(playlistId: String): Flow<List<CachedVodEntity>> =
         dao.observeVod(playlistId)
 
+    /** The movie's link in the synced catalog, or null when it isn't there. */
+    suspend fun vodStreamUrl(playlistId: String, streamId: String): String? =
+        dao.vodStreamUrl(playlistId, streamId)?.takeIf { it.isNotBlank() }
+
     fun observeVodCategories(playlistId: String): Flow<List<String>> =
         dao.observeVodCategories(playlistId)
 
