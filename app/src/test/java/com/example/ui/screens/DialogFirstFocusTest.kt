@@ -168,7 +168,7 @@ class DialogFirstFocusTest {
     fun channelMenu_opensOnWatch() {
         var watched = 0
         show {
-            ChannelQuickActionsDialog(channel, EpgNowNext(null, null), false, true, { watched++ }, {}, {}, {}, {}, {})
+            ChannelQuickActionsDialog(channel, EpgNowNext(null, null), false, true, { watched++ }, {}, {}, {}, {}, {}, {})
         }
         composeRule.onNodeWithTag("quick_action_watch_live").assertIsFocused()
         press(Key.DirectionCenter)
