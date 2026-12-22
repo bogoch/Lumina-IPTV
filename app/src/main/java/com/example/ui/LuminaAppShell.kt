@@ -794,6 +794,7 @@ fun LuminaAuthenticatedRoot(
                     watchedMovieKeys = watchedMovieKeys,
                     watchedEpisodeKeys = watchedEpisodeKeys,
                     onBack = luminaViewModel::dismissDetails,
+                    onRetrySeries = luminaViewModel::openSeriesDetails,
                     onPlayMovie = luminaViewModel::playMovie,
                     onPlayEpisode = { series, ep, seasons ->
                         luminaViewModel.playSeriesEpisode(series, ep, seasons)

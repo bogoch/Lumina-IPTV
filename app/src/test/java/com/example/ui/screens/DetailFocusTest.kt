@@ -64,6 +64,7 @@ class DetailFocusTest {
     private var overlay by mutableStateOf<DetailOverlayState>(DetailOverlayState.None)
     private var shown by mutableStateOf(movies)
     private var opened = 0
+    private var retried = 0
 
     private fun setScreen(isTv: Boolean = true) {
         composeRule.setContent {
@@ -86,7 +87,8 @@ class DetailFocusTest {
                             DetailOverlayScreen(
                                 state = overlay, watchHistory = emptyList(), favoriteKeys = emptySet(),
                                 onBack = { overlay = DetailOverlayState.None }, onPlayMovie = { _, _ -> },
-                                onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
+                                onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {},
+                                onRetrySeries = { retried++; overlay = DetailOverlayState.Loading(it.name, it.uid) }
                             )
                         }
                     }
@@ -143,6 +145,22 @@ class DetailFocusTest {
         openFromPoster()
         show(DetailOverlayState.Error("אין חיבור"))
         composeRule.onNode(hasClickAction() and hasText("חזרה")).assertIsFocused()
+    }
+
+    @Test
+    fun aSeriesThatFailedToLoad_focusesTryAgain_everyTime() {
+        openFromPoster()
+        repeat(2) { round ->
+            show(DetailOverlayState.Error("הספק לא עונה כרגע.", series))
+            composeRule.onNode(hasClickAction() and hasText("נסה שוב")).assertIsFocused()
+            press(Key.DirectionCenter)
+            assertEquals(round + 1, retried)
+        }
+        show(DetailOverlayState.Error("הספק לא עונה כרגע.", series))
+        press(Key.DirectionDown)
+        composeRule.onNode(hasClickAction() and hasText("חזרה")).assertIsFocused()
+        press(Key.DirectionCenter)
+        assertEquals(DetailOverlayState.None, overlay)
     }
 
     @Test

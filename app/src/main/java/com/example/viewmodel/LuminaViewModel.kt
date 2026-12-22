@@ -189,7 +189,8 @@ sealed interface DetailOverlayState {
     data class Loading(val title: String, val itemUid: String) : DetailOverlayState
     data class Movie(val vod: CachedVodEntity, val details: VodDetails) : DetailOverlayState
     data class Series(val series: CachedSeriesEntity, val details: SeriesDetails) : DetailOverlayState
-    data class Error(val message: String) : DetailOverlayState
+    /** [series]: the page to load again on "try again". */
+    data class Error(val message: String, val series: CachedSeriesEntity? = null) : DetailOverlayState
 }
 
 sealed interface CatchupDialogState {
@@ -2449,8 +2450,10 @@ class LuminaViewModel(
             _detailOverlay.showLoaded(DetailOverlayState.Loading(series.name, series.uid)) {
                 try {
                     DetailOverlayState.Series(series, catalogRepo.loadSeriesDetails(pl, series))
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    DetailOverlayState.Error(e.localizedMessage ?: "לא ניתן לטעון את פרטי הסדרה.")
+                    DetailOverlayState.Error(SyncErrorText.seriesDetails(e), series)
                 }
             }
         }

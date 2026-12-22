@@ -332,6 +332,23 @@ class AppScreensScreenshotTest {
         onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
     )
 
+    @Composable private fun SeriesFailed() = DetailOverlayScreen(
+        state = DetailOverlayState.Error(com.example.data.iptv.SyncErrorText.seriesDetails(java.io.InterruptedIOException()), series[0]),
+        watchHistory = emptyList(), favoriteKeys = emptySet(), onBack = {}, onPlayMovie = { _, _ -> },
+        onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
+    )
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun series_failed_phone() = capture("series_failed_phone") { SeriesFailed() }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun series_failed_tv() = capture("series_failed_tv", focusTag = "detail_error_button") {
+        // The test's window starts in touch mode, where a Material button doesn't take the focus.
+        val input = androidx.compose.ui.platform.LocalInputModeManager.current
+        androidx.compose.runtime.LaunchedEffect(Unit) { input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
+        SeriesFailed()
+    }
+
     @Composable private fun SeriesDetail(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val seasons = (1..4).associateWith { season ->
             (1..6).map { e ->
