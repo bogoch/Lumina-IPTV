@@ -17,6 +17,9 @@ internal object SleepAtProgrammeEnd {
         return current.endTimeMs + padding
     }
 
-    /** Seconds from now until [stopAtMs], for the countdown. */
-    fun secondsUntil(stopAtMs: Long, nowMs: Long): Int = ((stopAtMs - nowMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+    private const val DAY_MS = 86_400_000L
+
+    /** Seconds from now until [stopAtMs], for the countdown; at most a day, also when the guide's end time is broken. */
+    fun secondsUntil(stopAtMs: Long, nowMs: Long): Int =
+        (((stopAtMs - nowMs).coerceIn(1L, DAY_MS) + 999L) / 1000L).toInt()
 }
