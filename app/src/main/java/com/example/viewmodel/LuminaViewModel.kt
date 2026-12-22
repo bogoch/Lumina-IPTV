@@ -2644,7 +2644,8 @@ class LuminaViewModel(
     fun playSeriesEpisode(
         series: CachedSeriesEntity,
         episode: SeriesEpisode,
-        allSeasons: Map<Int, List<SeriesEpisode>> = emptyMap()
+        allSeasons: Map<Int, List<SeriesEpisode>> = emptyMap(),
+        fromStart: Boolean = false
     ) {
         val saved = watchHistory.value.firstOrNull {
             it.playlistId == series.playlistId &&
@@ -2663,7 +2664,7 @@ class LuminaViewModel(
             subtitle = "$seasonLabel — ${episode.title}",
             posterUrl = episode.thumbnailUrl.ifBlank { series.posterUrl },
             streamUrl = episode.streamUrl,
-            startPositionMs = ContinueWatching.resumePositionMs(saved),
+            startPositionMs = if (fromStart) 0L else ContinueWatching.resumePositionMs(saved),
             seriesId = series.seriesId,
             seasonNumber = episode.seasonNum,
             episodeNumber = episode.episodeNum,

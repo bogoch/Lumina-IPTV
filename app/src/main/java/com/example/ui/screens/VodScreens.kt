@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -102,6 +103,7 @@ import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.ContinueWatching
 import com.example.viewmodel.DetailOverlayState
+import com.example.viewmodel.SeriesResume
 import com.example.viewmodel.favoriteCompositeKey
 
 private enum class MovieSortOption(val label: String) {
@@ -455,6 +457,7 @@ fun DetailOverlayScreen(
     onBack: () -> Unit,
     onPlayMovie: (CachedVodEntity, Long?) -> Unit,
     onPlayEpisode: (CachedSeriesEntity, SeriesEpisode, Map<Int, List<SeriesEpisode>>) -> Unit,
+    onPlayEpisodeFromStart: (CachedSeriesEntity, SeriesEpisode, Map<Int, List<SeriesEpisode>>) -> Unit = onPlayEpisode,
     onToggleMovieFavorite: (CachedVodEntity) -> Unit,
     onToggleSeriesFavorite: (CachedSeriesEntity) -> Unit,
     onToggleMovieWatchlist: (CachedVodEntity) -> Unit = {},
@@ -537,6 +540,7 @@ fun DetailOverlayScreen(
                     mainButtonFocus = mainButtonFocus,
                     onBack = onBack,
                     onPlayEpisode = { ep -> onPlayEpisode(state.series, ep, state.details.seasons) },
+                    onPlayEpisodeFromStart = { ep -> onPlayEpisodeFromStart(state.series, ep, state.details.seasons) },
                     onToggleFav = { onToggleSeriesFavorite(state.series) },
                     onToggleWatchlist = { onToggleSeriesWatchlist(state.series) },
                     onToggleEpisodeWatched = { ep -> onToggleEpisodeWatched(state.series, ep) }
@@ -767,6 +771,7 @@ private fun SeriesDetailContent(
     mainButtonFocus: FocusRequester,
     onBack: () -> Unit,
     onPlayEpisode: (SeriesEpisode) -> Unit,
+    onPlayEpisodeFromStart: (SeriesEpisode) -> Unit,
     onToggleFav: () -> Unit,
     onToggleWatchlist: () -> Unit,
     onToggleEpisodeWatched: (SeriesEpisode) -> Unit
@@ -774,8 +779,12 @@ private fun SeriesDetailContent(
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 40.dp else 20.dp
     val seasonNumbers = remember(details.seasons) { details.seasons.keys.toList() }
+    val mainPick = remember(details.seasons, watchHistory, watchedEpisodeKeys) {
+        SeriesResume.pick(series.playlistId, details.seasons, watchHistory, watchedEpisodeKeys)
+    }
+    // Chosen once, when the page opens: marking an episode as watched must not switch the list.
     var selectedSeason by remember(details.seriesId) {
-        mutableStateOf(seasonNumbers.firstOrNull() ?: 1)
+        mutableStateOf(mainPick?.season ?: seasonNumbers.firstOrNull() ?: 1)
     }
     val episodes = details.seasons[selectedSeason].orEmpty()
 
@@ -807,8 +816,7 @@ private fun SeriesDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val firstEp = episodes.firstOrNull()
-                    if (firstEp != null) {
+                    if (mainPick != null) {
                         Box(
                             modifier = Modifier
                                 .testTag("series_detail_play_button")
@@ -816,7 +824,10 @@ private fun SeriesDetailContent(
                                 .luminaInteractive(
                                     shape = RoundedCornerShape(14.dp),
                                     tvScale = 1.06f,
-                                    onClick = { onPlayEpisode(firstEp) }
+                                    onClick = {
+                                        if (mainPick.kind == SeriesResume.Kind.REWATCH) onPlayEpisodeFromStart(mainPick.episode)
+                                        else onPlayEpisode(mainPick.episode)
+                                    }
                                 )
                                 .background(MaterialTheme.colorScheme.primary)
                                 .padding(horizontal = 24.dp, vertical = 13.dp)
@@ -827,7 +838,7 @@ private fun SeriesDetailContent(
                             ) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                                 Text(
-                                    text = "נגן עונה $selectedSeason פרק ${firstEp.episodeNum}",
+                                    text = mainPick.label,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
@@ -900,6 +911,7 @@ private fun SeriesDetailContent(
         if (seasonNumbers.isNotEmpty()) {
             item(key = "season_tabs") {
                 LazyRow(
+                    state = rememberLazyListState((seasonNumbers.indexOf(selectedSeason) - 1).coerceAtLeast(0)),
                     contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {

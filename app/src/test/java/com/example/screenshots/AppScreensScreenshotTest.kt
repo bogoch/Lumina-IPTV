@@ -30,6 +30,8 @@ import coil.decode.DataSource
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.WatchProgress
+import com.example.data.iptv.SeriesDetails
+import com.example.data.iptv.SeriesEpisode
 import com.example.data.iptv.SportsHubData
 import com.example.data.iptv.SportsMatchItem
 import com.example.data.iptv.SyncProgress
@@ -284,6 +286,22 @@ class AppScreensScreenshotTest {
         onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
     )
 
+    @Composable private fun SeriesDetail(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+        val seasons = (1..4).associateWith { season ->
+            (1..6).map { e ->
+                SeriesEpisode("s${season}e$e", e, season, "שם הפרק", "תקציר קצר של הפרק.", "45:00", "http://ep/$season/$e", "mp4", "http://s/$season/$e")
+            }
+        }
+        DetailOverlayScreen(
+            state = DetailOverlayState.Series(series[0], SeriesDetails("0", "פאודה",
+                "יחידת מסתערבים יוצאת למרדף אחרי מבוקש שחזר לפעילות.", "ליאור רז", "אסף ברנשטיין", "דרמה, מתח", "2015",
+                "8.2", "http://poster/s0", "http://bd/s0", seasons)),
+            watchHistory = history.map { if (it.itemKey == "s0e3") it.copy(itemKey = "s3e4") else it },
+            favoriteKeys = emptySet(), onBack = {}, onPlayMovie = { _, _ -> },
+            onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
+        )
+    }
+
     @Composable private fun Player(
         isTv: Boolean,
         zapTo: CachedChannelEntity? = null,
@@ -336,6 +354,9 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun movie_detail_tv() = capture("movie_detail_tv") { CompositionLocalProvider(LocalIsTvMode provides true) { MovieDetail() } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun series_detail_tv() = capture("series_detail_tv") { SeriesDetail(true) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun search_tv() = capture("search_tv") { Shell(true, LuminaTab.SEARCH) { Search() } }
@@ -426,6 +447,9 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun settings_phone() = capture("settings_phone") { Shell(false, LuminaTab.SETTINGS) { Settings(false) } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun series_detail_phone() = capture("series_detail_phone") { SeriesDetail(false) }
 
     @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
     fun player_phone_land() = capture("player_phone_land") { Player(false) }

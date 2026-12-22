@@ -765,6 +765,9 @@ fun LuminaAuthenticatedRoot(
                     onPlayEpisode = { series, ep, seasons ->
                         luminaViewModel.playSeriesEpisode(series, ep, seasons)
                     },
+                    onPlayEpisodeFromStart = { series, ep, seasons ->
+                        luminaViewModel.playSeriesEpisode(series, ep, seasons, fromStart = true)
+                    },
                     onToggleMovieFavorite = { vod ->
                         luminaViewModel.toggleFavorite(
                             MediaContentType.MOVIE,
