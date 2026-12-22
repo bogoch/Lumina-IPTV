@@ -303,6 +303,8 @@ fun LuminaAuthenticatedRoot(
     var editingProvider by remember { mutableStateOf<PlaylistProfile?>(null) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showFootballCenter by remember { mutableStateOf(false) }
+    // The hub tab picked by hand stays for the next openings, until the app closes.
+    var footballTab by remember { mutableStateOf<Int?>(null) }
     var showMyReminders by remember { mutableStateOf(false) }
     var scheduleDialogChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
     var quickActionsChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
@@ -1040,7 +1042,9 @@ fun LuminaAuthenticatedRoot(
                     onOpenSportsMultiView = luminaViewModel::openSportsMultiView,
                     onDismiss = { showFootballCenter = false },
                     fixtureBroadcasters = fixtureBroadcasters,
-                    notice = footballCenterNotice
+                    notice = footballCenterNotice,
+                    pickedTab = footballTab,
+                    onPickTab = { footballTab = it }
                 )
             }
 

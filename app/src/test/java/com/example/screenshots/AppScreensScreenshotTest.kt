@@ -30,6 +30,8 @@ import coil.decode.DataSource
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.WatchProgress
+import com.example.data.football.MatchStreamResolution
+import com.example.data.football.RankedStreamCandidate
 import com.example.data.iptv.SeriesDetails
 import com.example.data.iptv.SeriesEpisode
 import com.example.data.iptv.SportsHubData
@@ -55,7 +57,10 @@ import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.player.SleepTimerDialog
 import com.example.ui.screens.DetailOverlayScreen
 import com.example.ui.components.NotificationsOffDialog
+import com.example.ui.providers.CatchupArchiveDialog
+import com.example.ui.providers.CategoryManagerDialog
 import com.example.ui.screens.FootballCenterDialog
+import com.example.ui.screens.MatchStreamPickerDialog
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTvScreen
 import com.example.ui.screens.MoviesScreen
@@ -65,6 +70,7 @@ import com.example.ui.screens.SettingsCategory
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LuminaTheme
 import com.example.ui.theme.ObsidianCanvas
+import com.example.viewmodel.CatchupDialogState
 import com.example.viewmodel.DetailOverlayState
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.EpgSearchHit
@@ -128,7 +134,7 @@ class AppScreensScreenshotTest {
             LuminaTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     // Same TV look as the app (focus highlight for Material controls, larger small text).
-                    ProvideTvFocusIndication(tv) { content() }
+                    CompositionLocalProvider(LocalIsTvMode provides tv) { ProvideTvFocusIndication(tv) { content() } }
                 }
             }
         }
@@ -266,14 +272,14 @@ class AppScreensScreenshotTest {
         onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}, initialCategory = category
     )
 
-    @Composable private fun Football(isTv: Boolean, notice: String? = null) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+    @Composable private fun Football(isTv: Boolean, notice: String? = null, pickedTab: Int? = null) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         FootballCenterDialog(
             sportsHub = sportsHub, fixtures = SampleFootball.fixtures, fixturesLoading = false, dayOffset = 0,
             followedLeagues = setOf("uefa.europa"), followedTeams = setOf("Juventus"), antiSpoilerMode = false,
             preferIsraeliStreams = true, scheduledReminderKeys = emptySet(), onSelectDayOffset = {}, onRefreshFixtures = {},
             onToggleLeague = {}, onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {},
             onWatchFixture = {}, onToggleFixtureReminder = {}, onPlayChannel = { _, _ -> }, onOpenSportsMultiView = {},
-            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice
+            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice, pickedTab = pickedTab
         )
     }
 
@@ -377,6 +383,28 @@ class AppScreensScreenshotTest {
     fun football_tv() = capture("football_tv") { Football(true) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun football_all_matches_tv() = capture("football_all_matches_tv") { Football(true, pickedTab = 0) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun football_channel_picker_tv() = capture("football_channel_picker_tv") {
+        MatchStreamPickerDialog(
+            MatchStreamResolution(SampleFootball.main, null, listOf(6, 7, 4).mapIndexed { i, c ->
+                RankedStreamCandidate(channels[c], 100 - i, if (i == 0) "מופיע בלוח השידורים" else "ערוץ ספורט", "FHD", true, i == 0)
+            }), {}, {}
+        )
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun category_manager_tv() = capture("category_manager_tv") {
+        CategoryManagerDialog(channelNames.map { it.second }.distinct(), listOf("ספורט"), emptySet(), {}, {}, {}, {})
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun catchup_archive_tv() = capture("catchup_archive_tv") {
+        CatchupArchiveDialog(CatchupDialogState.Ready(channels[0], epg.getValue("0")), { _, _ -> }, { _, _ -> }, {})
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun notifications_off_tv() = capture("notifications_off_tv") { NotificationsOffDialog({}, {}) }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
@@ -391,7 +419,7 @@ class AppScreensScreenshotTest {
     fun football_notice_phone() = capture("football_notice_phone") { Football(false, noChannelNotice) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
-    fun football_tv_focused() = capture("football_tv_focused", focusTag = "fixture_watch_2") { Football(true) }
+    fun football_tv_focused() = capture("football_tv_focused", focusTag = "fixture_watch_2") { Football(true, pickedTab = 0) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun settings_catalog_tv_focused() = capture("settings_catalog_tv_focused", focusTag = "settings_category_catalog") {
