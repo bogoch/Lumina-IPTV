@@ -1,10 +1,11 @@
+profile: lite
 # State 2026-12-22
-## עכשיו (10:12)
+## עכשיו (10:13)
 רץ: ניווט בטלוויזיה ובאגים יומיומיים
-נכנסו: 41 · נכשלו: 0 · מחכים לך: 2
+נכנסו: 41 · נכשלו: 0 · מחכים לך: 3
 אחרון שנכנס: תכונות לנגן (PR 44)
 בריאות: טסטים pass · build pass
-הבא בתור: הסתרת ערוץ, ניווט, הרעיון הנועז
+הבא בתור: הסתרת ערוץ, ניווט, באגים יומיומיים
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -36,3 +37,4 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - 07:57 USAGE LIMIT HIT in night-shift mode, about 43 tasks merged or in PRs, 4 builders cut off mid-work
 - 10:12 resumed as night-shift-lite, same settings. Token counts at the switch (night-shift part): M1 build 347k (then compacted, 105k), hide-channel build 292k, navigation build 340k, everyday build 351k; whatever they add from here counts as lite
 - lite coverage: none yet
+- 10:20 M1 draft PR opened · build total at end 112k after compaction (lite part 8k), re-review ?
