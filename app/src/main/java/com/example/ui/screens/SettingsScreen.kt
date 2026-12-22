@@ -110,6 +110,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.ui.components.luminaSwitchColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -301,6 +302,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = morningSummary,
                                 onCheckedChange = null,
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_morning_summary")
                             )
                         }
@@ -387,6 +389,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = antiSpoilerMode,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_anti_spoiler")
                             )
                         }
@@ -420,6 +423,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = preferIsraeliStreams,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_prefer_israeli")
                             )
                         }
@@ -453,6 +457,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = autoRemindFollowedTeams,
                                 onCheckedChange = null, // the whole row toggles
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_auto_remind_teams")
                             )
                         }
@@ -522,6 +527,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = liveOnlyMode,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_live_only_mode")
                             )
                         }
@@ -563,6 +569,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = cleanChannelNames,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_clean_channel_names")
                             )
                         }
@@ -597,6 +604,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = hebrewChannelNames,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_hebrew_channel_names")
                             )
                         }
@@ -675,6 +683,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = backgroundSyncOn,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_background_sync")
                             )
                         }
@@ -725,6 +734,7 @@ fun SettingsScreen(
                                 Switch(
                                     checked = autoSyncWifiOnly,
                                     onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                    colors = luminaSwitchColors(),
                                     modifier = Modifier.testTag("toggle_auto_sync_wifi_only")
                                 )
                             }
@@ -802,6 +812,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = autoReconnect,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_auto_reconnect")
                             )
                         }
@@ -836,6 +847,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = autoPlayLastChannel,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_auto_play_last")
                             )
                         }
@@ -949,6 +961,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = subtitleStyle.darkBackground,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_subtitle_bg")
                             )
                         }
@@ -1026,6 +1039,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = autoIsraeliEpg,
                                 onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_auto_israeli_epg")
                             )
                         }
