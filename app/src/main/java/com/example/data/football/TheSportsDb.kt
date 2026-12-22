@@ -26,6 +26,8 @@ object TheSportsDb {
 
     private val finishedStatuses = setOf("FT", "AET", "PEN", "AP", "MATCH FINISHED", "FINISHED", "AWD", "WO")
     private val liveStatuses = setOf("1H", "2H", "HT", "ET", "BT", "P", "LIVE", "IN PLAY")
+    /** Not played yet and not on time. The other [cancelledStatuses] stopped a match that had begun. */
+    private val calledOffStatuses = setOf("PST", "CANC", "POSTPONED", "CANCELLED", "MATCH POSTPONED")
     private val cancelledStatuses = setOf("PST", "CANC", "ABD", "SUSP", "INT", "POSTPONED", "CANCELLED", "MATCH POSTPONED")
 
     internal fun parseTimestampUtc(raw: String): Long {
@@ -39,7 +41,8 @@ object TheSportsDb {
         leagueSlug: String,
         leagueHe: String,
         tsdbLeagueId: String,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        includeCalledOff: Boolean = false
     ): List<FootballFixture> {
         val events = JSONObject(body).optJSONArray("events") ?: return emptyList()
         val out = ArrayList<FootballFixture>(events.length())
@@ -53,12 +56,14 @@ object TheSportsDb {
 
             val kickoff = parseTimestampUtc(ev.optString("strTimestamp"))
             val status = ev.optString("strStatus").trim().uppercase(Locale.ROOT)
-            if (status in cancelledStatuses) continue
+            val calledOff = includeCalledOff && status in calledOffStatuses
+            if (status in cancelledStatuses && !calledOff) continue
             val homeScore = ev.optString("intHomeScore").takeIf { it.isNotBlank() && it != "null" }
             val awayScore = ev.optString("intAwayScore").takeIf { it.isNotBlank() && it != "null" }
             val progress = ev.optString("strProgress").takeIf { it.isNotBlank() && it != "null" }
 
             val state = when {
+                calledOff -> MatchStatusState.POST
                 status in finishedStatuses -> MatchStatusState.POST
                 status in liveStatuses -> MatchStatusState.IN
                 kickoff > 0L && nowMs >= kickoff + MATCH_LENGTH_MS && homeScore != null -> MatchStatusState.POST
@@ -91,7 +96,8 @@ object TheSportsDb {
                     statusState = state,
                     statusDetail = detail,
                     kickoffMs = kickoff,
-                    venue = ev.optString("strVenue").takeIf { it != "null" }.orEmpty()
+                    venue = ev.optString("strVenue").takeIf { it != "null" }.orEmpty(),
+                    calledOff = calledOff
                 )
             )
         }

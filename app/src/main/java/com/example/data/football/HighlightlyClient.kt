@@ -1,5 +1,6 @@
 package com.example.data.football
 
+import com.example.data.net.stringLimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +95,7 @@ class HighlightlyClient(
     /**
      * Fixtures of one league on [day] (yyyy-MM-dd, device time zone). Null when Highlightly has no
      * answer (no key, nothing cached, or the call failed), so the caller can use another source.
+     * Postponed and cancelled matches are included, marked [FootballFixture.calledOff].
      */
     suspend fun scoreboard(leagueSlug: String, leagueHe: String, day: String, use: QuotaUse): List<FootballFixture>? {
         val leagueId = Highlightly.leagueIds[leagueSlug] ?: return null
@@ -123,7 +125,7 @@ class HighlightlyClient(
                 .build()
                 .toString()
             val body = get(url) ?: return@withLock entry?.fixtures
-            val parsed = runCatching { Highlightly.parseMatchList(body, leagueSlug, leagueHe, leagueId) }.getOrNull()
+            val parsed = runCatching { Highlightly.parseMatchList(body, leagueSlug, leagueHe, leagueId, includeCalledOff = true) }.getOrNull()
                 ?: return@withLock entry?.fixtures
             dayCache[cacheKey] = DayEntry(now, parsed)
             parsed
@@ -222,7 +224,7 @@ class HighlightlyClient(
                     status = status
                 )
                 if (!resp.isSuccessful) return@use null
-                resp.body?.string()?.takeIf { it.isNotBlank() }
+                resp.body?.stringLimited()?.takeIf { it.isNotBlank() }
             }
         }.getOrElse {
             _usage.value = _usage.value.copy(status = HighlightlyUsage.Status.ERROR, updatedAtMs = clock())
