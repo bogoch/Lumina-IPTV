@@ -289,7 +289,6 @@ fun LuminaPlayerScreen(
     // so it doesn't count as a live pause.
     val skipLivePause = remember { booleanArrayOf(false) }
     LaunchedEffect(request.streamUrl) { livePausedAt.longValue = 0L }
-    val cast = remember { CastHandover() }
     val latestCanTimeshift by rememberUpdatedState(isTrueLive && supportsCatchup)
     val latestOnResumeLiveFromPause by rememberUpdatedState(onResumeLiveFromPause)
     val isSeekable = !isTrueLive
@@ -498,6 +497,9 @@ fun LuminaPlayerScreen(
             .setLoadControl(loadControl)
             .build()
     }
+    val cast = remember(exoPlayer) { CastHandover(exoPlayer) }
+    // A stopped player has no length: while casting, the one it had counts.
+    fun currentDurationMs(): Long = if (cast.isActive) durationMs else exoPlayer.duration.coerceAtLeast(0L)
 
     // Each live channel keeps its own audio sync offset. A film or a series starts at 0; the next
     // episode of the same series keeps what was set.
@@ -719,8 +721,8 @@ fun LuminaPlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            val pos = if (cast.isActive) cast.positionMs else exoPlayer.currentPosition.coerceAtLeast(0L)
-            val dur = if (cast.isActive) durationMs else exoPlayer.duration.coerceAtLeast(0L)
+            val pos = cast.currentPositionMs()
+            val dur = currentDurationMs()
             latestOnSaveProgress(latestRequest, pos, dur)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -829,8 +831,8 @@ fun LuminaPlayerScreen(
                 exoPlayer.pause()
                 latestOnSaveProgress(
                     latestRequest,
-                    exoPlayer.currentPosition.coerceAtLeast(0L),
-                    exoPlayer.duration.coerceAtLeast(0L)
+                    cast.currentPositionMs(),
+                    currentDurationMs()
                 )
                 latestOnClose()
                 break
@@ -976,13 +978,9 @@ fun LuminaPlayerScreen(
     }
 
     fun stopForCast() {
-        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-        if (isSeekable) onSaveProgress(request, pos, exoPlayer.duration.coerceAtLeast(0L))
-        cast.positionMs = pos
+        if (isSeekable) onSaveProgress(request, cast.currentPositionMs(), currentDurationMs())
         skipLivePause[0] = exoPlayer.playWhenReady
-        exoPlayer.pause()
-        exoPlayer.stop()
-        cast.isActive = true
+        cast.start()
         livePausedAt.longValue = 0L
         isReconnecting = false
         errorText = null
@@ -1039,8 +1037,8 @@ fun LuminaPlayerScreen(
             showControls && isTv -> showControls = false
             else -> {
                 BackgroundAudioService.stop(context)
-                val pos = if (cast.isActive) cast.positionMs else exoPlayer.currentPosition.coerceAtLeast(0L)
-                val dur = if (cast.isActive) durationMs else exoPlayer.duration.coerceAtLeast(0L)
+                val pos = cast.currentPositionMs()
+                val dur = currentDurationMs()
                 onSaveProgress(request, pos, dur)
                 onClose()
             }
@@ -1964,8 +1962,8 @@ fun LuminaPlayerScreen(
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "חזרה",
                             onClick = {
-                                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                                val pos = cast.currentPositionMs()
+                                val dur = currentDurationMs()
                                 onSaveProgress(request, pos, dur)
                                 onClose()
                             },
@@ -2669,7 +2667,7 @@ fun LuminaPlayerScreen(
                         subtitle = request.subtitle,
                         posterUrl = request.posterUrl,
                         isLive = isTrueLive,
-                        positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        positionMs = cast.currentPositionMs()
                     ),
                     onCastStarted = ::stopForCast,
                     onDismiss = { showCastPicker = false }
@@ -2703,7 +2701,7 @@ fun LuminaPlayerScreen(
                 onToggleAudioOnlyMode = { isAudioOnlyMode = !isAudioOnlyMode },
                 onCycleAspectRatio = { onChangeAspectRatio(aspectRatioMode.next()) },
                 onStartOver = onStartOverCurrentProgram,
-                onSendToTv = { onSendToTv(exoPlayer.currentPosition.coerceAtLeast(0L)) },
+                onSendToTv = { onSendToTv(cast.currentPositionMs()) },
                 onCast = if (castAvailable) ({
                     if (com.example.data.cast.CastLinks.isCastable(request.streamUrl)) showCastPicker = true
                     else android.widget.Toast.makeText(

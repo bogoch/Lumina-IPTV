@@ -1,7 +1,14 @@
 package com.example.ui.player
 
+import android.content.Context
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,7 +20,27 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class CastHandoverTest {
 
-    private val cast = CastHandover()
+    private val player = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build().apply {
+        setMediaItem(MediaItem.fromUri("http://provider.test/movie/u/p/1.mp4"))
+        prepare()
+        seekTo(600_000L)
+    }
+    private val cast = CastHandover(player)
+
+    @After
+    fun release() = player.release()
+
+    @Test
+    fun castingToASecondDeviceGoesOnFromTheFirst() {
+        assertEquals(600_000L, cast.currentPositionMs())
+        cast.start()
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertEquals(600_000L, cast.currentPositionMs())
+        cast.positionMs = 3_600_000L // the Chromecast played on
+        assertEquals(3_600_000L, cast.currentPositionMs())
+        cast.start()
+        assertEquals(3_600_000L, cast.currentPositionMs())
+    }
 
     @Test
     fun theNextEpisodeCardGoesAwayWhenCastingStarts_andComesBackAfter() {
