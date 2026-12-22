@@ -1,11 +1,11 @@
 profile: lite
 # State 2026-12-22
-## עכשיו (10:54)
-רץ: באגים יומיומיים
-נכנסו: 50 · נכשלו: 0 · מחכים לך: 4
-אחרון שנכנס: ניווט בשלט והסתרת ערוץ (PR 49)
+## עכשיו (11:15)
+רץ: ערוץ לפי ליגה והמשחק הבא
+נכנסו: 60 · נכשלו: 0 · מחכים לך: 4
+אחרון שנכנס: באגים יומיומיים (PR 50)
 בריאות: טסטים pass · build pass
-הבא בתור: באגים יומיומיים, ערוץ מועדף לליגה, בדיקת הלילה
+הבא בתור: בדיקת אבטחה לקוד של הלילה, בדיקת הלילה, דוח
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -43,3 +43,6 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - 10:56 PR 49 merged (N1-N6 + F7, B22, delete question; PR 47 folded in). fix-nav sonnet 90k, review-nav opus 165k
 - P1-P9+D9 · opus · in review · build 379k (lite part 28k)
 - lite note: folding ready branches into one PR saved a 12-minute build and a release
+- 11:22 PR 50 merged (P1-P9, D9) · lite · opus · build 379k, fix 172k, review 201k
+- N7+N8+P10 · lite · sonnet · PR 51, waiting for CI · build 173k then 190k after the fix, review 136k then 151k
+- security lens on tonight's diff · lite · opus · running
