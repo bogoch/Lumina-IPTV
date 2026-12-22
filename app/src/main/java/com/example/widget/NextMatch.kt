@@ -2,9 +2,13 @@ package com.example.widget
 
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
+import com.example.data.football.Highlightly
+import com.example.data.football.MatchIdentity
 import com.example.data.football.MatchStatusState
+import com.example.data.football.TheSportsDb
 import com.example.data.football.awayNameHe
 import com.example.data.football.homeNameHe
+import com.example.data.iptv.AutoReminders
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -21,7 +25,9 @@ data class WidgetMatch(
     val inPlay: Boolean,
     /** Finished, postponed or cancelled: kept so an older copy doesn't bring it back. */
     val over: Boolean,
-    val channel: String = ""
+    val channel: String = "",
+    /** Competition name, to recognise the same match from another source. */
+    val league: String = ""
 )
 
 data class WidgetSnapshot(val hasTeams: Boolean, val matches: List<WidgetMatch>)
@@ -57,6 +63,9 @@ object NextMatch {
      * The stored matches after the app has [loaded] some days' fixtures. A day that wasn't loaded
      * (or a failed load) takes nothing away; old matches and unfollowed teams drop out.
      * [channels] maps eventId to the channel found in the guide.
+     *
+     * TheSportsDB and Highlightly give the same match different ids, so it is also recognised by
+     * competition, kickoff and teams: only one copy stays, and one that is over stays over.
      */
     fun merge(
         old: List<WidgetMatch>,
@@ -68,6 +77,11 @@ object NextMatch {
         val byId = LinkedHashMap<String, WidgetMatch>()
         old.forEach { byId[it.eventId] = it }
         loaded.forEach { fx ->
+            val over = fx.isFinished || fx.calledOff
+            val identity = MatchIdentity.of(fx)
+            val copies = byId.values.filter { it.eventId != fx.eventId && identity.isSameMatch(identityOf(it)) }
+            if (!over && copies.any { it.over }) return@forEach
+            copies.forEach { byId.remove(it.eventId) }
             byId[fx.eventId] = WidgetMatch(
                 eventId = fx.eventId,
                 homeTeam = fx.homeTeam,
@@ -76,16 +90,29 @@ object NextMatch {
                 awayName = fx.awayNameHe,
                 kickoffMs = fx.kickoffMs,
                 inPlay = fx.statusState == MatchStatusState.IN,
-                over = fx.isFinished || fx.calledOff,
-                channel = channels[fx.eventId] ?: byId[fx.eventId]?.channel.orEmpty()
+                over = over,
+                channel = channels[fx.eventId]
+                    ?: (listOfNotNull(byId[fx.eventId]) + copies).firstOrNull { it.channel.isNotBlank() }?.channel.orEmpty(),
+                league = fx.leagueNameHe
             )
         }
+        // Moved to another day: Highlightly has the new date, TheSportsDB may still give the old one.
+        byId.values.filter { it.eventId.startsWith(Highlightly.ID_PREFIX) && !it.over && !it.inPlay && it.kickoffMs > nowMs }
+            .map(::identityOf)
+            .forEach { moved ->
+                byId.values.removeAll {
+                    it.eventId.startsWith(TheSportsDb.ID_PREFIX) && !it.over &&
+                        moved.isSameTeams(identityOf(it), AutoReminders.MOVED_MATCH_WINDOW_MS)
+                }
+            }
         val kept = byId.values
             .filter { nowMs < it.kickoffMs + LONG_PLAY_MS && isFollowed(it, followedTeams) }
             .sortedBy { it.kickoffMs }
             .take(MAX_STORED)
         return WidgetSnapshot(followedTeams.isNotEmpty(), kept)
     }
+
+    private fun identityOf(m: WidgetMatch) = MatchIdentity(m.league, m.homeTeam, m.awayTeam, m.kickoffMs)
 
     private fun isFollowed(m: WidgetMatch, teams: Set<String>): Boolean =
         FootballDirectory.matchesFollowedTeam(

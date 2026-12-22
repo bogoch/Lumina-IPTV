@@ -3079,7 +3079,11 @@ class LuminaViewModel(
                 val today = async { footballApiClient.fetchScoreboardDay(slugs, 0, QuotaUse.USER) }
                 val yesterday = async { footballApiClient.fetchScoreboardDay(slugs, -1, QuotaUse.USER) }
                 val days = listOf(today.await(), yesterday.await())
-                safeScope.launch { applyMatchChanges(days.flatMap { it.fresh }) }
+                safeScope.launch {
+                    val fresh = days.flatMap { it.fresh }
+                    applyMatchChanges(fresh)
+                    publishCalledOffToWidget(fresh)
+                }
                 days.flatMap { it.fixtures }
             }
         }.getOrNull()
@@ -3165,7 +3169,14 @@ class LuminaViewModel(
         // Another tab pressed meanwhile is still loading; its own load turns this off.
         if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
         applyMatchChanges(day?.fresh.orEmpty())
+        publishCalledOffToWidget(day?.fresh.orEmpty())
         if (dayOffset == 0 || dayOffset == 1) scheduleFixtureAutoReminders(list)
+    }
+
+    /** The widget gets the listed matches from the screen; most called-off ones are never listed. */
+    private suspend fun publishCalledOffToWidget(fresh: List<FootballFixture>) {
+        val off = fresh.filter { it.calledOff }
+        if (off.isNotEmpty()) publishToWidget(off)
     }
 
     /** Followed teams' matches today/tomorrow, and guide keyword hits, get reminders by themselves. */
@@ -3183,7 +3194,7 @@ class LuminaViewModel(
             }.getOrNull() ?: return@launch
             applyMatchChanges(tomorrow.fresh)
             scheduleFixtureAutoReminders(tomorrow.fixtures)
-            publishToWidget(tomorrow.fixtures)
+            publishToWidget(tomorrow.withCalledOff)
         }
         // Guide keywords: rescanned when the guide, the channels or the words change.
         safeScope.launch {

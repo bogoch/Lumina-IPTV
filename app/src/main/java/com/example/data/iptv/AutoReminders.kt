@@ -124,7 +124,7 @@ object AutoReminders {
     data class MatchChange(val record: ScheduledReminderRecord, val to: Candidate?)
 
     /** How far a kickoff may move and still be recognised in another source, by both teams. */
-    private const val MOVED_MATCH_WINDOW_MS = 3 * 24 * 3_600_000L
+    const val MOVED_MATCH_WINDOW_MS = 3 * 24 * 3_600_000L
 
     /**
      * Match reminders (set by hand or by the app) that [fresh] shows as postponed, cancelled or

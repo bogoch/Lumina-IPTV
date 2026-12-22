@@ -100,6 +100,39 @@ class NextMatchTest {
     }
 
     @Test
+    fun aMatchFinishedInOneSourceDoesNotStayFromTheOther() {
+        val first = NextMatch.merge(emptyList(), listOf(fixture("tsdb_1", at(22, 11))), teams, mapOf("tsdb_1" to "ספורט 1"), now)
+        val second = merge(fixture("hl_9", at(22, 11), MatchStatusState.POST), old = first.matches)
+        assertEquals(WidgetState.NoMatch, NextMatch.pick(second, now))
+    }
+
+    @Test
+    fun aPostponedMatchDoesNotReturnFromTheOtherSource() {
+        val first = merge(fixture("tsdb_1", at(22, 20)))
+        val second = merge(fixture("hl_9", at(22, 20), MatchStatusState.POST, calledOff = true), old = first.matches)
+        val third = merge(fixture("tsdb_1", at(22, 20)), old = second.matches)
+        assertEquals(WidgetState.NoMatch, NextMatch.pick(third, now))
+    }
+
+    @Test
+    fun aMovedMatchShowsOnlyItsNewDateWhicheverSourceComesLast() {
+        val moved = fixture("hl_9", at(24, 20))
+        val old = fixture("tsdb_1", at(23, 20))
+        assertEquals(listOf("hl_9"), merge(moved, old = merge(old).matches).matches.map { it.eventId })
+        assertEquals(listOf("hl_9"), merge(old, old = merge(moved).matches).matches.map { it.eventId })
+        // The return match and next week's are other matches.
+        val others = listOf(fixture("tsdb_2", at(23, 20), home = "Arsenal", away = "Juventus"), fixture("tsdb_3", at(28, 20)))
+        assertEquals(3, merge(moved, *others.toTypedArray()).matches.size)
+    }
+
+    @Test
+    fun theSameMatchFromAnotherSourceKeepsItsChannel() {
+        val first = NextMatch.merge(emptyList(), listOf(fixture("tsdb_1", at(23, 20))), teams, mapOf("tsdb_1" to "ספורט 1"), now)
+        val second = merge(fixture("hl_9", at(23, 20, 5)), old = first.matches)
+        assertEquals("hl_9" to "ספורט 1", second.matches.single().let { it.eventId to it.channel })
+    }
+
+    @Test
     fun unfollowingATeamDropsItsMatches() {
         val first = merge(fixture("a", at(23, 20)))
         val second = NextMatch.merge(first.matches, emptyList(), setOf("Chelsea"), emptyMap(), now)

@@ -361,7 +361,10 @@ class FootballApiClient(
      * One day's matches. [fixtures] is what the screens show. [fresh] is only what this call read
      * from a source just now (not from a cache), including postponed and cancelled matches.
      */
-    data class ScoreboardDay(val fixtures: List<FootballFixture>, val fresh: List<FootballFixture>)
+    data class ScoreboardDay(val fixtures: List<FootballFixture>, val fresh: List<FootballFixture>) {
+        /** For the home-screen widget: [fixtures] and the called-off matches that are not listed there. */
+        val withCalledOff: List<FootballFixture> get() = (fixtures + fresh).distinctBy { it.eventId }
+    }
 
     /**
      * Today's matches, and in the first hours after midnight also the ones from yesterday that are

@@ -22,6 +22,7 @@ internal object NextMatchStore {
                 .put("id", it.eventId).put("home", it.homeTeam).put("away", it.awayTeam)
                 .put("homeName", it.homeName).put("awayName", it.awayName).put("kickoff", it.kickoffMs)
                 .put("inPlay", it.inPlay).put("over", it.over).put("channel", it.channel)
+                .put("league", it.league)
         }))
         .toString()
 
@@ -33,7 +34,7 @@ internal object NextMatchStore {
             WidgetMatch(
                 m.getString("id"), m.getString("home"), m.getString("away"), m.getString("homeName"),
                 m.getString("awayName"), m.getLong("kickoff"), m.getBoolean("inPlay"), m.getBoolean("over"),
-                m.getString("channel")
+                m.getString("channel"), m.optString("league")
             )
         })
     }.getOrNull()

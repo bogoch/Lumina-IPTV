@@ -135,6 +135,7 @@ class ScoreboardDayTest {
         }.fetchScoreboardDay(setOf("isr.1"))
         assertEquals(emptyList<FootballFixture>(), day.fixtures)
         assertEquals(listOf("tsdb_1"), day.fresh.off())
+        assertEquals("the widget must hear about it", listOf("tsdb_1"), day.withCalledOff.off())
     }
 
     @Test
