@@ -628,6 +628,12 @@ fun ((String) -> EpgNowNext).forChannel(channel: CachedChannelEntity): EpgNowNex
     return this(epgId)
 }
 
+/** A row's "up next": a phone has no room for a readable title, so it shows the time alone. */
+internal fun upNextLabel(isTv: Boolean, startTime: String, title: String): String {
+    val time = "הבא ${Bidi.ltr(startTime)}"
+    return if (isTv) "$time  ${Bidi.isolate(title)}" else time
+}
+
 /**
  * A channel in the live list: logo, number and name, what is on now with a progress bar and
  * time left, and what is on next. Schedule, archive and favourites live in the channel menu
@@ -720,8 +726,9 @@ fun ChannelCard(
                     color = SlateMutedText,
                     modifier = Modifier.widthIn(min = 22.dp)
                 )
-                // Name + markers get 60% of the row after the number, "next" at most 40%,
+                // TV: name + markers get 60% of the row after the number, "next" at most 40%,
                 // so neither the name nor the markers are squeezed out by the other.
+                // Phone: "next" is only a time, so the name gets everything it leaves.
                 Row(
                     modifier = Modifier.weight(3f),
                     verticalAlignment = Alignment.CenterVertically,
@@ -759,13 +766,13 @@ fun ChannelCard(
                 // Up next, on the far side of the first line to keep rows two lines tall.
                 if (nextProg != null && currentProg != null) {
                     Text(
-                        text = "הבא \u2066${formatTimeHm(nextProg.startTimeMs)}\u2069  ${Bidi.isolate(nextProg.title)}",
+                        text = upNextLabel(isTv, formatTimeHm(nextProg.startTimeMs), nextProg.title),
                         style = MaterialTheme.typography.labelSmall,
                         color = SlateMutedText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.weight(2f, fill = false)
+                        modifier = if (isTv) Modifier.weight(2f, fill = false) else Modifier
                     )
                 }
             }
