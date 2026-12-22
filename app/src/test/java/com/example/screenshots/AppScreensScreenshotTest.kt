@@ -18,8 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import coil.Coil
@@ -79,7 +83,9 @@ import com.example.viewmodel.CatchupDialogState
 import com.example.viewmodel.DetailOverlayState
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.EpgSearchHit
+import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
+import com.example.viewmodel.ProviderSaveResult
 import com.example.viewmodel.favoriteCompositeKey
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -319,6 +325,7 @@ class AppScreensScreenshotTest {
         isTv: Boolean,
         zapTo: CachedChannelEntity? = null,
         findNowNext: (String) -> EpgNowNext = this.findNowNext,
+        goal: LiveGoalAlert? = null,
         previous: CachedChannelEntity? = null
     ) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val ch = channels[6]
@@ -329,6 +336,7 @@ class AppScreensScreenshotTest {
             findNowNext = findNowNext, onChangeAspectRatio = {},
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, zapPreview = zapTo, onPlayNextEpisode = {},
             onOpenMultiView = {}, liveFixtures = SampleFootball.fixtures, activeMatchFixture = SampleFootball.main,
+            activeGoalAlert = goal,
             previousChannel = previous,
             onSaveProgress = { _, _, _ -> }, onClose = {}
         )
@@ -345,10 +353,45 @@ class AppScreensScreenshotTest {
         }) { val shown = guide; Player(isTv, findNowNext = { shown }) }
     }
 
+    /** The controls have faded out and a goal is scored in another match. */
+    private fun goalBanner(name: String, isTv: Boolean) {
+        var goal by mutableStateOf<LiveGoalAlert?>(null)
+        capture(name, beforeCapture = {
+            composeRule.mainClock.advanceTimeBy(5_000)
+            goal = LiveGoalAlert(SampleFootball.fixtures[1], "C Palace", "1 - 2")
+            composeRule.mainClock.advanceTimeBy(1_600)
+        }) { Player(isTv, goal = goal) }
+    }
+
     @Composable private fun SleepTimer(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val stopAt = now + 55 * 60_000L
         SleepTimerDialog(remainingSeconds = 55 * 60, onSelectMinutes = {}, onDismiss = {},
             programmeStopAtMs = stopAt, chosenStopAtMs = stopAt)
+    }
+
+    @Composable private fun Guide(isTv: Boolean) = com.example.ui.screens.EpgGridView(
+        channels = channels, epgMap = epg, onPlayChannel = {}, onPlayCatchup = { _, _ -> }, onOpenArchive = {},
+        horizontalPadding = if (isTv) 24.dp else 16.dp, isTv = isTv
+    )
+
+    /** Adding a provider: waiting for the answer ([failed] false), or the login couldn't be checked. */
+    private fun providerDialog(name: String, failed: Boolean) = capture(name, beforeCapture = {
+        composeRule.onNodeWithTag("save_provider_button").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.mainClock.advanceTimeBy(300)
+        // Not performScrollTo: it waits for ever while the test's clock is stopped.
+        composeRule.onNode(hasTestTag("provider_dialog_content")).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 5_000f) }
+        composeRule.mainClock.advanceTimeBy(1_000)
+    }) {
+        CompositionLocalProvider(LocalIsTvMode provides name.contains("_tv")) {
+            com.example.ui.providers.ProviderSetupDialog(
+                initialProfile = PlaylistProfile(name = "סלון", serverUrl = "http://line.test", username = "user", password = "pass"),
+                onDismiss = {},
+                onSubmit = { _, _, _, _, _, _, _, _, _, onResult ->
+                    if (failed) onResult(ProviderSaveResult.NotSaved("אין חיבור לשרת הזה. בדוק את כתובת השרת ואת האינטרנט.", true))
+                    null
+                }
+            )
+        }
     }
 
     @Composable private fun ChannelMenu(isTv: Boolean) = Shell(isTv, LuminaTab.LIVE) {
@@ -365,6 +408,21 @@ class AppScreensScreenshotTest {
     }
 
     // ---------- TV (960x540dp) ----------
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun provider_unverified_tv() = providerDialog("provider_unverified_tv", failed = true)
+
+    @Test @Config(qualifiers = "w392dp-h850dp-port-xhdpi")
+    fun provider_unverified_phone() = providerDialog("provider_unverified_phone", failed = true)
+
+    @Test @Config(qualifiers = "w392dp-h850dp-port-xhdpi")
+    fun provider_saving_phone() = providerDialog("provider_saving_phone", failed = false)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun guide_tv() = capture("guide_tv") { Shell(true, LuminaTab.LIVE) { Guide(true) } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_goal_tv() = goalBanner("player_goal_tv", isTv = true)
+
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun channel_menu_tv() = capture("channel_menu_tv", focusTag = "quick_action_hide") { ChannelMenu(true) }
 
@@ -398,6 +456,11 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun live_grid_tv() = capture("live_grid_tv") { Shell(true, LuminaTab.LIVE) { Live(grid = true) } }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun live_grid_tv_focused() = capture("live_grid_tv_focused", focusTag = "grid_card_0") {
+        Shell(true, LuminaTab.LIVE) { Live(grid = true) }
+    }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun movies_tv() = capture("movies_tv") { Shell(true, LuminaTab.MOVIES) { Movies() } }
@@ -516,6 +579,9 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun live_phone() = capture("live_phone") { Shell(false, LuminaTab.LIVE) { Live(grid = false) } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun live_grid_phone() = capture("live_grid_phone") { Shell(false, LuminaTab.LIVE) { Live(grid = true) } }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun movies_phone() = capture("movies_phone") { Shell(false, LuminaTab.MOVIES) { Movies() } }

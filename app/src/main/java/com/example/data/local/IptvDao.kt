@@ -113,11 +113,13 @@ interface IptvDao {
     @Query("SELECT * FROM cached_channels WHERE playlistId = :playlistId AND (name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%') LIMIT 60")
     fun searchChannels(playlistId: String, query: String): Flow<List<CachedChannelEntity>>
 
-    @Query("SELECT * FROM cached_vod WHERE playlistId = :playlistId AND (name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%') LIMIT 60")
-    fun searchVod(playlistId: String, query: String): Flow<List<CachedVodEntity>>
+    /** [hidden] categories are left out before the limit, so they can't use up the results. At most 999 values. */
+    @Query("SELECT * FROM cached_vod WHERE playlistId = :playlistId AND (name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%') AND categoryName NOT IN (:hidden) LIMIT 60")
+    fun searchVod(playlistId: String, query: String, hidden: List<String>): Flow<List<CachedVodEntity>>
 
-    @Query("SELECT * FROM cached_series WHERE playlistId = :playlistId AND (name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%') LIMIT 60")
-    fun searchSeries(playlistId: String, query: String): Flow<List<CachedSeriesEntity>>
+    /** [hidden] categories are left out before the limit, so they can't use up the results. At most 999 values. */
+    @Query("SELECT * FROM cached_series WHERE playlistId = :playlistId AND (name LIKE '%' || :query || '%' OR categoryName LIKE '%' || :query || '%') AND categoryName NOT IN (:hidden) LIMIT 60")
+    fun searchSeries(playlistId: String, query: String, hidden: List<String>): Flow<List<CachedSeriesEntity>>
 
     // --- ATOMIC REPLACE HELPERS ---
     /** Replaces the cached catalog. A null [vod] or [series] list keeps what is cached (fetch failed). */

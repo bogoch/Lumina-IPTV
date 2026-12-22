@@ -54,6 +54,20 @@ class PlayerRemoteKeysTest {
     }
 
     @Test
+    fun okOnAGoalBanner_switchesToTheMatchUnlessSomethingElseOwnsOk() {
+        fun route(repeat: Int = 0, state: PlayerKeyState = state(), error: Boolean = false, card: Boolean = false) =
+            resolveOkKey(repeat, state, hasError = error, nextEpisodeCard = card, goalBanner = true)
+        assertEquals(OkRoute.WATCH_GOAL, route())
+        assertEquals(OkRoute.WATCH_GOAL, route(state = state(live = false)))
+        assertEquals(OkRoute.HELD, route(repeat = 1))
+        assertEquals(OkRoute.KEY_MAP, route(state = state(controls = true)))
+        assertEquals(OkRoute.KEY_MAP, route(state = state(drawer = true)))
+        assertEquals(OkRoute.KEY_MAP, route(state = state(digits = true)))
+        assertEquals(OkRoute.RETRY, route(error = true))
+        assertEquals(OkRoute.PLAY_NEXT_EPISODE, route(card = true))
+    }
+
+    @Test
     fun leftToRightLayout_drawerKeyFlips() {
         val s = state(rtl = false)
         assertEquals(PlayerRemoteAction.OPEN_CHANNEL_DRAWER, resolvePlayerKey(Key.DirectionRight, s))
