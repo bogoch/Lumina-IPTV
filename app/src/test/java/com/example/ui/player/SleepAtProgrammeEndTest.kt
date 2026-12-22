@@ -33,6 +33,17 @@ class SleepAtProgrammeEndTest {
     }
 
     @Test
+    fun aBrokenEndTimeStillCountsDownToAStop() {
+        val day = 86_400_000L
+        for (end in listOf(now + 3_000 * day, Long.MAX_VALUE)) {
+            val stopAt = SleepAtProgrammeEnd.stopAtMs(programme("חדשות הערב", end = end), now)!!
+            assertEquals(86_400, SleepAtProgrammeEnd.secondsUntil(stopAt, now))
+            assertEquals(86_400 - 3_600, SleepAtProgrammeEnd.secondsUntil(stopAt, now + 60 * min))
+            assertEquals(1, SleepAtProgrammeEnd.secondsUntil(stopAt, now + day))
+        }
+    }
+
+    @Test
     fun aBrokenEndTimeStaysWithinADay() {
         assertEquals(86_400, SleepAtProgrammeEnd.secondsUntil(now + 3_000_000_000L * 1_000, now))
         assertEquals(86_400, SleepAtProgrammeEnd.secondsUntil(Long.MAX_VALUE, 0L))
