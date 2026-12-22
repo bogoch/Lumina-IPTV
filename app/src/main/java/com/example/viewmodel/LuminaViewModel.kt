@@ -2703,6 +2703,9 @@ class LuminaViewModel(
             durationMinutes = durationMin,
             serverTimeZone = XtreamClient.resolveServerTimeZone(prefsRepo.serverTimezone(pl.id))
         )
+        previousChannel.onOpen(_activePlayback.value, pl.id, channel.streamId) { id ->
+            liveChannels.value.firstOrNull { it.streamId == id }
+        }
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
         _activePlayback.value = PlaybackRequest(
@@ -2961,6 +2964,12 @@ class LuminaViewModel(
 
     // --- MULTI-VIEW SPLIT-SCREEN PLAYER ---
 
+    private fun leavePlayerForSplitScreen() {
+        multiViewReturn.onOpen(_activePlayback.value)
+        previousChannel.onSplitScreen(_activePlayback.value)
+        _activePlayback.value = null
+    }
+
     fun openMultiView(primaryChannel: CachedChannelEntity? = null) {
         val all = liveChannels.value
         if (all.size < 2) {
@@ -2978,8 +2987,7 @@ class LuminaViewModel(
         val second = all.firstOrNull { it.streamId != first.streamId && it.categoryName == first.categoryName }
             ?: all.firstOrNull { it.streamId != first.streamId }
             ?: all[1]
-        multiViewReturn.onOpen(_activePlayback.value)
-        _activePlayback.value = null
+        leavePlayerForSplitScreen()
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = listOf(first, second)
     }
@@ -2989,8 +2997,7 @@ class LuminaViewModel(
         val candidates = (hub.liveMatches.map { it.channel } + hub.sportsChannels)
             .distinctBy { it.streamId }
         if (candidates.size >= 2) {
-            multiViewReturn.onOpen(_activePlayback.value)
-            _activePlayback.value = null
+            leavePlayerForSplitScreen()
             _detailOverlay.value = DetailOverlayState.None
             _multiViewChannels.value = listOf(candidates[0], candidates[1])
         } else {
@@ -4025,8 +4032,7 @@ class LuminaViewModel(
             }
             val second = resolution?.candidates?.firstOrNull { it.channel.streamId != curLive?.streamId }?.channel
             if (curLive != null && second != null) {
-                multiViewReturn.onOpen(_activePlayback.value)
-                _activePlayback.value = null
+                leavePlayerForSplitScreen()
                 _detailOverlay.value = DetailOverlayState.None
                 _multiViewChannels.value = listOf(curLive, second)
             } else if (second != null) {

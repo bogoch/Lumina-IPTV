@@ -87,4 +87,39 @@ class PreviousChannelTest {
         open("b", playlistId = "other")
         assertNull(id)
     }
+
+    @Test
+    fun anArchiveReplayOfAnotherChannel_remembersTheChannelLeft() {
+        open("c")
+        open("a")
+        // As a goal replay does: channel b's archive opens over a, then b goes back to live.
+        previous.onOpen(active, "p", "b") { channels[it] }
+        active = request("catchup_b_1", catchup = true)
+        assertEquals("a", id)
+        open("b")
+        assertEquals("a", id)
+    }
+
+    @Test
+    fun anArchiveProgrammeOfTheSameChannel_changesNothing() {
+        open("b")
+        open("a")
+        previous.onOpen(active, "p", "a") { channels[it] }
+        active = request("catchup_a_1", catchup = true)
+        assertEquals("b", id)
+    }
+
+    @Test
+    fun aChannelPickedFromTheSplitScreen_remembersWhatPlayedBeforeIt() {
+        open("a")
+        previous.onSplitScreen(active)
+        active = null
+        open("b")
+        assertEquals("a", id)
+        // Opened from a menu after the player was closed.
+        close()
+        previous.onSplitScreen(null)
+        open("c")
+        assertEquals("b", id)
+    }
 }
