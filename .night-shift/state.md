@@ -1,10 +1,10 @@
 # State 2026-12-22
-## עכשיו (07:12)
-רץ: תכונות נגן ורעיון נועז
-נכנסו: 16 · נכשלו: 0 · מחכים לך: 0
-אחרון שנכנס: תזכורות, מדריך שידורים והקשחה
+## עכשיו (07:24)
+רץ: תכונות נגן, הסתרת ערוץ, ווידג'ט
+נכנסו: 36 · נכשלו: 0 · מחכים לך: 1
+אחרון שנכנס: כדורגל, נגן ועיצוב (PR 42)
 בריאות: טסטים pass · build pass
-הבא בתור: PR 42, שיפורי טלוויזיה, הסתרת ערוצים
+הבא בתור: תכונות נגן, הסתרת ערוץ, רעיון נועז
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -20,3 +20,6 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - 07:07 owner: on resume after a usage limit, load anthropic-skills:night-shift-lite and continue with the same settings; count tokens+tasks per mode (night-shift / night-shift-lite) for the report. Mode now: night-shift
 - F1+F3+F4+F5+F6 · opus · building (wt-f, 09-features-player)
 - M1 moonshot 'break' · opus · building (wt-d)
+- 07:30 PR 42 merged (B9-B14, B18-B20, F2, D1-D8, D10, D11). Main build running. TV playback (B21, U1) opened as draft PR, not verified (needs real TV and phone) · re-review 257k
+- F1+F3+F4+F5+F6 · opus · in fix round · build 286k, review 206k
+- F7+S6+B22 · opus · building (wt-b) · D9+F8 · sonnet · building (wt-c)
