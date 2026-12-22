@@ -79,6 +79,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.example.ui.components.forChannel
+import com.example.ui.components.formatCount
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.formatTimeLeftHe
 import com.example.ui.components.upNextLabel
@@ -560,7 +561,7 @@ internal fun SmartQuickZapDrawer(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (isListReady) "זפזופ מהיר (${displayedChannels.size})" else "זפזופ מהיר",
+                text = if (isListReady) "זפזופ מהיר (${formatCount(displayedChannels.size)})" else "זפזופ מהיר",
                 style = MaterialTheme.typography.titleLarge,
                 color = PlatinumText
             )
