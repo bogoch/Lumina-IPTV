@@ -587,11 +587,11 @@ private fun MovieDetailContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PlatinumText)
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                             Text(
                                 text = if (hasResume) "המשך צפייה" else "נגן סרט",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = PlatinumText
+                                color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                     }
@@ -800,11 +800,11 @@ private fun SeriesDetailContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PlatinumText)
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                                 Text(
                                     text = "נגן עונה $selectedSeason פרק ${firstEp.episodeNum}",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = PlatinumText
+                                    color = MaterialTheme.colorScheme.onPrimary
                                 )
                             }
                         }

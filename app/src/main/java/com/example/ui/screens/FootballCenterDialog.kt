@@ -1251,7 +1251,7 @@ private fun RankedCandidateRow(
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = "נגן ערוץ",
-                    tint = if (candidate.isExactEpgMatch) Color(0xFF04140D) else PlatinumText,
+                    tint = if (candidate.isExactEpgMatch) Color(0xFF04140D) else MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
