@@ -23,11 +23,13 @@ import kotlinx.coroutines.withContext
 
 /**
  * Phone home-screen widget: the next match of a followed team. It only draws what the app last
- * saved ([NextMatchStore]); it makes no requests. Disabled on TV devices (see the manifest).
+ * saved ([NextMatchStore]); it makes no requests. On a TV it does nothing
+ * and stores nothing.
  */
 class NextMatchWidget : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (!isForThisDevice(context)) return
         when (intent.action) {
             ACTION_REFRESH, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> refresh(context)
             else -> super.onReceive(context, intent)
@@ -49,15 +51,20 @@ class NextMatchWidget : AppWidgetProvider() {
         private const val REFRESH_WINDOW_MS = 10 * 60_000L
         private val publishLock = Mutex()
 
+        /** False on a TV. */
+        private fun isForThisDevice(context: Context): Boolean =
+            context.resources.getBoolean(R.bool.next_match_widget_enabled)
+
         private fun ids(context: Context): IntArray =
             AppWidgetManager.getInstance(context)
                 ?.getAppWidgetIds(ComponentName(context, NextMatchWidget::class.java)) ?: IntArray(0)
 
-        fun isPlaced(context: Context): Boolean = runCatching { ids(context).isNotEmpty() }.getOrDefault(false)
+        fun isPlaced(context: Context): Boolean = runCatching { isForThisDevice(context) && ids(context).isNotEmpty() }.getOrDefault(false)
 
         /** Called when the app has new fixtures, channel names or followed teams. */
         suspend fun publish(context: Context, fixtures: List<FootballFixture>, channels: Map<String, String>) {
             val app = context.applicationContext
+            if (!isForThisDevice(app)) return
             publishLock.withLock {
                 withContext(Dispatchers.IO) {
                     val teams = PreferencesRepository(app).followedTeams.first()

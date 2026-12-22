@@ -9,15 +9,19 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.example.R
+import com.example.data.football.FootballFixture
+import com.example.data.football.MatchStatusState
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -107,10 +111,30 @@ class NextMatchWidgetScreenshotTest {
         assertEquals("יובנטוס", manager.getViewFor(id).findViewById<TextView>(R.id.widget_home).text.toString())
     }
 
+    private fun publishOne() = runBlocking {
+        val fixture = FootballFixture(
+            eventId = "a", leagueSlug = "x", leagueNameHe = "x", homeTeam = "Juventus", awayTeam = "Arsenal",
+            homeLogo = "", awayLogo = "", homeScore = "", awayScore = "", statusState = MatchStatusState.PRE,
+            statusDetail = "", kickoffMs = System.currentTimeMillis() + 3_600_000
+        )
+        NextMatchWidget.publish(context, listOf(fixture), emptyMap())
+    }
+
     @Test
-    fun notOfferedOnATv() {
-        assertTrue(context.resources.getBoolean(R.bool.next_match_widget_enabled))
-        RuntimeEnvironment.setQualifiers("+television")
-        assertFalse(context.resources.getBoolean(R.bool.next_match_widget_enabled))
+    fun publishStoresOnAPhone() {
+        publishOne()
+        assertNotNull(NextMatchStore.read(context))
+    }
+
+    @Test @Config(qualifiers = "+television")
+    fun doesNothingOnATv() {
+        val manager = org.robolectric.Shadows.shadowOf(AppWidgetManager.getInstance(context))
+        val id = manager.createWidget(NextMatchWidget::class.java, R.layout.widget_next_match)
+        assertFalse(NextMatchWidget.isPlaced(context))
+        publishOne()
+        assertNull(NextMatchStore.read(context))
+        NextMatchStore.write(context, WidgetSnapshot(true, listOf(match.copy(kickoffMs = System.currentTimeMillis() + 3_600_000))))
+        NextMatchWidget().onReceive(context, android.content.Intent(NextMatchWidget.ACTION_REFRESH))
+        assertEquals("", manager.getViewFor(id).findViewById<TextView>(R.id.widget_home).text.toString())
     }
 }

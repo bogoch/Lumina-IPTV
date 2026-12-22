@@ -80,10 +80,11 @@
             </intent-filter>
         </receiver>
 
-        <!-- Phone home-screen widget. Disabled on TV devices (values-television). -->
+        <!-- Phone home-screen widget. A TV launcher has no widgets; the class does nothing there.
+             (A @bool here would not help: it is read at install time without the TV configuration.) -->
         <receiver
             android:name=".widget.NextMatchWidget"
-            android:enabled="@bool/next_match_widget_enabled"
+            android:enabled="true"
             android:exported="false"
             android:label="@string/widget_next_match_name">
             <intent-filter>
