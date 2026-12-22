@@ -43,22 +43,32 @@ internal object EpgSearch {
                 .thenBy { it.program.startTimeMs }
                 .thenByDescending { isFavorite(it.channel.streamId) }
         )
-        val seen = HashSet<Airing>()
+        val seenIds = HashSet<Airing>()
+        val seenNames = HashSet<Airing>()
+        /** Names of the listed channels that have no guide id. */
+        val seenNamesWithoutId = HashSet<Airing>()
         val result = ArrayList<EpgSearchHit>(MAX_HITS)
         for (hit in ordered) {
-            // Feeds of one channel share the guide id or the cleaned name; not always both.
-            val sameAs = channelKeys(hit.channel).map { Airing(it, hit.program.startTimeMs, hit.program.title.trim().lowercase()) }
-            val isNew = sameAs.none { it in seen }
-            seen.addAll(sameAs)
-            if (isNew && result.add(hit) && result.size == MAX_HITS) break
+            fun airing(key: String) =
+                key.takeIf { it.isNotEmpty() }?.let { Airing(it, hit.program.startTimeMs, hit.program.title.trim().lowercase()) }
+            val id = airing(hit.channel.epgChannelId.trim().lowercase())
+            val name = airing(channelName(hit.channel))
+            // The name decides only when a guide id is missing: two ids are two channels, also when
+            // both names clean to the same (Eurosport 1 of the UK and of Germany).
+            val isRepeat = id in seenIds || (id == null && name in seenNames) || name in seenNamesWithoutId
+            id?.let(seenIds::add)
+            name?.let(seenNames::add)
+            if (isRepeat) continue
+            if (id == null) name?.let(seenNamesWithoutId::add)
+            result.add(hit)
+            if (result.size == MAX_HITS) break
         }
         return result
     }
 
     private data class Airing(val channelKey: String, val startMs: Long, val title: String)
 
-    private fun channelKeys(ch: CachedChannelEntity): List<String> = listOfNotNull(
-        ch.epgChannelId.trim().lowercase().takeIf { it.isNotEmpty() }?.let { "id:$it" },
-        MatchStreamMatcher.normalizeBaseChannelSignature(ch.name).takeIf { it.isNotEmpty() }?.let { "name:$it" }
-    )
+    /** The cleaned name, or "" when nothing but digits is left of it: that names no channel. */
+    private fun channelName(ch: CachedChannelEntity): String =
+        MatchStreamMatcher.normalizeBaseChannelSignature(ch.name).takeUnless { n -> n.all { it.isDigit() } }.orEmpty()
 }

@@ -37,6 +37,19 @@ class EpgSearchTest {
     }
 
     @Test
+    fun differentGuideIdsAreDifferentChannels_alsoWithTheSameCleanedName() {
+        val epg = listOf("uk", "de", "3", "4", "5").associateWith { listOf(programme("טניס")) }
+        fun found(vararg channels: CachedChannelEntity) = ids(EpgSearch.find(channels.toList(), epg, "טניס", now))
+        val uk = channel("1", "UK: Eurosport 1 HD", "uk")
+        val de = channel("2", "DE: Eurosport 1 FHD", "de")
+        val noId = channel("3", "Eurosport 1 4K")
+        assertEquals(listOf("1", "2"), found(uk, de))
+        assertEquals("a feed without an id joins by name", listOf("1", "2"), found(uk, noId, de))
+        assertEquals(listOf("3"), found(noId, uk))
+        assertEquals("digits only: no name to go by", listOf("4", "5"), found(channel("4", "RU: Первый 1"), channel("5", "RU: Второй 1")))
+    }
+
+    @Test
     fun theFavouriteFeedIsShown_orElseTheBestMeasured() {
         val channels = listOf("HD", "FHD", "4K").mapIndexed { i, q -> channel("$i", "Kan 11 $q", "kan11") }
         val epg = mapOf("kan11" to listOf(programme("חדשות")))
