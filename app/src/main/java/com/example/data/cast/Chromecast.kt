@@ -10,6 +10,7 @@ import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaSeekOptions
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastOptions
 import com.google.android.gms.cast.framework.CastSession
@@ -63,6 +64,10 @@ object Chromecast {
     private val _connectedTo = MutableStateFlow<String?>(null)
     val connectedTo: StateFlow<String?> = _connectedTo.asStateFlow()
 
+    private val _startFailures = MutableStateFlow(0)
+    /** Goes up each time connecting to a device failed, so the player can carry on here. */
+    val startFailures: StateFlow<Int> = _startFailures.asStateFlow()
+
     private val selector by lazy {
         MediaRouteSelector.Builder()
             .addControlCategory(CastMediaControlIntent.categoryForCast(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID))
@@ -85,7 +90,10 @@ object Chromecast {
             _connectedTo.value = session.castDevice?.friendlyName ?: "Chromecast"
         }
         override fun onSessionEnded(session: CastSession, error: Int) { _connectedTo.value = null }
-        override fun onSessionStartFailed(session: CastSession, error: Int) { pending = null }
+        override fun onSessionStartFailed(session: CastSession, error: Int) {
+            pending = null
+            _startFailures.value += 1
+        }
         override fun onSessionStarting(session: CastSession) = Unit
         override fun onSessionEnding(session: CastSession) = Unit
         override fun onSessionResuming(session: CastSession, sessionId: String) = Unit
@@ -137,6 +145,23 @@ object Chromecast {
         }
         pending = media
         r.routes.firstOrNull { it.id == deviceId }?.select()
+    }
+
+    /** Where the Chromecast is in [url] right now, or null when it isn't playing it. Main thread. */
+    fun positionMs(url: String): Long? = runCatching {
+        castContext?.sessionManager?.currentCastSession?.remoteMediaClient
+            ?.takeIf { it.mediaInfo?.contentId == url }
+            ?.approximateStreamPosition
+            ?.takeIf { it > 0L }
+    }.getOrNull()
+
+    /** Moves the Chromecast in [url]; nothing happens when it isn't playing it. Main thread. */
+    fun seekTo(url: String, positionMs: Long) {
+        runCatching {
+            castContext?.sessionManager?.currentCastSession?.remoteMediaClient
+                ?.takeIf { it.mediaInfo?.contentId == url }
+                ?.seek(MediaSeekOptions.Builder().setPosition(positionMs).build())
+        }
     }
 
     fun stop() {

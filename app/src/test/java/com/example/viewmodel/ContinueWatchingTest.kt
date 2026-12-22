@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.WatchProgress
+import com.example.data.local.CachedChannelEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,5 +86,25 @@ class ContinueWatchingTest {
             item(MediaContentType.MOVIE, 600_000L, key = "__cast__:1")
         )
         assertEquals(listOf("half", "ep"), ContinueWatching.rowFor(history, "pl").map { it.itemKey })
+    }
+
+    private val channels = listOf("1", "2", "3").map { CachedChannelEntity("pl-$it", "pl", it, 1, it, "", "", "", "") }
+
+    private fun autoPlay(lastId: String = "", lastPl: String = "", history: List<WatchProgress> = emptyList()) =
+        ContinueWatching.autoPlayChannel(channels, lastId, lastPl, history)?.streamId
+
+    @Test
+    fun autoPlayDoesNotTakeAnotherProvidersChannelWithTheSameId() {
+        assertEquals("2", autoPlay("2", "pl"))
+        assertEquals("1", autoPlay("2", "pl2"))
+        val history = listOf(item(MediaContentType.LIVE, 0L, key = "2", pl = "pl2"), item(MediaContentType.LIVE, 1L, key = "3"))
+        assertEquals("3", autoPlay("2", "pl2", history))
+    }
+
+    @Test
+    fun recordsWithoutAProviderStillMatch() {
+        assertEquals("2", autoPlay("2", ""))
+        assertEquals("3", autoPlay(history = listOf(item(MediaContentType.LIVE, 0L, key = "3", pl = ""))))
+        assertEquals(null, ContinueWatching.autoPlayChannel(emptyList(), "2", "", emptyList()))
     }
 }

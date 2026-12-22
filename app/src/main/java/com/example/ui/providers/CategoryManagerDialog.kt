@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.components.LuminaFilterPill
+import com.example.ui.components.rememberTvInitialFocus
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.LiveCrimsonText
@@ -103,12 +105,17 @@ fun CategoryManagerDialog(
             )
     }
 
+    // TV: the remote starts on the first category (not on the search box, which opens a keyboard).
+    val firstCategory = visibleList.firstOrNull()
+    val initialFocus = rememberTvInitialFocus(firstCategory != null)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Column(
             modifier = Modifier
+                .then(initialFocus.container)
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 580.dp)
                 .fillMaxHeight(0.84f)
@@ -270,6 +277,7 @@ fun CategoryManagerDialog(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .testTag("cat_pin_${cat.hashCode()}")
+                                    .then(if (cat == firstCategory) Modifier.focusRequester(initialFocus.requester) else Modifier)
                             ) {
                                 Icon(
                                     imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
@@ -321,6 +329,7 @@ fun CategoryManagerDialog(
                         .weight(1f)
                         .height(48.dp)
                         .testTag("category_manager_done")
+                        .then(if (firstCategory == null) Modifier.focusRequester(initialFocus.requester) else Modifier)
                 ) {
                     Text("סיום")
                 }

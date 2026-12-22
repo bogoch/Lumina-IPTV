@@ -28,14 +28,18 @@ class ZapBannerTest {
     }
 
     @Test
-    fun noGuide_leavesEveryLineEmpty() {
-        assertEquals(ZapBannerGuide("", "", null, ""), zapBannerGuide(EpgNowNext(null, null), now))
+    fun noGuide_saysSoInTheNowLine() {
+        assertEquals(
+            ZapBannerGuide("אין מידע בלוח השידורים", "", null, "", hasGuide = false),
+            zapBannerGuide(EpgNowNext(null, null), now)
+        )
     }
 
     @Test
     fun gapInTheGuide_showsOnlyWhatIsNext() {
         val guide = zapBannerGuide(EpgNowNext(null, programme("סרט", now + 5 * min, now + 90 * min)), now)
         assertEquals("", guide.now)
+        assertTrue(guide.hasGuide)
         assertNull(guide.progress)
         assertTrue(guide.next.contains("סרט"))
     }

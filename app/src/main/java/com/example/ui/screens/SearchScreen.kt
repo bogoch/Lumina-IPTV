@@ -61,6 +61,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.SimpleEmptyState
 import com.example.ui.components.formatTimeRangeHm
 import com.example.ui.components.luminaInteractive
+import com.example.ui.components.rememberFocusAfterHide
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
 import com.example.ui.theme.ObsidianGlassBorder
@@ -89,13 +90,23 @@ fun SearchScreen(
     onOpenChannelQuickActions: (CachedChannelEntity) -> Unit = {},
     onToggleProgramReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
     onOpenMovie: (CachedVodEntity) -> Unit,
-    onOpenSeries: (CachedSeriesEntity) -> Unit
+    onOpenSeries: (CachedSeriesEntity) -> Unit,
+    /** The channel hidden last from its menu: TV moves the focus to the next result. */
+    hiddenChannelId: String? = null
 ) {
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
     val posterWidth = if (isTv) 164.dp else 132.dp
     val nowMs = remember(epgResults.size) { System.currentTimeMillis() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val resultIds = remember(channelResults, epgResults) {
+        channelResults.map { it.streamId } + epgResults.map { it.channel.streamId }
+    }
+    val focusAfterHide = rememberFocusAfterHide(resultIds, hiddenChannelId, { it })
+    val openQuickActions: (CachedChannelEntity) -> Unit = { ch ->
+        focusAfterHide.menuOpened(resultIds, ch.streamId) { it }
+        onOpenChannelQuickActions(ch)
+    }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -179,10 +190,10 @@ fun SearchScreen(
                         nowNext = findNowNext.forChannel(ch),
                         isFavorite = favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys,
                         onClick = { onPlayChannel(ch) },
-                        onLongClick = { onOpenChannelQuickActions(ch) },
+                        onLongClick = { openQuickActions(ch) },
                         onOpenSchedule = { onOpenChannelSchedule(ch) },
                         onToggleFavorite = { onToggleChannelFavorite(ch) },
-                        modifier = Modifier.padding(horizontal = hPad)
+                        modifier = Modifier.padding(horizontal = hPad).then(focusAfterHide.modifierFor(ch.streamId))
                     )
                 }
             }
@@ -206,8 +217,8 @@ fun SearchScreen(
                         onWatchNow = { onPlayChannel(hit.channel) },
                         onToggleReminder = { onToggleProgramReminder(hit.channel, hit.program) },
                         onOpenSchedule = { onOpenChannelSchedule(hit.channel) },
-                        onLongClick = { onOpenChannelQuickActions(hit.channel) },
-                        modifier = Modifier.padding(horizontal = hPad)
+                        onLongClick = { openQuickActions(hit.channel) },
+                        modifier = Modifier.padding(horizontal = hPad).then(focusAfterHide.modifierFor(hit.channel.streamId))
                     )
                 }
             }

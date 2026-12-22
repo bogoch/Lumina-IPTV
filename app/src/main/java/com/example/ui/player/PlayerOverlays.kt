@@ -342,11 +342,21 @@ internal fun GestureHudOverlay(
 }
 
 /** The guide lines of the zap banner; an empty string is a line with nothing to say. */
-internal data class ZapBannerGuide(val now: String, val timeLeft: String, val progress: Float?, val next: String)
+internal data class ZapBannerGuide(
+    val now: String,
+    val timeLeft: String,
+    val progress: Float?,
+    val next: String,
+    /** False: nothing is known about the channel, and [now] says that. */
+    val hasGuide: Boolean = true
+)
 
 internal fun zapBannerGuide(nowNext: EpgNowNext, nowMs: Long): ZapBannerGuide {
     val current = nowNext.current?.takeIf { it.title.isNotBlank() }
     val next = nowNext.next?.takeIf { it.title.isNotBlank() }
+    if (current == null && next == null) {
+        return ZapBannerGuide(now = "אין מידע בלוח השידורים", timeLeft = "", progress = null, next = "", hasGuide = false)
+    }
     return ZapBannerGuide(
         now = current?.title.orEmpty(),
         timeLeft = current?.let { formatTimeLeftHe(it.endTimeMs, nowMs) }.orEmpty(),
@@ -407,7 +417,7 @@ internal fun ZapBanner(
                 Text(
                     text = guide.now,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = PlatinumText,
+                    color = if (guide.hasGuide) PlatinumText else SlateMutedText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)

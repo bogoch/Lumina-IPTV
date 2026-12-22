@@ -27,6 +27,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +109,18 @@ internal fun channelHasLiveBroadcastNowOrSoon(
     }
 }
 
+/** The guide's "live broadcasts" filter. Goes over every channel: call it off the main thread. */
+internal fun channelsLiveNowOrSoon(
+    channels: List<CachedChannelEntity>,
+    epgMap: Map<String, List<CachedEpgEntity>>,
+    nowMs: Long
+): List<CachedChannelEntity> = channels.filter { ch ->
+    val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
+        ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
+        ?: emptyList()
+    channelHasLiveBroadcastNowOrSoon(ch, progs, nowMs)
+}
+
 /**
  * Phone-first spacious vertical EPG cards:
  * Shows each channel's currently airing show (with progress bar) + next 2 upcoming shows
@@ -117,12 +131,14 @@ internal fun MobileEpgCardsList(
     channels: List<CachedChannelEntity>,
     epgMap: Map<String, List<CachedEpgEntity>>,
     scheduledReminderKeys: Set<String>,
-    nowMs: Long,
+    /** The guide's clock. Read through derived values: a card changes when its programme does. */
+    now: () -> Long,
     isLiveFilterActive: Boolean,
     isTv: Boolean,
     onPlayChannel: (CachedChannelEntity) -> Unit,
     onOpenChannelSchedule: (CachedChannelEntity) -> Unit,
     onLongClickChannel: (CachedChannelEntity) -> Unit,
+    rowFocusModifier: (String) -> Modifier = { Modifier },
     onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit
 ) {
     if (channels.isEmpty()) {
@@ -151,6 +167,10 @@ internal fun MobileEpgCardsList(
                     ?: epgMap[channel.epgChannelId]?.takeIf { channel.epgChannelId.isNotBlank() && it.isNotEmpty() }
                     ?: emptyList()).sortedBy { it.startTimeMs }
             }
+            val cardNowMs by remember(programs) {
+                derivedStateOf { GuideClock.lastChangeMs(programs, now()) }
+            }
+            val nowMs = cardNowMs
             val currentProg = remember(programs, nowMs) {
                 programs.firstOrNull { it.startTimeMs <= nowMs && it.endTimeMs > nowMs }
             }
@@ -162,6 +182,7 @@ internal fun MobileEpgCardsList(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("epg_mobile_card_${channel.streamId}")
+                    .then(rowFocusModifier(channel.streamId))
                     .luminaInteractive(
                         shape = RoundedCornerShape(20.dp),
                         tvScale = 1.02f,
@@ -282,7 +303,6 @@ internal fun MobileEpgCardsList(
                 if (currentProg != null) {
                     val isLiveTagged = isLiveBroadcastProgram(currentProg, channel)
                     val span = (currentProg.endTimeMs - currentProg.startTimeMs).coerceAtLeast(1L)
-                    val progress = ((nowMs - currentProg.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
 
                     Column(
                         modifier = Modifier
@@ -333,7 +353,7 @@ internal fun MobileEpgCardsList(
                             overflow = TextOverflow.Ellipsis
                         )
                         LuminaProgressBar(
-                            progress = { progress },
+                            progress = { ((now() - currentProg.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)

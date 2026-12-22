@@ -34,6 +34,8 @@ import com.example.data.football.QuotaUse
 import com.example.data.football.ReminderFixture
 import com.example.data.local.StreamQualityMemory
 import com.example.data.iptv.ReminderEvents
+import com.example.data.iptv.ProviderCheck
+import com.example.data.iptv.ProviderRefusedException
 import com.example.data.iptv.SyncErrorText
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
@@ -61,6 +63,8 @@ import com.example.data.local.CachedEpgEntity
 import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
 import com.example.data.local.DisplayModePreference
+import com.example.data.local.HiddenChannel
+import com.example.data.local.HiddenChannelSet
 import com.example.data.local.LuminaDatabase
 import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.PreferencesRepository
@@ -83,12 +87,12 @@ import com.example.data.iptv.M3uParser
 import com.example.data.iptv.M3uKeyMigration
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -144,7 +148,11 @@ data class PlaybackRequest(
     val episodeNumber: Int = 0,
     val isCatchup: Boolean = false,
     val nextEpisode: NextEpisodeInfo? = null
-)
+) {
+    /** The same thing playing, whatever was added to the request since (e.g. the next episode). */
+    fun isSameItemAs(other: PlaybackRequest?): Boolean =
+        other != null && playlistId == other.playlistId && contentType == other.contentType && itemKey == other.itemKey
+}
 
 data class EpgNowNext(
     val current: CachedEpgEntity?,
@@ -171,6 +179,13 @@ data class LiveGoalAlert(
     val replayFromMs: Long = 0L,
     val timestampMs: Long = System.currentTimeMillis()
 )
+
+/** What happened to a provider sent from the add/edit dialog. */
+sealed interface ProviderSaveResult {
+    data object Saved : ProviderSaveResult
+    /** Nothing was saved. [canSaveAnyway]: the login couldn't be checked, but it wasn't refused either. */
+    data class NotSaved(val message: String, val canSaveAnyway: Boolean) : ProviderSaveResult
+}
 
 sealed interface DetailOverlayState {
     data object None : DetailOverlayState
@@ -227,6 +242,7 @@ class LuminaViewModel(
         private const val GUIDE_WAIT_MS = 5_000L
         private const val REMINDER_FIXTURE_WAIT_MS = 8_000L
         private const val PROFILE_WAIT_MS = 5_000L
+        private const val CAST_HANDOVER_MS = 20_000L
         private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
@@ -299,9 +315,10 @@ class LuminaViewModel(
     /** Set while a backup source plays in place of the chosen channel; see [ZapNavigator.next]. */
     private var zapAnchor: ZapAnchor? = null
     private val previousChannel = PreviousChannel()
-    val previousLiveChannel: StateFlow<CachedChannelEntity?> = previousChannel.channel
     private val _multiViewChannels = MutableStateFlow<List<CachedChannelEntity>>(emptyList())
     val multiViewChannels: StateFlow<List<CachedChannelEntity>> = _multiViewChannels.asStateFlow()
+
+    private val multiViewReturn = MultiViewReturn()
 
     private val _activeGoalAlert = MutableStateFlow<LiveGoalAlert?>(null)
     val activeGoalAlert: StateFlow<LiveGoalAlert?> = _activeGoalAlert.asStateFlow()
@@ -644,6 +661,11 @@ class LuminaViewModel(
         .map { it?.id }
         .distinctUntilChanged()
 
+    /** Channels picked by hand for matches, per league, of the active provider. */
+    private val leagueChannelMemory: StateFlow<Map<String, List<String>>> = activePlaylistId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyMap()) else prefsRepo.leagueChannels(id) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     /**
      * The playlist whose movies and series should be read, or null in live-only mode. Built on the
      * DataStore flow (not [liveOnlyModePref], which starts as false) so a weak device never loads the
@@ -735,7 +757,30 @@ class LuminaViewModel(
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val liveChannels: StateFlow<List<CachedChannelEntity>> =
+    /** Channels hidden one by one on this device, of the active provider. Null until read. */
+    private val hiddenChannelSet: StateFlow<HiddenChannelSet?> = activePlaylistId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(HiddenChannelSet(null))
+            else prefsRepo.hiddenChannels(id).map { HiddenChannelSet(id, it) }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    val hiddenChannels: StateFlow<List<HiddenChannel>> = hiddenChannelSet
+        .map { it?.channels.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /** The channel watched before this one; not one of another provider, nor one hidden since. */
+    val previousLiveChannel: StateFlow<CachedChannelEntity?> =
+        combine(previousChannel.channel, hiddenChannelSet) { prev, hidden ->
+            prev?.takeIf { hidden?.shows(it) == true }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    /**
+     * Channels with their display names, including those hidden one by one. Kept apart from
+     * [liveChannels] so hiding a channel does not format thousands of names again.
+     */
+    private val namedLiveChannels: StateFlow<List<CachedChannelEntity>> =
         combine(
             rawLiveChannels,
             hiddenCategories,
@@ -756,6 +801,27 @@ class LuminaViewModel(
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /** What every list, the guide, zapping and the match lookups use: no hidden channels. */
+    val liveChannels: StateFlow<List<CachedChannelEntity>> =
+        combine(namedLiveChannels, hiddenChannelSet.filterNotNull()) { all, hidden -> hidden.visible(all) }
+            .filterNotNull()
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /** The channels missing from [liveChannels] because the viewer hid them one by one. */
+    val hiddenLiveChannels: StateFlow<List<CachedChannelEntity>> =
+        combine(namedLiveChannels, hiddenChannelSet.filterNotNull()) { all, hidden -> hidden.hiddenOf(all) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /**
+     * A channel the viewer asked for by name (a reminder, a recording, "send to TV") or that is
+     * playing: found also when it is hidden from the lists.
+     */
+    fun channelById(streamId: String): CachedChannelEntity? =
+        liveChannels.value.firstOrNull { it.streamId == streamId }
+            ?: namedLiveChannels.value.firstOrNull { it.streamId == streamId }
 
     val vodMovies: StateFlow<List<CachedVodEntity>> =
         combine(rawVodMovies, hiddenCategories) { movies, hidden ->
@@ -896,7 +962,7 @@ class LuminaViewModel(
 
     val searchChannelResults: StateFlow<List<CachedChannelEntity>> =
         combine(
-            rawLiveChannels,
+            combine(rawLiveChannels, hiddenChannelSet.filterNotNull()) { all, hidden -> hidden.visible(all) }.filterNotNull(),
             _searchQuery,
             hiddenCategories,
             cleanChannelNamesPref,
@@ -963,7 +1029,7 @@ class LuminaViewModel(
             Triple(id, q.trim(), hidden)
         }.flatMapLatest { (id, q, hidden) ->
             if (id == null || q.length < 2) flowOf(emptyList())
-            else catalogRepo.searchVod(id, q).map { list -> list.filter { it.categoryName !in hidden } }
+            else catalogRepo.searchVod(id, q, hidden)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -973,17 +1039,17 @@ class LuminaViewModel(
             Triple(id, q.trim(), hidden)
         }.flatMapLatest { (id, q, hidden) ->
             if (id == null || q.length < 2) flowOf(emptyList())
-            else catalogRepo.searchSeries(id, q).map { list -> list.filter { it.categoryName !in hidden } }
+            else catalogRepo.searchSeries(id, q, hidden)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val currentBackupChannels: StateFlow<List<CachedChannelEntity>> =
-        combine(_activePlayback, liveChannels, _matchBackupChannels) { req, all, explicitBackups ->
+        combine(_activePlayback, liveChannels, _matchBackupChannels, hiddenChannelSet) { req, all, explicitBackups, hidden ->
             if (req == null || req.contentType != MediaContentType.LIVE || req.isCatchup) {
                 emptyList()
             } else {
-                val cur = all.firstOrNull { it.streamId == req.itemKey }
+                val cur = channelById(req.itemKey)
                 val autoSameChannel = if (cur != null) {
                     // Same-channel feeds: best measured quality first (the automatic failover and
                     // the "switch source" list both take them in this order).
@@ -996,7 +1062,7 @@ class LuminaViewModel(
                 } else {
                     emptyList()
                 }
-                (explicitBackups + autoSameChannel)
+                (explicitBackups.filterNot { hidden?.hides(it) == true } + autoSameChannel)
                     .distinctBy { it.streamId }
                     .filter { it.streamId != req.itemKey }
             }
@@ -1134,12 +1200,12 @@ class LuminaViewModel(
                     hasTriggeredAutoPlay = true
                     val autoPlayEnabled = prefsRepo.autoPlayLastChannel.first()
                     if (autoPlayEnabled && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
-                        val lastId = prefsRepo.lastWatchedChannelId.first()
-                        val targetChannel = channels.firstOrNull { it.streamId == lastId }
-                            ?: watchHistory.value
-                                .firstOrNull { it.contentType == MediaContentType.LIVE.name }
-                                ?.let { hist -> channels.firstOrNull { it.streamId == hist.itemKey } }
-                            ?: channels.firstOrNull()
+                        val targetChannel = ContinueWatching.autoPlayChannel(
+                            channels = channels,
+                            lastChannelId = prefsRepo.lastWatchedChannelId.first(),
+                            lastPlaylistId = prefsRepo.lastWatchedPlaylistId.first(),
+                            history = watchHistory.value
+                        )
                         if (targetChannel != null) {
                             playLiveChannel(targetChannel)
                         }
@@ -1420,6 +1486,11 @@ class LuminaViewModel(
             val res = cloudRepo.sendCastCommand(currentUserId, progress, RemoteCommands.castDocId(nowMs))
             _statusBanner.value = if (res.isSuccess) "נשלח לטלוויזיה. האפליקציה צריכה להיות פתוחה שם."
             else "השליחה לטלוויזיה נכשלה. בדוק חיבור לאינטרנט."
+            // The TV takes over: closing the player here saves the position and frees the provider's
+            // connection. Not when the viewer moved on, or the send waited for a lost network.
+            if (res.isSuccess && request.isSameItemAs(_activePlayback.value) &&
+                System.currentTimeMillis() - nowMs < CAST_HANDOVER_MS
+            ) closePlayer()
         }
     }
 
@@ -1459,7 +1530,7 @@ class LuminaViewModel(
         val key = cmd.itemKey.removePrefix(RemoteCommands.CAST_PREFIX)
         if (cmd.contentType == "LIVE" && !key.startsWith("catchup_")) {
             val channels = withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }.orEmpty()
-            val ch = channels.firstOrNull { it.streamId == key }
+            val ch = channels.firstOrNull { it.streamId == key } ?: channelById(key)
             if (ch != null) {
                 playLiveChannel(ch)
                 _statusBanner.value = "מנגן מהטלפון: ${ch.name}"
@@ -1652,7 +1723,7 @@ class LuminaViewModel(
     }
 
     fun playRecording(rec: RemoteCommands.Recording) {
-        val ch = liveChannels.value.firstOrNull { it.streamId == rec.streamId }
+        val ch = channelById(rec.streamId)
         if (ch == null) {
             _statusBanner.value = "הערוץ של ההקלטה כבר לא נמצא אצל הספק."
             return
@@ -1853,7 +1924,7 @@ class LuminaViewModel(
             }
             return
         }
-        val ch = liveChannels.value.firstOrNull { it.streamId == record.streamId }
+        val ch = channelById(record.streamId)
             ?: liveChannels.value.firstOrNull { it.name.equals(record.channelName, ignoreCase = true) }
         if (ch != null) {
             playLiveChannel(ch)
@@ -2038,6 +2109,42 @@ class LuminaViewModel(
         }
     }
 
+    /** A channel was just hidden: the shell says so and offers a way back. */
+    private val _hiddenNotice = MutableStateFlow<CachedChannelEntity?>(null)
+    val hiddenNotice: StateFlow<CachedChannelEntity?> = _hiddenNotice.asStateFlow()
+
+    fun consumeHiddenNotice() {
+        _hiddenNotice.value = null
+    }
+
+    /**
+     * Takes [channel] out of the lists, the guide, zapping, search and match suggestions on this
+     * device. Its favourite and its reminders stay: a reminder still rings and opens the channel, and
+     * the favourite shows again once the channel does.
+     */
+    fun hideChannel(channel: CachedChannelEntity) {
+        safeScope.launch {
+            prefsRepo.hideChannel(channel.playlistId, HiddenChannel(channel.streamId, channel.name))
+            _hiddenNotice.value = channel
+        }
+    }
+
+    /** Undo right after hiding (perhaps after switching provider meanwhile). */
+    fun undoHideChannel(channel: CachedChannelEntity) {
+        safeScope.launch { prefsRepo.unhideChannel(channel.playlistId, channel.streamId) }
+    }
+
+    /** Shows a hidden channel of the active provider again, or all of them when [streamId] is null. */
+    fun restoreHiddenChannel(streamId: String?) {
+        val playlistId = hiddenChannelSet.value?.playlistId ?: return
+        safeScope.launch { prefsRepo.unhideChannel(playlistId, streamId) }
+    }
+
+    /**
+     * Saves the provider, makes it the active one and syncs it. A new Xtream login is tried first
+     * (unless [skipCheck]), so a typo doesn't replace a working provider. Cancelling the returned
+     * job stops the check; once saving has begun it runs to the end.
+     */
     fun addOrUpdateProvider(
         name: String,
         type: PlaylistType,
@@ -2047,9 +2154,22 @@ class LuminaViewModel(
         epgUrl: String,
         localFileUri: Uri? = null,
         editingId: String = "",
-        onComplete: (Boolean) -> Unit = {}
-    ) {
-        safeScope.launch {
+        skipCheck: Boolean = false,
+        onComplete: (ProviderSaveResult) -> Unit = {}
+    ): Job = safeScope.launch {
+        if (editingId.isBlank() && type == PlaylistType.XTREAM && !skipCheck) {
+            val check = ProviderCheck.xtream(catalogRepo.xtreamClient.okHttpClient, serverUrl, username, password)
+            val problem = when (check) {
+                ProviderCheck.Ok -> null
+                is ProviderCheck.Refused -> ProviderSaveResult.NotSaved(check.message, canSaveAnyway = false)
+                is ProviderCheck.Unverified -> ProviderSaveResult.NotSaved(check.message, canSaveAnyway = true)
+            }
+            if (problem != null) {
+                onComplete(problem)
+                return@launch
+            }
+        }
+        withContext(NonCancellable) {
             val profile = PlaylistProfile(
                 id = editingId,
                 userId = currentUserId,
@@ -2067,15 +2187,16 @@ class LuminaViewModel(
             )
             val saveRes = cloudRepo.savePlaylist(currentUserId, profile, playlists.value)
             if (saveRes.isFailure) {
-                _cloudError.value = saveRes.exceptionOrNull()?.localizedMessage
-                    ?: "שמירת הספק בענן נכשלה."
-                onComplete(false)
-                return@launch
+                val message = saveRes.exceptionOrNull()?.localizedMessage ?: "שמירת הספק בענן נכשלה."
+                _cloudError.value = message
+                val shown = message.takeIf { m -> m.any { it in '\u0590'..'\u05FF' } } ?: "שמירת הספק בענן נכשלה. נסה שוב."
+                onComplete(ProviderSaveResult.NotSaved(shown, canSaveAnyway = false))
+                return@withContext
             }
             val savedId = saveRes.getOrThrow()
             val savedProfile = profile.copy(id = savedId)
             lastAutoSyncedPlaylistId = savedId
-            onComplete(true)
+            onComplete(ProviderSaveResult.Saved)
             syncProvider(savedProfile, localFileUri)
         }
     }
@@ -2143,6 +2264,8 @@ class LuminaViewModel(
                     _statusBanner.value = "הקטלוג של \"${target.name}\" סונכרן בהצלחה."
                 }
                 is CatalogSync.Outcome.Failure -> {
+                    // An ended account still shows its status and date in the settings.
+                    (outcome.error as? ProviderRefusedException)?.accountInfo?.let { _accountInfo.value = it }
                     val friendly = SyncErrorText.friendly(outcome.error)
                     _lastSyncError.value = SyncFailure(target.id, friendly, System.currentTimeMillis())
                     _cloudError.value = friendly
@@ -2417,7 +2540,7 @@ class LuminaViewModel(
             isCatchup = false
         )
         _activePlayback.value = req
-        safeScope.launch { prefsRepo.setLastWatchedChannelId(channel.streamId) }
+        safeScope.launch { prefsRepo.setLastWatchedChannel(channel.playlistId, channel.streamId) }
         savePlaybackProgress(
             request = req,
             positionMs = 0L,
@@ -2434,7 +2557,7 @@ class LuminaViewModel(
     fun moveFavoriteChannel(streamId: String, moveUp: Boolean) {
         safeScope.launch {
             val favSet = favoriteKeys.value
-            val currentFavs = liveChannels.value
+            val currentFavs = namedLiveChannels.value
                 .filter { favoriteCompositeKey(MediaContentType.LIVE, it.streamId) in favSet }
             if (currentFavs.size < 2) return@launch
             val savedOrder = favoriteChannelOrderPref.value
@@ -2442,13 +2565,10 @@ class LuminaViewModel(
             val orderedIds = currentFavs
                 .sortedWith(compareBy<CachedChannelEntity> { rankMap[it.streamId] ?: Int.MAX_VALUE }.thenBy { it.number })
                 .map { it.streamId }
-                .toMutableList()
-            val idx = orderedIds.indexOf(streamId)
-            if (idx < 0) return@launch
-            val targetIdx = if (moveUp) idx - 1 else idx + 1
-            if (targetIdx !in orderedIds.indices) return@launch
-            val item = orderedIds.removeAt(idx)
-            orderedIds.add(targetIdx, item)
+                .let { all ->
+                    val visible = all.filterTo(HashSet()) { hiddenChannelSet.value?.contains(it) != true }
+                    FavoriteOrder.move(all, visible, streamId, moveUp)
+                } ?: return@launch
             prefsRepo.setFavoriteChannelOrder(orderedIds)
             // Sync favorite order to Firestore across Phone & Android TV
             val pl = activePlaylist.value
@@ -2474,7 +2594,7 @@ class LuminaViewModel(
     fun playStartOverForActiveChannel() {
         val req = _activePlayback.value ?: return
         if (req.contentType != MediaContentType.LIVE || req.isCatchup) return
-        val ch = liveChannels.value.firstOrNull { it.streamId == req.itemKey } ?: return
+        val ch = channelById(req.itemKey) ?: return
         val currentProg = findNowNextForChannel(
             epgChannelId = ch.streamId,
             epgMap = epgByChannelId.value,
@@ -2521,7 +2641,7 @@ class LuminaViewModel(
     }
 
     fun openCatchupArchiveByStreamId(streamId: String) {
-        val ch = liveChannels.value.firstOrNull { it.streamId == streamId } ?: return
+        val ch = channelById(streamId) ?: return
         openCatchupArchive(ch)
     }
 
@@ -2548,7 +2668,7 @@ class LuminaViewModel(
     fun resumeLiveFromPause(pausedAtMs: Long) {
         val req = _activePlayback.value ?: return
         if (req.contentType != MediaContentType.LIVE || req.isCatchup) return
-        val ch = liveChannels.value.firstOrNull { it.streamId == req.itemKey } ?: return
+        val ch = channelById(req.itemKey) ?: return
         val start = pausedAtMs - com.example.ui.player.LivePause.REWIND_MS
         val program = CachedEpgEntity(
             playlistId = req.playlistId,
@@ -2567,7 +2687,7 @@ class LuminaViewModel(
     fun returnToLive() {
         val req = _activePlayback.value ?: return
         val streamId = req.itemKey.removePrefix("catchup_").substringBeforeLast('_')
-        val ch = liveChannels.value.firstOrNull { it.streamId == streamId } ?: return
+        val ch = channelById(streamId) ?: return
         // Same channel as before: up/down stay in the list it was opened from.
         val anchor = zapAnchor?.takeIf { it.playingId == streamId }
         playLiveChannel(ch, contextChannels = ZapNavigator.contextFor(_zapContextChannels.value, anchor?.chosenId ?: streamId))
@@ -2656,7 +2776,8 @@ class LuminaViewModel(
     fun playSeriesEpisode(
         series: CachedSeriesEntity,
         episode: SeriesEpisode,
-        allSeasons: Map<Int, List<SeriesEpisode>> = emptyMap()
+        allSeasons: Map<Int, List<SeriesEpisode>> = emptyMap(),
+        fromStart: Boolean = false
     ) {
         val saved = watchHistory.value.firstOrNull {
             it.playlistId == series.playlistId &&
@@ -2675,7 +2796,7 @@ class LuminaViewModel(
             subtitle = "$seasonLabel — ${episode.title}",
             posterUrl = episode.thumbnailUrl.ifBlank { series.posterUrl },
             streamUrl = episode.streamUrl,
-            startPositionMs = ContinueWatching.resumePositionMs(saved),
+            startPositionMs = if (fromStart) 0L else ContinueWatching.resumePositionMs(saved),
             seriesId = series.seriesId,
             seasonNumber = episode.seasonNum,
             episodeNumber = episode.episodeNum,
@@ -2773,7 +2894,7 @@ class LuminaViewModel(
     private fun startResumed(progress: WatchProgress) {
         val type = MediaContentType.fromRaw(progress.contentType)
         val matchedChannel = if (type == MediaContentType.LIVE) {
-            liveChannels.value.firstOrNull { it.streamId == progress.itemKey }
+            channelById(progress.itemKey)?.takeIf { ContinueWatching.isOf(progress.playlistId, it.playlistId) }
         } else {
             null
         }
@@ -2861,7 +2982,7 @@ class LuminaViewModel(
         }
         val currentLive = primaryChannel ?: _activePlayback.value?.let { req ->
             if (req.contentType == MediaContentType.LIVE && !req.isCatchup) {
-                all.firstOrNull { it.streamId == req.itemKey }
+                channelById(req.itemKey)
             } else {
                 null
             }
@@ -2870,6 +2991,7 @@ class LuminaViewModel(
         val second = all.firstOrNull { it.streamId != first.streamId && it.categoryName == first.categoryName }
             ?: all.firstOrNull { it.streamId != first.streamId }
             ?: all[1]
+        multiViewReturn.onOpen(_activePlayback.value)
         _activePlayback.value = null
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = listOf(first, second)
@@ -2880,6 +3002,7 @@ class LuminaViewModel(
         val candidates = (hub.liveMatches.map { it.channel } + hub.sportsChannels)
             .distinctBy { it.streamId }
         if (candidates.size >= 2) {
+            multiViewReturn.onOpen(_activePlayback.value)
             _activePlayback.value = null
             _detailOverlay.value = DetailOverlayState.None
             _multiViewChannels.value = listOf(candidates[0], candidates[1])
@@ -2922,12 +3045,16 @@ class LuminaViewModel(
     }
 
     fun promoteMultiViewChannel(channel: CachedChannelEntity) {
+        multiViewReturn.onOpen(null)
         _multiViewChannels.value = emptyList()
         playLiveChannel(channel)
     }
 
     fun closeMultiView() {
         _multiViewChannels.value = emptyList()
+        // The channel list for up/down and the match on screen were left as they were.
+        val back = multiViewReturn.take()
+        if (back != null && _activePlayback.value == null) _activePlayback.value = back
     }
 
     fun savePlaybackProgress(
@@ -2935,6 +3062,7 @@ class LuminaViewModel(
         positionMs: Long,
         durationMs: Long
     ) {
+        multiViewReturn.onPosition(request, positionMs)
         if (request.isCatchup) return
         safeScope.launch {
             val existing = watchHistory.value.firstOrNull {
@@ -3107,6 +3235,22 @@ class LuminaViewModel(
         _matchCenterFixtures.value = relevant
         matchCenterFetchedAtMs = now
         return relevant
+    }
+
+    private val upcomingDays = com.example.data.football.UpcomingDaysCache()
+
+    /**
+     * Today's matches and those of the coming days, for "my teams" on an empty day. Highlightly is
+     * read from cache only. Nothing here reaches the shown day, goal alerts or reminders. Runs in
+     * the caller's scope, so closing the hub stops it.
+     */
+    suspend fun loadUpcomingFixtures(): com.example.data.football.UpcomingDays {
+        val leagues = prefsRepo.followedLeagues.first()
+        val ahead = upcomingDays.load(leagues) { offset ->
+            footballApiClient.fetchScoreboardDay(leagues, offset, QuotaUse.CACHE_ONLY)
+        }
+        // Today's are already held; fetching them again would restamp what goal alerts read.
+        return ahead.copy(fixtures = footballDays.today.value + ahead.fixtures)
     }
 
     /** Selects the football hub's day tab and loads its matches. */
@@ -3587,9 +3731,16 @@ class LuminaViewModel(
     fun playFixtureOnChannel(
         fixture: FootballFixture,
         channel: CachedChannelEntity,
-        resolution: MatchStreamResolution
+        resolution: MatchStreamResolution,
+        /** The viewer chose this channel from the list: remember it for the league. */
+        pickedByHand: Boolean = false
     ) {
         _pendingStreamPicker.value = null
+        if (pickedByHand) safeScope.launch {
+            prefsRepo.rememberLeagueChannel(
+                channel.playlistId, FootballDirectory.canonicalLeagueSlug(fixture.leagueSlug), channel.streamId
+            )
+        }
         val allChannels = liveChannels.value
         safeScope.launch {
             // "Switch source" offers only channels the guide confirms plus other feeds of this channel,
@@ -3664,7 +3815,7 @@ class LuminaViewModel(
      * the same. Scanning ~14k channels takes seconds on a TV stick, so the drawer's button used to
      * appear late; now each match is looked up once (and the drawer's other matches ahead of time).
      */
-    private data class WatchLookupStamp(val channels: Int, val epg: Int, val favorites: Int, val preferIsraeli: Boolean)
+    private data class WatchLookupStamp(val channels: Int, val epg: Int, val favorites: Int, val preferIsraeli: Boolean, val picks: Int)
     private class CachedWatchLookup(
         val stamp: WatchLookupStamp,
         val atMs: Long,
@@ -3684,7 +3835,8 @@ class LuminaViewModel(
         channels = System.identityHashCode(liveChannels.value),
         epg = System.identityHashCode(epgByChannelId.value),
         favorites = System.identityHashCode(favoriteKeys.value),
-        preferIsraeli = preferIsraeliStreamsPref.value
+        preferIsraeli = preferIsraeliStreamsPref.value,
+        picks = System.identityHashCode(leagueChannelMemory.value)
     )
 
     private fun cachedWatchLookup(fixture: FootballFixture, stamp: WatchLookupStamp, nowMs: Long): CachedWatchLookup? =
@@ -3714,7 +3866,10 @@ class LuminaViewModel(
                     channels = channels,
                     epgByChannelId = epgByChannelId.value,
                     favoriteKeys = favoriteKeys.value,
-                    preferIsraeliStreams = preferIsraeliStreamsPref.value
+                    preferIsraeliStreams = preferIsraeliStreamsPref.value,
+                    rememberedIds = leagueChannelMemory.value[
+                        FootballDirectory.canonicalLeagueSlug(fixture.leagueSlug)
+                    ].orEmpty()
                 )
             }.getOrNull()
         } finally {
@@ -3903,6 +4058,7 @@ class LuminaViewModel(
             }
             val second = resolution?.candidates?.firstOrNull { it.channel.streamId != curLive?.streamId }?.channel
             if (curLive != null && second != null) {
+                multiViewReturn.onOpen(_activePlayback.value)
                 _activePlayback.value = null
                 _detailOverlay.value = DetailOverlayState.None
                 _multiViewChannels.value = listOf(curLive, second)

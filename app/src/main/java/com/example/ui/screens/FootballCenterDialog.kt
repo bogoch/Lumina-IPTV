@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -64,6 +65,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -87,6 +90,8 @@ import com.example.data.iptv.MatchReminderManager
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.MatchStreamResolution
+import com.example.data.football.UpcomingDays
+import com.example.data.football.UpcomingFollowed
 import com.example.data.football.RankedStreamCandidate
 import com.example.data.iptv.SportsHubData
 import com.example.data.local.CachedChannelEntity
@@ -94,6 +99,7 @@ import com.example.ui.components.LiveBadge
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.luminaInteractive
+import com.example.ui.components.rememberTvInitialFocus
 import com.example.ui.theme.PitchGreen
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ElectricSapphire
@@ -134,10 +140,13 @@ fun FootballCenterDialog(
     onDismiss: () -> Unit,
     fixtureBroadcasters: Map<String, String> = emptyMap(),
     /** Why the hub opened by itself, e.g. a reminder's match without a channel. */
-    notice: String? = null
+    notice: String? = null,
+    /** The tab the user picked last time since the app started; null = the hub chooses. */
+    pickedTab: Int? = null,
+    onPickTab: (Int) -> Unit = {},
+    loadUpcoming: suspend () -> UpcomingDays = { UpcomingDays(emptyList()) }
 ) {
     // 0 = All Fixtures, 1 = My Teams, 2 = Leagues & Teams Setup, 3 = Sports Channels
-    var selectedTab by remember { mutableIntStateOf(0) }
     var revealedScoreIds by remember { mutableStateOf(emptySet<String>()) }
 
     val myTeamFixtures = remember(fixtures, followedTeams) {
@@ -146,6 +155,61 @@ fun FootballCenterDialog(
     }
     val liveCount = remember(fixtures) { fixtures.count { it.isLive } }
 
+    var picked by remember { mutableStateOf(pickedTab) }
+    // Decided once, on the first matches: a later refresh must not switch the tab.
+    var openingTab by remember { mutableIntStateOf(FootballHubOpening.tab(myTeamFixtures, dayOffset)) }
+    var openingTabDecided by remember { mutableStateOf(fixtures.isNotEmpty()) }
+    val selectedTab = picked ?: openingTab
+
+    val leagues = remember(fixtures) { fixtures.groupBy { it.leagueNameHe } }
+    // "My teams" with nothing on the shown day: look ahead, only while that tab is open. Leaving
+    // the tab or closing the hub cancels the load.
+    var upcomingLoaded by remember { mutableStateOf<UpcomingDays?>(null) }
+    val lookAhead = selectedTab == FootballHubOpening.TAB_MY_TEAMS && followedTeams.isNotEmpty() &&
+        myTeamFixtures.isEmpty() && !(fixturesLoading && fixtures.isEmpty())
+    LaunchedEffect(lookAhead, followedLeagues) {
+        if (lookAhead) upcomingLoaded = loadUpcoming()
+    }
+    val upcoming = remember(upcomingLoaded, followedTeams) {
+        upcomingLoaded?.let { UpcomingFollowed.nextPerTeam(it.fixtures, followedTeams, System.currentTimeMillis()) }
+    }
+    val myTeamRows = if (myTeamFixtures.isEmpty()) upcoming.orEmpty() else myTeamFixtures
+    val focusFixtureId = remember(leagues, myTeamRows, followedTeams, selectedTab) {
+        when (selectedTab) {
+            FootballHubOpening.TAB_FIXTURES -> FootballHubOpening.firstFocus(leagues.values.flatten(), followedTeams)
+            FootballHubOpening.TAB_MY_TEAMS -> FootballHubOpening.firstFocus(myTeamRows, followedTeams)
+            else -> null
+        }
+    }
+    val listState = rememberLazyListState()
+    val initialFocus = rememberTvInitialFocus(selectedTab to focusFixtureId) {
+        val id = focusFixtureId ?: return@rememberTvInitialFocus
+        val row = if (selectedTab == FootballHubOpening.TAB_FIXTURES) FootballHubOpening.rowInLeagues(leagues.values, id)
+        // Upcoming matches have a title row above them.
+        else myTeamRows.indexOfFirst { it.eventId == id } + if (myTeamFixtures.isEmpty()) 1 else 0
+        // One row above it stays in view: its league title, or the match before.
+        listState.scrollToItem((row - 1).coerceAtLeast(0))
+    }
+    LaunchedEffect(fixtures) {
+        if (openingTabDecided || fixtures.isEmpty()) return@LaunchedEffect
+        openingTabDecided = true
+        if (!initialFocus.userMoved) openingTab = FootballHubOpening.tab(myTeamFixtures, dayOffset)
+    }
+    fun selectTab(tab: Int) {
+        initialFocus.userMoved = true
+        picked = tab
+        // Setup (2) is a visit, not the tab to open on next time.
+        if (tab != 2) onPickTab(tab)
+    }
+    fun selectDay(day: Int) {
+        initialFocus.userMoved = true
+        onSelectDayOffset(day)
+    }
+    fun tabFocus(tab: Int): Modifier =
+        if (focusFixtureId == null && tab == selectedTab) Modifier.focusRequester(initialFocus.requester) else Modifier
+    fun fixtureFocus(id: String): Modifier =
+        if (id == focusFixtureId) Modifier.focusRequester(initialFocus.requester) else Modifier
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -153,6 +217,7 @@ fun FootballCenterDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(initialFocus.container)
                 .background(ObsidianCanvas.copy(alpha = 0.86f))
                 .padding(horizontal = 12.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
@@ -266,36 +331,44 @@ fun FootballCenterDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             item {
-                                LuminaFilterPill(
-                                    label = "משחקים (${fixtures.size})",
-                                    selected = selectedTab == 0,
-                                    onClick = { selectedTab = 0 },
-                                    testTag = "football_tab_fixtures"
-                                )
+                                Box(tabFocus(0)) {
+                                    LuminaFilterPill(
+                                        label = "משחקים (${fixtures.size})",
+                                        selected = selectedTab == 0,
+                                        onClick = { selectTab(0) },
+                                        testTag = "football_tab_fixtures"
+                                    )
+                                }
                             }
                             item {
-                                LuminaFilterPill(
-                                    label = "הקבוצות שלי (${myTeamFixtures.size})",
-                                    selected = selectedTab == 1,
-                                    onClick = { selectedTab = 1 },
-                                    testTag = "football_tab_my_teams"
-                                )
+                                Box(tabFocus(1)) {
+                                    LuminaFilterPill(
+                                        label = "הקבוצות שלי (${myTeamFixtures.size})",
+                                        selected = selectedTab == 1,
+                                        onClick = { selectTab(1) },
+                                        testTag = "football_tab_my_teams"
+                                    )
+                                }
                             }
                             item {
-                                LuminaFilterPill(
-                                    label = "ליגות וקבוצות",
-                                    selected = selectedTab == 2,
-                                    onClick = { selectedTab = 2 },
-                                    testTag = "football_tab_customize"
-                                )
+                                Box(tabFocus(2)) {
+                                    LuminaFilterPill(
+                                        label = "ליגות וקבוצות",
+                                        selected = selectedTab == 2,
+                                        onClick = { selectTab(2) },
+                                        testTag = "football_tab_customize"
+                                    )
+                                }
                             }
                             item {
-                                LuminaFilterPill(
-                                    label = "ערוצי ספורט (${formatCount(sportsHub.sportsChannels.size)})",
-                                    selected = selectedTab == 3,
-                                    onClick = { selectedTab = 3 },
-                                    testTag = "football_tab_channels"
-                                )
+                                Box(tabFocus(3)) {
+                                    LuminaFilterPill(
+                                        label = "ערוצי ספורט (${formatCount(sportsHub.sportsChannels.size)})",
+                                        selected = selectedTab == 3,
+                                        onClick = { selectTab(3) },
+                                        testTag = "football_tab_channels"
+                                    )
+                                }
                             }
                         }
 
@@ -307,9 +380,9 @@ fun FootballCenterDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    DayOffsetChip("אתמול", dayOffset == -1) { onSelectDayOffset(-1) }
-                                    DayOffsetChip("היום", dayOffset == 0) { onSelectDayOffset(0) }
-                                    DayOffsetChip("מחר", dayOffset == 1) { onSelectDayOffset(1) }
+                                    DayOffsetChip("אתמול", dayOffset == -1) { selectDay(-1) }
+                                    DayOffsetChip("היום", dayOffset == 0) { selectDay(0) }
+                                    DayOffsetChip("מחר", dayOffset == 1) { selectDay(1) }
                                 }
 
                                 if (sportsHub.sportsChannels.size >= 2) {
@@ -368,6 +441,7 @@ fun FootballCenterDialog(
                 // Body
                 val sportsChannelList = sportsHub.sportsChannels
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(14.dp),
                     verticalArrangement = Arrangement.spacedBy(if (selectedTab <= 1) 6.dp else 10.dp)
@@ -403,8 +477,7 @@ fun FootballCenterDialog(
                                     )
                                 }
                             } else {
-                                val grouped = fixtures.groupBy { it.leagueNameHe }
-                                grouped.forEach { (leagueTitle, leagueMatches) ->
+                                leagues.forEach { (leagueTitle, leagueMatches) ->
                                     item(key = "hdr_$leagueTitle") {
                                         LeagueHeader(leagueTitle, leagueMatches.size, leagueMatches.count { it.isLive })
                                     }
@@ -413,6 +486,7 @@ fun FootballCenterDialog(
                                         val isReminded = remKey in scheduledReminderKeys
                                         val hideScore = antiSpoilerMode && fx.eventId !in revealedScoreIds
                                         FixtureMatchCard(
+                                            modifier = fixtureFocus(fx.eventId),
                                             fixture = fx,
                                             followedTeams = followedTeams,
                                             hideScore = hideScore,
@@ -452,7 +526,7 @@ fun FootballCenterDialog(
                                             color = SlateMutedText
                                         )
                                         Button(
-                                            onClick = { selectedTab = 2 },
+                                            onClick = { selectTab(2) },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = PitchGreen,
                                                 contentColor = Color(0xFF04140D)
@@ -464,11 +538,37 @@ fun FootballCenterDialog(
                                     }
                                 }
                             } else if (myTeamFixtures.isEmpty()) {
-                                item {
-                                    FootballEmptyHint(
-                                        title = "לאף אחת מהקבוצות שלך אין משחק ביום זה",
-                                        subtitle = "בדוק את לשונית \"מחר\" או \"אתמול\", או צפה בכל משחקי המחזור בלשונית \"משחקים\"."
-                                    )
+                                if (upcoming != null && upcoming.isEmpty()) {
+                                    item {
+                                        FootballEmptyHint(
+                                            title = if (upcomingLoaded?.failed == true) "לא הצלחתי לטעון את המשחקים הקרובים"
+                                            else "אין משחק בששת הימים הקרובים",
+                                            subtitle = "אפשר לראות את כל המשחקים בלשונית \"משחקים\"."
+                                        )
+                                    }
+                                } else {
+                                    item(key = "next_title") {
+                                        Text(
+                                            text = if (upcoming == null) "מחפש את המשחקים הקרובים של הקבוצות שלך…"
+                                            else "אין להן משחק ביום זה. המשחקים הבאים:",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SlateMutedText,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    items(upcoming.orEmpty(), key = { "next_${it.eventId}" }) { fx ->
+                                        FixtureMatchCard(
+                                            modifier = fixtureFocus(fx.eventId),
+                                            fixture = fx,
+                                            followedTeams = followedTeams,
+                                            hideScore = false,
+                                            isReminded = MatchReminderManager.reminderKey("fix_${fx.eventId}", fx.kickoffMs) in scheduledReminderKeys,
+                                            day = UpcomingFollowed.dayLabel(fx.kickoffMs, System.currentTimeMillis()),
+                                            onRevealScore = {},
+                                            onWatch = { onWatchFixture(fx) },
+                                            onToggleReminder = { onToggleFixtureReminder(fx) }
+                                        )
+                                    }
                                 }
                             } else {
                                 items(myTeamFixtures, key = { "my_${it.eventId}" }) { fx ->
@@ -476,6 +576,7 @@ fun FootballCenterDialog(
                                     val isReminded = remKey in scheduledReminderKeys
                                     val hideScore = antiSpoilerMode && fx.eventId !in revealedScoreIds
                                     FixtureMatchCard(
+                                        modifier = fixtureFocus(fx.eventId),
                                         fixture = fx,
                                         followedTeams = followedTeams,
                                         hideScore = hideScore,
@@ -665,10 +766,13 @@ private fun FixtureMatchCard(
     hideScore: Boolean,
     isReminded: Boolean,
     broadcasterLabel: String? = null,
+    /** For a match that is not on the shown day. */
+    day: String? = null,
     onRevealScore: () -> Unit,
     onWatch: () -> Unit,
     onToggleReminder: () -> Unit,
-    onWatchFromStart: () -> Unit = {}
+    onWatchFromStart: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val isTv = LocalIsTvMode.current
     val palette = remember(fixture.eventId, fixture.homeColor, fixture.awayColor) { paletteFor(fixture) }
@@ -683,7 +787,7 @@ private fun FixtureMatchCard(
     }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onWatch)
             .background(ObsidianSurfaceElevated)
@@ -694,7 +798,7 @@ private fun FixtureMatchCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        FixtureStatus(fixture, channel = if (isTv) null else broadcasterLabel, modifier = Modifier.width(if (isTv) 64.dp else 60.dp))
+        FixtureStatus(fixture, channel = if (isTv) null else broadcasterLabel, day = day, modifier = Modifier.width(if (isTv) 64.dp else 60.dp))
 
         Box(
             Modifier
@@ -802,7 +906,7 @@ private fun FixtureMatchCard(
 }
 
 @Composable
-private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, modifier: Modifier = Modifier) {
+private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, day: String? = null, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -834,6 +938,14 @@ private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, mod
                 )
             }
             else -> {
+                if (day != null) {
+                    Text(
+                        text = day,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMutedText,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 Text(
                     text = if (fixture.kickoffMs > 0L) ltr(formatKickoff(fixture.kickoffMs)) else "בהמשך",
                     style = NumberStyle,
@@ -1079,6 +1191,9 @@ fun MatchStreamPickerDialog(
     onSelectChannel: (CachedChannelEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
+    // TV: the remote starts on the best candidate, or on "close" when there is none.
+    val firstUid = resolution.candidates.firstOrNull()?.channel?.uid
+    val initialFocus = rememberTvInitialFocus(firstUid)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1086,6 +1201,7 @@ fun MatchStreamPickerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(initialFocus.container)
                 .background(ObsidianCanvas.copy(alpha = 0.85f))
                 .padding(horizontal = 16.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
@@ -1139,6 +1255,7 @@ fun MatchStreamPickerDialog(
                         modifier = Modifier
                             .size(38.dp)
                             .testTag("stream_picker_close")
+                            .then(if (firstUid == null) Modifier.focusRequester(initialFocus.requester) else Modifier)
                             .luminaInteractive(shape = CircleShape, onClick = onDismiss)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1167,6 +1284,7 @@ fun MatchStreamPickerDialog(
                     } else {
                         items(resolution.candidates, key = { "cand_${it.channel.uid}" }) { cand ->
                             RankedCandidateRow(
+                                modifier = if (cand.channel.uid == firstUid) Modifier.focusRequester(initialFocus.requester) else Modifier,
                                 candidate = cand,
                                 onClick = { onSelectChannel(cand.channel) }
                             )
@@ -1181,13 +1299,15 @@ fun MatchStreamPickerDialog(
 @Composable
 private fun RankedCandidateRow(
     candidate: RankedStreamCandidate,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .luminaInteractive(
                 shape = RoundedCornerShape(14.dp),
+                tvScale = 1.02f,
                 unfocusedBorderColor = if (candidate.isExactEpgMatch) PitchGreen.copy(alpha = 0.6f) else ObsidianGlassBorder,
                 onClick = onClick
             )
@@ -1231,6 +1351,14 @@ private fun RankedCandidateRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (candidate.pickedLastTime) {
+                Text(
+                    text = "בחרת בו בפעם הקודמת",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PlatinumText,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
