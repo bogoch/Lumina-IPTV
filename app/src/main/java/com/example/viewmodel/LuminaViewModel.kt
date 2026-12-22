@@ -2886,6 +2886,9 @@ class LuminaViewModel(
         _zapPreview.value = null
         _activePlayback.value = null
         _matchBackupChannels.value = emptyList()
+        // An archive programme opened later must not return to live in this session's channel list.
+        zapAnchor = null
+        _zapContextChannels.value = null
     }
 
     // --- FOOTBALL MATCHDAY HUB, LIVE STATS & STREAM MATCHING ACTIONS ---
