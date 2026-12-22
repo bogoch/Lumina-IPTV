@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
@@ -27,6 +28,9 @@ class IptvCatalogRepository(
     private val epgParser: XmltvEpgParser = XmltvEpgParser(xtreamClient.okHttpClient, memoryBudget)
 ) {
     companion object {
+        /** SQLite takes at most 999 values in one query. The cloud keeps at most 300 hidden categories. */
+        private const val MAX_HIDDEN_IN_QUERY = 900
+
         private const val EMPTY_PROVIDER_MESSAGE =
             "הספק לא החזיר אף ערוץ. בדוק את הכתובת, ואם היא נכונה בדוק מול הספק שהמנוי בתוקף."
         const val PUBLIC_ISRAEL_EPG_PRIMARY = "https://epgshare01.online/epgshare01/epg_ripper_IL1.xml.gz"
@@ -100,11 +104,11 @@ class IptvCatalogRepository(
     fun searchChannels(playlistId: String, query: String): Flow<List<CachedChannelEntity>> =
         dao.searchChannels(playlistId, query)
 
-    fun searchVod(playlistId: String, query: String): Flow<List<CachedVodEntity>> =
-        dao.searchVod(playlistId, query)
+    fun searchVod(playlistId: String, query: String, hidden: Set<String> = emptySet()): Flow<List<CachedVodEntity>> =
+        dao.searchVod(playlistId, query, hidden.take(MAX_HIDDEN_IN_QUERY)).map { list -> list.filter { it.categoryName !in hidden } }
 
-    fun searchSeries(playlistId: String, query: String): Flow<List<CachedSeriesEntity>> =
-        dao.searchSeries(playlistId, query)
+    fun searchSeries(playlistId: String, query: String, hidden: Set<String> = emptySet()): Flow<List<CachedSeriesEntity>> =
+        dao.searchSeries(playlistId, query, hidden.take(MAX_HIDDEN_IN_QUERY)).map { list -> list.filter { it.categoryName !in hidden } }
 
     suspend fun hasCachedCatalog(playlistId: String): Boolean =
         dao.countChannels(playlistId) > 0

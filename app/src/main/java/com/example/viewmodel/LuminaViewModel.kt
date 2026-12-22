@@ -965,7 +965,7 @@ class LuminaViewModel(
             Triple(id, q.trim(), hidden)
         }.flatMapLatest { (id, q, hidden) ->
             if (id == null || q.length < 2) flowOf(emptyList())
-            else catalogRepo.searchVod(id, q).map { list -> list.filter { it.categoryName !in hidden } }
+            else catalogRepo.searchVod(id, q, hidden)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -975,7 +975,7 @@ class LuminaViewModel(
             Triple(id, q.trim(), hidden)
         }.flatMapLatest { (id, q, hidden) ->
             if (id == null || q.length < 2) flowOf(emptyList())
-            else catalogRepo.searchSeries(id, q).map { list -> list.filter { it.categoryName !in hidden } }
+            else catalogRepo.searchSeries(id, q, hidden)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
