@@ -84,4 +84,53 @@ class AppUpdateManagerTest {
         assertFalse(AppUpdateManager.isCheckDue(true, now - 60_000, now))
         assertTrue(AppUpdateManager.isCheckDue(true, now - AppUpdateManager.AUTO_CHECK_INTERVAL_MS, now))
     }
+
+    private fun releaseWithDigest(digestJson: String, url: String = "https://example.com/LuminaTV.apk") = JSONObject(
+        """{"tag_name": "v4.1.60-b160", "assets": [{"name": "LuminaTV.apk", "size": 99, "browser_download_url": "$url"$digestJson}]}"""
+    )
+
+    // SHA-256 of "abc" (the standard example value).
+    private val abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+    @Test
+    fun readsTheDigestOfTheApk() {
+        val info = AppUpdateManager.parseRelease(releaseWithDigest(""", "digest": "sha256:$abc""""))!!
+        assertEquals(abc, info.apkSha256)
+        val upper = AppUpdateManager.parseRelease(releaseWithDigest(""", "digest": "SHA256:${abc.uppercase()}""""))!!
+        assertEquals(abc, upper.apkSha256)
+    }
+
+    @Test
+    fun missingOrMalformedDigestStillOffersTheUpdate() {
+        val odd = listOf(
+            "", """, "digest": null""", """, "digest": """"", ""","digest": "sha256:"""", ""","digest": "sha256:${abc.drop(1)}"""",
+            ""","digest": "sha256:${abc}00"""", ""","digest": "sha512:$abc"""", ""","digest": "$abc"""", ""","digest": 5"""
+        )
+        for (json in odd) {
+            val info = AppUpdateManager.parseRelease(releaseWithDigest(json))!!
+            assertEquals(160, info.versionCode)
+            assertNull(json, info.apkSha256)
+        }
+    }
+
+    @Test
+    fun comparesTheDownloadedFileWithTheDigest() {
+        val file = java.io.File.createTempFile("apk", ".tmp")
+        try {
+            file.writeText("abc")
+            assertTrue(AppUpdateManager.matchesSha256(file, abc))
+            assertTrue(AppUpdateManager.matchesSha256(file, null))
+            file.writeText("abd")
+            assertFalse(AppUpdateManager.matchesSha256(file, abc))
+            assertTrue(AppUpdateManager.matchesSha256(file, null))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun onlyAnHttpsLinkIsOffered() {
+        assertNull(AppUpdateManager.parseRelease(releaseWithDigest("", url = "http://example.com/LuminaTV.apk")))
+        assertEquals(160, AppUpdateManager.parseRelease(releaseWithDigest("", url = "HTTPS://example.com/LuminaTV.apk"))!!.versionCode)
+    }
 }

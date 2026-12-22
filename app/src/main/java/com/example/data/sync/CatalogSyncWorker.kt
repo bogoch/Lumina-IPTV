@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.PlaylistType
+import com.example.data.diagnostics.CrashLog
 import com.example.data.iptv.IptvCatalogRepository
 import com.example.data.iptv.MemoryBudget
 import com.example.data.local.AutoSyncInterval
@@ -64,7 +65,7 @@ class CatalogSyncWorker(
         ) {
             is CatalogSync.Outcome.Success, CatalogSync.Outcome.AlreadyRunning -> Result.success()
             is CatalogSync.Outcome.Failure -> {
-                Log.w(TAG, "Background sync failed", outcome.error)
+                Log.w(TAG, "Background sync failed", CrashLog.redacted(outcome.error))
                 retryOrFail()
             }
         }

@@ -51,8 +51,9 @@ object CrashLog {
 
     /** An error the app caught and kept running after: logged to Crashlytics and the recent list. */
     fun recordNonFatal(error: Throwable, where: String) {
-        Log.w(TAG, "Non-fatal in $where", error)
-        runCatching { FirebaseCrashlytics.getInstance().recordException(error) }
+        val safe = redacted(error)
+        Log.w(TAG, "Non-fatal in $where", safe)
+        runCatching { FirebaseCrashlytics.getInstance().recordException(safe) }
         val app = appContext ?: return
         runCatching {
             val file = File(dir(app), ERRORS_FILE)
@@ -152,7 +153,7 @@ object CrashLog {
         val seen = HashSet<Throwable>()
         while (current != null && depth < 6 && seen.add(current)) {
             if (depth > 0) sb.append("Caused by: ")
-            sb.append(current.javaClass.name).append(": ").append(current.message.orEmpty().take(400)).append('\n')
+            sb.append(current.javaClass.name).append(": ").append(shortMessage(current)).append('\n')
             val frames = current.stackTrace
             frames.take(if (depth == 0) maxFrames else maxFrames / 2).forEach { sb.append("  at ").append(it).append('\n') }
             if (frames.size > maxFrames) sb.append("  … עוד ").append(frames.size - maxFrames).append('\n')
@@ -164,12 +165,36 @@ object CrashLog {
 
     private val mainThreadHeader = Regex("(?m)^\"main\" ")
 
-    private val streamCredentials = Regex("(/(?:live|movie|series|timeshift)/)[^/\\s]+/[^/\\s]+/")
-    private val credentialParams = Regex("((?:username|password)=)[^&\\s]+", RegexOption.IGNORE_CASE)
+    /** The message without credentials, then cut: cutting first could leave half a link unrecognised. */
+    private fun shortMessage(error: Throwable): String = redact(error.message.orEmpty().take(4_000)).take(400)
+
+    /** Stands in for an error in logs and reports: its name, clean message and original stack. */
+    internal class RedactedError(message: String, cause: Throwable?) : Exception(message, cause)
+
+    /** [error] and its causes with credentials hidden in the messages and the stack traces kept. */
+    internal fun redacted(error: Throwable, depth: Int = 0): Throwable =
+        RedactedError(
+            "${error.javaClass.name}: ${shortMessage(error)}",
+            error.cause?.takeIf { it !== error && depth < 5 }?.let { redacted(it, depth + 1) }
+        ).apply { stackTrace = error.stackTrace }
+
+    /** user:pass@ in front of a host, with or without a scheme. */
+    private val userInfo = Regex("(://|(?<![^\\s\"'(=]))[^\\s/@:\"'(=]+:[^\\s/@]*@(?=[\\w\\[])")
+    private val streamCredentials = Regex("(/(?:live|movie|series|timeshift)/)[^/\\s]+/[^/\\s]+", RegexOption.IGNORE_CASE)
+    /** http://host/user/pass/1234 (also with .ts / .m3u8): the short form of a live link. */
+    private val shortLiveCredentials =
+        Regex("(https?://[^/\\s]+/(?:[^/\\s]+/)*?)[^/\\s]+/[^/\\s]+(?=/\\d[-\\w]*(?:\\.\\w+)?(?![-\\w/]|\\.\\w))", RegexOption.IGNORE_CASE)
+    private val credentialParams = Regex(
+        "((?:\\b[-\\w]{0,40}?(?:username|passw(?:or)?d|token|secret|signature|api[-_]?key)|\\b(?:user|pass|pwd|auth|key|sig))=)[^&\\s]+",
+        RegexOption.IGNORE_CASE
+    )
 
     /** Hides the provider user name and password, which sit inside stream links in some errors. */
     internal fun redact(text: String): String =
-        text.replace(streamCredentials, "$1***/***/").replace(credentialParams, "$1***")
+        text.replace(userInfo, "$1***@")
+            .replace(streamCredentials, "$1***/***")
+            .replace(shortLiveCredentials, "$1***/***")
+            .replace(credentialParams, "$1***")
 
     private fun header(time: Date, threadName: String): String {
         val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(time)

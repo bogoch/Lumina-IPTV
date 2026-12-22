@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.data.net.stringLimited
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +25,8 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** A newer build published as a release in [BuildConfig.UPDATE_REPO]. */
@@ -32,7 +35,9 @@ data class AppUpdateInfo(
     val versionName: String,
     val notes: String,
     val apkUrl: String,
-    val apkSizeBytes: Long
+    val apkSizeBytes: Long,
+    /** SHA-256 of the APK as GitHub reports it (lowercase hex), or null when it doesn't. */
+    val apkSha256: String? = null
 )
 
 sealed interface AppUpdateState {
@@ -289,7 +294,7 @@ object AppUpdateManager {
         http.newCall(request).execute().use { response ->
             if (response.code == 404) return null
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val json = JSONObject(response.body?.string().orEmpty())
+            val json = JSONObject(response.body?.stringLimited().orEmpty())
             return parseRelease(json)
         }
     }
@@ -302,13 +307,16 @@ object AppUpdateManager {
         var apkUrl = ""
         var apkName = ""
         var apkSize = 0L
+        var apkSha256: String? = null
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name")
-            if (name.endsWith(".apk", ignoreCase = true)) {
-                apkUrl = asset.optString("browser_download_url")
+            val url = asset.optString("browser_download_url")
+            if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://", ignoreCase = true)) {
+                apkUrl = url
                 apkName = name
                 apkSize = asset.optLong("size", 0L)
+                apkSha256 = parseSha256Digest(asset.optString("digest"))
                 break
             }
         }
@@ -322,8 +330,27 @@ object AppUpdateManager {
             versionName = versionName,
             notes = json.optString("body").trim(),
             apkUrl = apkUrl,
-            apkSizeBytes = apkSize
+            apkSizeBytes = apkSize,
+            apkSha256 = apkSha256
         )
+    }
+
+    private val sha256Digest = Regex("""sha256:([0-9a-f]{64})""", RegexOption.IGNORE_CASE)
+
+    /** The hex of "sha256:..." in lowercase. Null when missing or in another form: then nothing is compared. */
+    internal fun parseSha256Digest(raw: String?): String? =
+        sha256Digest.matchEntire(raw.orEmpty().trim())?.groupValues?.get(1)?.lowercase(Locale.ROOT)
+
+    /** Whether [file] has the expected SHA-256. True when there is nothing to compare with. */
+    internal fun matchesSha256(file: File, expected: String?): Boolean {
+        if (expected == null) return true
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            var read: Int
+            while (input.read(buffer).also { read = it } >= 0) digest.update(buffer, 0, read)
+        }
+        return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) } == expected
     }
 
     private suspend fun downloadApk(context: Context, info: AppUpdateInfo): File = withContext(Dispatchers.IO) {
@@ -358,6 +385,10 @@ object AppUpdateManager {
                     }
                 }
             }
+        }
+        if (!matchesSha256(temp, info.apkSha256)) {
+            temp.delete()
+            throw UpdateException("הקובץ שהורד פגום. נסה שוב.")
         }
         verifyApk(context, temp, info)
         target.delete()
