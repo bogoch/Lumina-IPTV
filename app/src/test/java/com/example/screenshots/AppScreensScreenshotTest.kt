@@ -47,6 +47,7 @@ import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.forChannel
 import com.example.ui.player.LuminaPlayerScreen
 import com.example.ui.player.MultiViewPlayerScreen
+import com.example.ui.player.SleepTimerDialog
 import com.example.ui.screens.DetailOverlayScreen
 import com.example.ui.screens.FootballCenterDialog
 import com.example.ui.screens.HomeScreen
@@ -291,6 +292,12 @@ class AppScreensScreenshotTest {
         )
     }
 
+    @Composable private fun SleepTimer(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+        val stopAt = now + 55 * 60_000L
+        SleepTimerDialog(remainingSeconds = 55 * 60, onSelectMinutes = {}, onDismiss = {},
+            programmeStopAtMs = stopAt, chosenStopAtMs = stopAt)
+    }
+
     // ---------- TV (960x540dp) ----------
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun home_tv() = capture("home_tv") { Shell(true, LuminaTab.HOME) { Home() } }
@@ -358,6 +365,9 @@ class AppScreensScreenshotTest {
         }
     }
 
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun player_sleep_timer_tv() = capture("player_sleep_timer_tv") { SleepTimer(true) }
+
     // ---------- Phone portrait ----------
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun home_phone() = capture("home_phone") { Shell(false, LuminaTab.HOME) { Home() } }
@@ -379,6 +389,9 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
     fun player_phone_land() = capture("player_phone_land") { Player(false) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun player_sleep_timer_phone() = capture("player_sleep_timer_phone") { SleepTimer(false) }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun player_zap_phone() = capture("player_zap_phone") { Player(false, zapTo = channels[5]) }

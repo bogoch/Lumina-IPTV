@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -744,7 +746,12 @@ internal fun SmartQuickZapDrawer(
 internal fun SleepTimerDialog(
     remainingSeconds: Int?,
     onSelectMinutes: (Int?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** When "until the end of the programme" would stop; null hides it (no guide data). */
+    programmeStopAtMs: Long? = null,
+    /** The stop time chosen that way, while such a timer is running. */
+    chosenStopAtMs: Long? = null,
+    onSelectProgrammeEnd: (Long) -> Unit = {}
 ) {
     val options = listOf(null to "כבוי", 15 to "15 דקות", 30 to "30 דקות", 45 to "45 דקות", 60 to "60 דקות", 90 to "90 דקות")
     PlayerInlineDialog(onDismiss = onDismiss) {
@@ -755,6 +762,8 @@ internal fun SleepTimerDialog(
                 .clip(RoundedCornerShape(20.dp))
                 .background(ObsidianSurface)
                 .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(20.dp))
+                // Taller than a phone held sideways.
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -791,7 +800,7 @@ internal fun SleepTimerDialog(
                 val isSelected = if (minutes == null) {
                     remainingSeconds == null
                 } else {
-                    remainingSeconds != null && ((remainingSeconds + 59) / 60) == minutes
+                    chosenStopAtMs == null && remainingSeconds != null && ((remainingSeconds + 59) / 60) == minutes
                 }
                 TrackOptionRow(
                     label = label,
@@ -801,6 +810,17 @@ internal fun SleepTimerDialog(
                         onDismiss()
                     }
                 )
+                // Right after "off": close to the first focus on the remote.
+                if (minutes == null && programmeStopAtMs != null) {
+                    TrackOptionRow(
+                        label = "עד סוף התוכנית · הנגן ייסגר ב־${Bidi.ltr(formatTimeHm(programmeStopAtMs))}",
+                        selected = remainingSeconds != null && chosenStopAtMs == programmeStopAtMs,
+                        onClick = {
+                            onSelectProgrammeEnd(programmeStopAtMs)
+                            onDismiss()
+                        }
+                    )
+                }
             }
         }
     }

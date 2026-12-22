@@ -354,6 +354,8 @@ fun LuminaPlayerScreen(
     var gestureHud by remember { mutableStateOf<GestureHudState>(GestureHudState.None) }
     var gestureTick by remember { mutableLongStateOf(0L) }
     var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
+    // Set when the timer was chosen as "until the end of the programme".
+    var sleepProgrammeStopAtMs by remember { mutableStateOf<Long?>(null) }
     var nextEpisodeDismissed by remember(request.streamUrl) { mutableStateOf(false) }
     var nextEpisodeCountdown by remember(request.streamUrl) { mutableIntStateOf(10) }
 
@@ -2602,7 +2604,16 @@ fun LuminaPlayerScreen(
             SleepTimerDialog(
                 remainingSeconds = sleepTimerRemainingSec,
                 onSelectMinutes = { mins ->
+                    sleepProgrammeStopAtMs = null
                     sleepTimerRemainingSec = mins?.let { it * 60 }
+                },
+                programmeStopAtMs = if (isTrueLive) {
+                    remember(nowNext.current) { SleepAtProgrammeEnd.stopAtMs(nowNext.current, System.currentTimeMillis()) }
+                } else null,
+                chosenStopAtMs = sleepProgrammeStopAtMs,
+                onSelectProgrammeEnd = { stopAt ->
+                    sleepProgrammeStopAtMs = stopAt
+                    sleepTimerRemainingSec = SleepAtProgrammeEnd.secondsUntil(stopAt, System.currentTimeMillis())
                 },
                 onDismiss = { showSleepTimerDialog = false }
             )
