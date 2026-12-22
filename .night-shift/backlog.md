@@ -24,7 +24,13 @@ Sources: 7 lenses. User-test lens skipped: the app can't run here (no emulator/K
 - B20 [4·S·med] Channel drawer filters 14k on Main (PlayerOverlays 356)
 - B21 [5·S·low] Frozen live stream has no watchdog; behind-live-window goes through slow retry
 - B22 [2·S·low] Watch history matched without playlistId; short-guide cache not cleared on provider switch
-- S* security: pending
+- S1 [4·S·low] Guide parser hardening (limits, no DTD processing)
+- S2 [4·S·low] Less in system logs
+- S3 [3·S·low] Fuller redaction in crash reports
+- S4 [3·S·low] Update download: check hash and HTTPS
+- S5 [2·S·low] Size cap on network responses; OkHttp version in the catalog matches what ships
+- S6 [3·S·med] Sign-out leaves local data behind
+(Security details and items that need the owner are kept out of this public file.)
 
 ## Design
 - D1 progress bars gap+dot · D2 heart on unwatched/watch-later chips · D3 spinner over pause button · D4 white on sapphire in VOD play buttons · D5 phone football cuts names · D6 crest initials unreadable · D7 phone "next" fragment · D8 home football card run-on · D9 TV live grid tall cards (behaviour change: needs care) · D10 phone hero empty for live · D11 thousands separators, English "Active" status
