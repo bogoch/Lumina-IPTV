@@ -119,7 +119,7 @@ class QuickZapDrawerTest {
     @Test
     fun opensOnTheRememberedFilterAndSearches() {
         open(isTv = false, remembered = "ALL", active = "1500")
-        waitForText("זפזופ מהיר (2000)")
+        waitForText("זפזופ מהיר (2,000)")
         composeRule.onNodeWithTag("quick_zap_search_input").performTextInput("1999")
         waitForText("זפזופ מהיר (1)")
         composeRule.onNodeWithTag("quick_zap_search_input").performTextInput("99")
