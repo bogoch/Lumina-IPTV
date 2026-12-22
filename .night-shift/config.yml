@@ -20,3 +20,6 @@ never_touch:
   - "firestore.rules (cannot be deployed anyway) and Firebase project / database name"
   - "LuminaTV.apk asset name in releases"
   - "PIN / parental lock, night audio boost (owner said no)"
+# Owner's request 07:07: run night-shift until the usage limit; after it resets, continue with night-shift-lite, same settings
+# (end 14:00 still stands). Report total tokens and tasks per mode.
+after_usage_limit: night-shift-lite

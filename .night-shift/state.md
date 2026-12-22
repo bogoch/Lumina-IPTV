@@ -17,3 +17,4 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - D5+D6+D8+D10 · sonnet · review: 3 small fixes · build 146k, review 153k
 - D1+D2+D4+D7+D11 · sonnet · ready · build 171k, review 224k (same reviewer, cumulative)
 - B9-B14 · opus · building
+- 07:07 owner: on resume after a usage limit, load anthropic-skills:night-shift-lite and continue with the same settings; count tokens+tasks per mode (night-shift / night-shift-lite) for the report. Mode now: night-shift
