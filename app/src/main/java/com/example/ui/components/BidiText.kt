@@ -38,6 +38,9 @@ fun formatRating(raw: String?): String? {
     return String.format(Locale.US, "%.1f", v).removeSuffix(".0")
 }
 
+/** "14,000": a count on its own, with a thousands separator. */
+fun formatCount(n: Int): String = NumberFormat.getIntegerInstance(Locale.US).format(n)
+
 /** "ערוץ אחד" / "14,000 ערוצים": Hebrew count with the singular form and a thousands separator. */
 fun heCount(n: Int, one: String, many: String): String =
-    if (n == 1) one else "${NumberFormat.getIntegerInstance(Locale.US).format(n)} $many"
+    if (n == 1) one else "${formatCount(n)} $many"
