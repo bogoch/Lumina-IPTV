@@ -50,3 +50,22 @@ Sources: 7 lenses. User-test lens skipped: the app can't run here (no emulator/K
 
 ## Moonshot
 - M1 "הפסקה": zap away during ads/half-time and get brought back
+
+## Second discovery (07:45)
+- N1 [5·M·med] TV: details open while the remote still moves on the hidden screen behind
+- N2 [5·S·low] Series page always offers season 1 episode 1 instead of continuing
+- N3 [4·S·low] Category, view, sort and filters are lost on every tab change
+- N4 [4·S·low] TV: football hub, channel picker and small dialogs open with nothing focused; matchday opens on the followed team
+- N5 [3·S·low] The hold-OK hint is hidden on channels with a guide
+- N6 [2·S·low] Zap banner without a guide shows an empty half
+- N7 [3·S·low] Remember the channel chosen per league
+- N8 [3·M·med] "My teams": next match a few days ahead
+- P1 [4·S·low] Goal alert can't be reached with the TV remote
+- P2 [4·M·med] Guide freezes "now" at the moment it was opened
+- P3 [3·M·med] New provider saved and activated before its password is checked
+- P4 [3·S·low] Expired subscription / empty list reported as success
+- P5 [3·S·med] "Send to TV" leaves the phone playing
+- P6 [3·S·low] Loops over all channels on Main: split-screen picker, guide live filter
+- P7 [3·S·low] Movie/series search empty when the first matches are hidden
+- P8 [3·S·low] Pressing save twice creates two providers
+- P9 [2·S·low] Back from split screen should return to the channel

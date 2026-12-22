@@ -1,10 +1,10 @@
 # State 2026-12-22
-## עכשיו (07:24)
-רץ: תכונות נגן, הסתרת ערוץ, ווידג'ט
+## עכשיו (07:36)
+רץ: ניווט בטלוויזיה ובאגים יומיומיים
 נכנסו: 36 · נכשלו: 0 · מחכים לך: 1
 אחרון שנכנס: כדורגל, נגן ועיצוב (PR 42)
 בריאות: טסטים pass · build pass
-הבא בתור: תכונות נגן, הסתרת ערוץ, רעיון נועז
+הבא בתור: תכונות נגן (PR 44), הסתרת ערוץ, ווידג'ט
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -23,3 +23,11 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - 07:30 PR 42 merged (B9-B14, B18-B20, F2, D1-D8, D10, D11). Main build running. TV playback (B21, U1) opened as draft PR, not verified (needs real TV and phone) · re-review 257k
 - F1+F3+F4+F5+F6 · opus · in fix round · build 286k, review 206k
 - F7+S6+B22 · opus · building (wt-b) · D9+F8 · sonnet · building (wt-c)
+- 07:34 PR 42 main build success, release v4.1.135-b235. PR 43 draft (not verified: TV playback). PR 44 player features: re-review ship, waiting for CI (build 310k, review 223k)
+- D9+F8 · sonnet · in review · build 222k
+- second discovery: design · sonnet · 6 findings, 3 ideas
+- N1-N6 · opus · building (wt-e, 12-navigation)
+- second discovery: bugs · sonnet · 9 findings
+- F7+S6+B22 · opus · in review (branch 10-channels) · build 208k. Sign-out cleanup not done: no safe way without risking unsynced data
+- D9 · sonnet · review ship, lands with batch 13. F8 widget · sonnet→opus · logic fixes · build 222k, review 188k
+- P1-P9 · opus · building (wt-a, 13-everyday) · discovery: design 189k, bugs 286k
