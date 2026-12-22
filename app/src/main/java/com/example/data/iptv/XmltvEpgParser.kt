@@ -80,9 +80,10 @@ class XmltvEpgParser(
             .header("Accept", "application/xml, text/xml, application/gzip, */*")
             .get()
             .build()
+        // Only the host goes to the log: a provider's guide link holds the user name and password.
         okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                Log.w(TAG, "EPG HTTP ${response.code} for $normalized")
+                Log.w(TAG, "EPG HTTP ${response.code} for ${request.url.host}")
                 throw IOException("לא ניתן לטעון מדריך שידורים (קוד ${response.code}).")
             }
             val rawStream = response.body?.byteStream() ?: return@withContext emptyList()
@@ -96,7 +97,7 @@ class XmltvEpgParser(
             val isGzip = (b1 == 0x1F && b2 == 0x8B)
             val stream: InputStream = if (isGzip) GZIPInputStream(buffered) else buffered
             val parsed = stream.use { parseStream(playlistId, it, channels, assumeIsraeliFeed) { ensureActive() } }
-            Log.d(TAG, "Parsed ${parsed.size} EPG rows from $normalized (assumeIl=$assumeIsraeliFeed, gzip=$isGzip)")
+            Log.d(TAG, "Parsed ${parsed.size} EPG rows from ${request.url.host} (assumeIl=$assumeIsraeliFeed, gzip=$isGzip)")
             parsed
         }
     }
