@@ -591,6 +591,14 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /** The provider is still there after all (the account refused to delete it). */
+    suspend fun unmarkProviderDeleted(playlistId: String) {
+        context.luminaDataStore.edit { prefs ->
+            prefs[keyDeletedProviders] = (prefs[keyDeletedProviders] ?: emptySet()) - playlistId
+            prefs[keyUnfinishedCleanups] = (prefs[keyUnfinishedCleanups] ?: emptySet()) - playlistId
+        }
+    }
+
     private val keyDeletedProviders = stringSetPreferencesKey("deleted_providers")
     private val keyUnfinishedCleanups = stringSetPreferencesKey("unfinished_provider_cleanups")
 

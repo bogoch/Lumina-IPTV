@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.cloud.CloudSyncRepository
@@ -18,6 +19,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -49,6 +51,7 @@ class DeleteProviderKeepsCloudTest {
     private lateinit var room: LuminaDatabase
     private val prefs = PreferencesRepository(context)
     private val scheduled = CopyOnWriteArrayList<String>()
+    private val viewModels = mutableListOf<LuminaViewModel>()
     private val cancelled = CopyOnWriteArrayList<String>()
 
     @Before
@@ -62,6 +65,12 @@ class DeleteProviderKeepsCloudTest {
 
     @After
     fun tearDown() {
+        // Work left behind would keep the app-wide sync lock from the next test.
+        viewModels.forEach { it.viewModelScope.cancel() }
+        repeat(10) {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
         firestore.terminate()
         app.delete()
         room.close()
@@ -83,6 +92,69 @@ class DeleteProviderKeepsCloudTest {
         return task.result.documents.map { it.id }.toSet()
     }
 
+    private fun viewModel(signedIn: String? = "u"): LuminaViewModel {
+        val http = OkHttpClient.Builder().addInterceptor { throw IOException("offline") }.build()
+        val alarms = object : AutoReminders.Alarms {
+            override fun canNotify() = true
+            override fun schedule(candidate: AutoReminders.Candidate): Boolean = scheduled.add(candidate.key)
+            override fun cancel(key: String) { cancelled += key }
+        }
+        val vm = LuminaViewModel("u", CloudSyncRepository(firestore) { signedIn }, IptvCatalogRepository(context, room.iptvDao(), XtreamClient(http)), prefs, alarms)
+        viewModels += vm
+        return vm
+    }
+
+    /** Provider [id] with one cached channel; in the account's list only when [listed]. */
+    private fun provider(id: String, listed: Boolean) {
+        if (listed) firestore.document("users/u/playlists/$id").set(PlaylistProfile(id = id, name = id, type = PlaylistType.M3U_LOCAL.name, active = true))
+        runBlocking { room.iptvDao().insertChannels(listOf(CachedChannelEntity("$id-1", id, "1", 1, "ch", "c", "", "http://h/1", ""))) }
+    }
+
+    private fun channelsOf(id: String) = runBlocking { room.iptvDao().countChannels(id) }
+    private fun unfinished() = runBlocking { prefs.unfinishedProviderCleanups() }
+    private fun deleted() = runBlocking { prefs.deletedProviders() }
+
+    @Test
+    fun atStartOnlyAProviderThatIsReallyGoneIsCleaned() {
+        provider("back", listed = true)
+        provider("left", listed = false)
+        runBlocking { prefs.markProviderDeleted("back"); prefs.markProviderDeleted("left") }
+        viewModel()
+        waitFor("both marks are settled") { unfinished().none { it == "back" || it == "left" } }
+
+        assertEquals("still in the account", 1, channelsOf("back"))
+        assertFalse("back" in deleted())
+        assertEquals(0, channelsOf("left"))
+        assertTrue("left" in deleted())
+    }
+
+    @Test
+    fun aRefusedDeletionRemovesNothingHere() {
+        provider("refused", listed = true)
+        val vm = viewModel(signedIn = null) // every write is refused
+        waitFor("the list") { vm.playlists.value.any { it.id == "refused" } }
+        vm.deleteProvider(vm.playlists.value.first { it.id == "refused" })
+        waitFor("the refusal is shown") { vm.cloudError.value != null }
+
+        assertEquals(1, channelsOf("refused"))
+        assertEquals(setOf("refused"), idsIn("playlists"))
+        assertFalse("refused" in deleted())
+        assertFalse("refused" in unfinished())
+    }
+
+    @Test
+    fun theDeletionIsNotedBeforeTheAccountAnswers() {
+        provider("closing", listed = true)
+        val vm = viewModel()
+        waitFor("the list") { vm.playlists.value.any { it.id == "closing" } }
+        vm.deleteProvider(vm.playlists.value.first { it.id == "closing" })
+        // Offline there is no answer: the mark must be there while the channels still are.
+        waitFor("the mark") { "closing" in unfinished() }
+        assertEquals(1, channelsOf("closing"))
+        waitFor("the clean-up ends") { "closing" !in unfinished() }
+        assertEquals(0, channelsOf("closing"))
+    }
+
     @Test
     fun theAccountKeepsEverythingButTheProvider() {
         val user = firestore.document("users/u")
@@ -93,13 +165,7 @@ class DeleteProviderKeepsCloudTest {
         user.collection("watchHistory").document("w1").set(mapOf("id" to "w1", "playlistId" to "gone", "itemKey" to "1", "contentType" to "LIVE", "title" to "ch"))
         runBlocking { room.iptvDao().insertChannels(listOf(CachedChannelEntity("u1", "gone", "1", 1, "ch", "c", "", "http://h/1", ""))) }
 
-        val http = OkHttpClient.Builder().addInterceptor { throw IOException("offline") }.build()
-        val alarms = object : AutoReminders.Alarms {
-            override fun canNotify() = true
-            override fun schedule(candidate: AutoReminders.Candidate): Boolean = scheduled.add(candidate.key)
-            override fun cancel(key: String) { cancelled += key }
-        }
-        val vm = LuminaViewModel("u", CloudSyncRepository(firestore) { "u" }, IptvCatalogRepository(context, room.iptvDao(), XtreamClient(http)), prefs, alarms)
+        val vm = viewModel()
         waitFor("the shared reminder is set here") { key in scheduled && runBlocking { key in prefs.scheduledReminderKeys.first() } }
         scheduled.clear()
 
