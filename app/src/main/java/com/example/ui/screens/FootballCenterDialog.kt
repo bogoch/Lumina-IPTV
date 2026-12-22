@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import com.example.ui.components.phoneTouchTarget
+import com.example.ui.components.formatCount
 import com.example.ui.components.heCount
 import com.example.ui.components.Bidi
 import androidx.compose.foundation.BorderStroke
@@ -288,7 +289,7 @@ fun FootballCenterDialog(
                             }
                             item {
                                 LuminaFilterPill(
-                                    label = "ערוצי ספורט (${sportsHub.sportsChannels.size})",
+                                    label = "ערוצי ספורט (${formatCount(sportsHub.sportsChannels.size)})",
                                     selected = selectedTab == 3,
                                     onClick = { selectedTab = 3 },
                                     testTag = "football_tab_channels"
