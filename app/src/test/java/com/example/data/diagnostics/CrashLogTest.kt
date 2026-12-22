@@ -42,6 +42,58 @@ class CrashLogTest {
     }
 
     @Test
+    fun `short live links hide the credentials`() {
+        for (tail in listOf("1234", "1234.ts", "1234.m3u8?x=1")) {
+            val clean = CrashLog.redact("open http://host.test:8080/myuser/secret123/$tail failed")
+            assertEquals("open http://host.test:8080/***/***/$tail failed", clean)
+        }
+        assertEquals("http://host.test/iptv/***/***/9.", CrashLog.redact("http://host.test/iptv/myuser/secret123/9."))
+        assertEquals("(http://host.test/***/***/9)", CrashLog.redact("(http://host.test/myuser/secret123/9)"))
+    }
+
+    @Test
+    fun `credentials in front of the host are hidden`() {
+        assertEquals("GET http://***@host.test/a.xml", CrashLog.redact("GET http://myuser:secret123@host.test/a.xml"))
+        assertEquals("proxy ***@host.test:80", CrashLog.redact("proxy myuser:secret123@host.test:80"))
+    }
+
+    @Test
+    fun `token-like parameters are hidden`() {
+        val names = listOf("token", "play_token", "access_token", "api_key", "apikey", "auth", "key", "sig", "signature", "user", "pass", "PASSWORD")
+        for (name in names) {
+            assertEquals("http://h.test/x?$name=***&id=5", CrashLog.redact("http://h.test/x?$name=abc123&id=5"))
+        }
+    }
+
+    @Test
+    fun `ordinary report text is left alone`() {
+        val text = "java.io.IOException: HTTP 503 at https://api.github.com/repos/a/b/releases/latest\n" +
+            "  at com.example.Foo\$bar\$1.invoke(Foo.kt:10)\n  | group=\"main\" prio=5 tid=1 obj=0x7 self=0x8\n" +
+            "  - locked <0x01> (a java.lang.Object)\nkotlinx.coroutines.Job@1a2b: lost"
+        assertEquals(text, CrashLog.redact(text))
+    }
+
+    @Test
+    fun `a link cut by the message limit does not leak`() {
+        val pad = "x".repeat(380)
+        val report = CrashLog.buildReport("t", "main", RuntimeException("$pad http://h.test/live/myuser/secret123/5.ts"))
+        assertFalse(report.contains("myuser"))
+    }
+
+    @Test
+    fun `reported errors keep the stack but not the credentials`() {
+        val link = "http://host.test/myuser/secret123/1234"
+        val error = IllegalStateException("outer $link", java.io.IOException("inner $link"))
+        val safe = CrashLog.redacted(error)
+        val all = java.io.StringWriter().also { safe.printStackTrace(java.io.PrintWriter(it)) }.toString()
+        assertFalse(all.contains("myuser") || all.contains("secret123"))
+        assertTrue(safe.message!!.startsWith("java.lang.IllegalStateException: outer http://host.test/***"))
+        assertTrue(safe.cause!!.message!!.startsWith("java.io.IOException: inner"))
+        assertEquals(error.stackTrace.toList(), safe.stackTrace.toList())
+        assertEquals(error.cause!!.stackTrace.toList(), safe.cause!!.stackTrace.toList())
+    }
+
+    @Test
     fun `ANR trace is cut to the main thread block`() {
         val trace = "----- pid 1 -----\n\n\"Signal Catcher\" daemon\n  at a\n\n" +
             "\"main\" prio=5 tid=1 Blocked\n  at com.example.Foo.bar(Foo.kt:10)\n  at x\n\n\"other\"\n  at y\n"
