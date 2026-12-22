@@ -10,6 +10,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.BufferedSource
 import org.json.JSONObject
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -92,6 +93,7 @@ class XtreamClient(
             return "$base/timeshift/${username.trim()}/${password.trim()}/$safeDuration/$startFormatted/$streamId.ts"
         }
 
+        private const val NO_ITEMS_MAX_BYTES = 64L
         private val CATEGORY_KEYS = setOf("category_id", "category_name")
         private val LIVE_KEYS = setOf(
             "stream_id", "name", "category_id", "stream_icon", "epg_channel_id",
@@ -193,6 +195,8 @@ class XtreamClient(
         action: String,
         idKey: String,
         wantedKeys: Set<String>,
+        /** Accept `{}` and `null`, which some panels send for a list with nothing in it. */
+        allowNoItems: Boolean = false,
         onItem: (fields: Map<String, String>, index: Int) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -204,6 +208,7 @@ class XtreamClient(
                 throw IOException("השרת החזיר שגיאה (${response.code}). בדוק את פרטי ההתחברות.")
             }
             val body = response.body ?: throw IOException("תגובה ריקה משרת ה-IPTV.")
+            if (allowNoItems && isNoItems(body.source())) return@withContext
             var validItems = 0
             val isArray = XtreamJsonStream.readObjects(body.source(), wantedKeys) { fields, index ->
                 if (!fields[idKey].isNullOrBlank()) validItems++
@@ -216,27 +221,31 @@ class XtreamClient(
         }
     }
 
+    private fun isNoItems(source: BufferedSource): Boolean {
+        if (source.request(NO_ITEMS_MAX_BYTES + 1)) return false
+        val text = source.buffer.snapshot().utf8().filterNot { it.isWhitespace() }
+        return text == "{}" || text == "null"
+    }
+
+    /**
+     * Category names by id. Throws when the list can't be loaded, so the whole section fails and the
+     * cached one stays, instead of being saved again with every item under the default category.
+     */
     private suspend fun fetchCategoryMap(
         serverUrl: String,
         username: String,
         password: String,
         action: String
     ): Map<String, String> {
-        return try {
-            val map = HashMap<String, String>()
-            streamList(serverUrl, username, password, action, "category_id", CATEGORY_KEYS) { obj, _ ->
-                val id = obj["category_id"].orEmpty()
-                val name = obj["category_name"].orEmpty().trim()
-                if (id.isNotBlank() && name.isNotBlank()) {
-                    map[id] = name
-                }
+        val map = HashMap<String, String>()
+        streamList(serverUrl, username, password, action, "category_id", CATEGORY_KEYS, allowNoItems = true) { obj, _ ->
+            val id = obj["category_id"].orEmpty()
+            val name = obj["category_name"].orEmpty().trim()
+            if (id.isNotBlank() && name.isNotBlank()) {
+                map[id] = name
             }
-            map
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyMap()
         }
+        return map
     }
 
     suspend fun fetchLiveChannels(
