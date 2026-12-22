@@ -85,6 +85,36 @@ class GoalAlertsTest {
     }
 
     @Test
+    fun `a goal found off screen waits for the return, and only while it is recent`() {
+        val prev = mapOf("1" to GoalAlerts.Reading(0, 0, t0))
+        val scored = listOf(fx(home = "1"))
+        fun check(readings: Map<String, GoalAlerts.Reading>, at: Long, onScreen: Boolean) =
+            GoalAlerts.check(scored, readings, { at }, at, alertsOn = true, onScreen = onScreen)
+
+        val away = check(prev, t0 + 20_000L, onScreen = false)
+        assertNull(away.goal)
+        assertEquals(prev, away.readings)
+        assertNotNull(check(away.readings, t0 + 60_000L, onScreen = true).goal)
+
+        val late = check(away.readings, t0 + GoalAlerts.MAX_UNCERTAIN_MS + 1, onScreen = true)
+        assertNull(late.goal)
+        assertEquals(1, late.readings["1"]?.home)
+    }
+
+    @Test
+    fun `a goal on screen is alerted once, and with alerts off only recorded`() {
+        val prev = mapOf("1" to GoalAlerts.Reading(0, 0, t0))
+        val scored = listOf(fx(home = "1"))
+        val at = t0 + 20_000L
+        val first = GoalAlerts.check(scored, prev, { at }, at, alertsOn = true, onScreen = true)
+        assertNotNull(first.goal)
+        assertNull(GoalAlerts.check(scored, first.readings, { at }, at, alertsOn = true, onScreen = true).goal)
+        val off = GoalAlerts.check(scored, prev, { at }, at, alertsOn = false, onScreen = true)
+        assertNull(off.goal)
+        assertEquals(first.readings, off.readings)
+    }
+
+    @Test
     fun `replay only from the recent archive`() {
         assertTrue(GoalAlerts.canReplay(t0 - 120_000L, t0))
         assertFalse(GoalAlerts.canReplay(0L, t0))

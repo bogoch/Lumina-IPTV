@@ -19,3 +19,9 @@ internal class MultiViewReturn {
     /** The playback to return to, once. */
     fun take(): PlaybackRequest? = request.also { request = null }
 }
+
+/** The live channel on screen, for the first half of the split screen; null for a film or the archive. */
+internal fun PlaybackRequest?.liveChannel(
+    find: (String) -> com.example.data.local.CachedChannelEntity?
+): com.example.data.local.CachedChannelEntity? =
+    this?.takeIf { it.contentType == com.example.data.cloud.MediaContentType.LIVE && !it.isCatchup }?.let { find(it.itemKey) }

@@ -2,6 +2,10 @@ package com.example.viewmodel
 
 import com.example.data.football.FootballFixture
 import com.example.data.football.MatchStatusState
+import com.example.data.iptv.AutoReminders
+import com.example.data.local.ScheduledReminderRecord
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -77,5 +81,25 @@ class FootballDaysTest {
         val days = FootballDays()
         days.publish(0, today)
         assertEquals(today, days.shown.value)
+    }
+
+    @Test
+    fun aMatchOfTheDaysAheadShowsAReminderSetFromAnotherSource() = runBlocking {
+        val kickoff = 1_800_000_000_000L
+        fun source(id: String, home: String, start: Long) = match(id).copy(
+            leagueSlug = "isr.1", leagueNameHe = "ליגת העל", homeTeam = home, awayTeam = "Beitar Jerusalem",
+            statusState = MatchStatusState.PRE, kickoffMs = start
+        )
+        val reminded = source("tsdb_1", "Hapoel Be'er Sheva", kickoff)
+        val listed = source("hl_9", "Hapoel Beer Sheva", kickoff + 5 * 60_000L)
+        val record = AutoReminders.fixtureCandidates(listOf(reminded), setOf("Beitar Jerusalem"), kickoff - 3_600_000L).single()
+            .let { ScheduledReminderRecord(it.key, it.streamId, it.channelName, it.title, it.startMs) }
+        val days = FootballDays()
+        days.publish(0, today)
+        days.publishUpcoming(listOf(listed))
+
+        val keys = AutoReminders.keysWithMatchAliases(setOf(record.key), listOf(record), days.withBell.first())
+        assertEquals(setOf(record.key, "fix_hl_9::${listed.kickoffMs}"), keys)
+        assertEquals("the broadcaster lookup does not get them", today, days.listed.first())
     }
 }

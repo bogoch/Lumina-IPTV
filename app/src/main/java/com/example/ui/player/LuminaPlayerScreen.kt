@@ -254,7 +254,8 @@ fun LuminaPlayerScreen(
     onToggleProgramReminder: (CachedEpgEntity) -> Unit = {},
     onStartOverCurrentProgram: () -> Unit = {},
     /** Phone: hand what is playing to the TV, at the current position. */
-    onSendToTv: (Long) -> Unit = {},
+    /** The position, and whether a Chromecast is playing this now. */
+    onSendToTv: (Long, Boolean) -> Unit = { _, _ -> },
     /** Live paused for a while on an archive channel: continue from the pause point (catch-up). */
     onResumeLiveFromPause: (Long) -> Unit = {},
     /** In catch-up / paused live: jump back to the live broadcast. */
@@ -617,8 +618,7 @@ fun LuminaPlayerScreen(
                 playRequested = playWhenReady
                 if (playWhenReady && cast.isActive) {
                     // Play here takes the stream back from the Chromecast.
-                    cast.isActive = false
-                    com.example.data.cast.Chromecast.stop()
+                    cast.takeBack()
                     exoPlayer.resumeAfterCast(latestIsTrueLive, cast.positionMs)
                     return
                 }
@@ -749,7 +749,8 @@ fun LuminaPlayerScreen(
 
     // Load media whenever streamUrl or exoPlayer changes (including fast channel zapping & Next Episode!)
     LaunchedEffect(exoPlayer, request.streamUrl) {
-        cast.isActive = false
+        // Another item opens here while casting: the Chromecast must not hold the connection.
+        cast.takeBack()
         errorText = null
         isReconnecting = false
         reconnectAttempts = 0
@@ -838,6 +839,7 @@ fun LuminaPlayerScreen(
                     currentDurationMs()
                 )
                 latestOnClose()
+                cast.stopWithPlayer()
                 break
             } else {
                 sleepTimerRemainingSec = rem - 1
@@ -1834,7 +1836,7 @@ fun LuminaPlayerScreen(
                 )
                 if (isTv) {
                     Text(
-                        text = "OK = נסה שוב  ·  למעלה / למטה = ערוץ אחר",
+                        text = "לחיצה על OK = נסה שוב  ·  למעלה / למטה = ערוץ אחר",
                         style = MaterialTheme.typography.labelMedium,
                         color = CinemaGold,
                         textAlign = TextAlign.Center
@@ -2425,7 +2427,7 @@ fun LuminaPlayerScreen(
                                         )
                                         if (canHintHoldOk && showHoldOkHint) {
                                             Text(
-                                                text = "לחיצה ארוכה על אישור: לערוץ הקודם",
+                                                text = "לחיצה ארוכה על OK: לערוץ הקודם",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = SlateMutedText,
                                                 maxLines = 1,
@@ -2435,7 +2437,7 @@ fun LuminaPlayerScreen(
                                     }
                                 } else if (isTv) {
                                     Text(
-                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • לחיצה ארוכה על אישור לערוץ הקודם • אישור כאן ללוח שידורים מלא",
+                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • לחיצה ארוכה על OK לערוץ הקודם • לחיצה על OK כאן ללוח שידורים מלא",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateMutedText
                                     )
@@ -2704,7 +2706,7 @@ fun LuminaPlayerScreen(
                 onToggleAudioOnlyMode = { isAudioOnlyMode = !isAudioOnlyMode },
                 onCycleAspectRatio = { onChangeAspectRatio(aspectRatioMode.next()) },
                 onStartOver = onStartOverCurrentProgram,
-                onSendToTv = { onSendToTv(cast.currentPositionMs()) },
+                onSendToTv = { onSendToTv(cast.currentPositionMs(), cast.isActive) },
                 onCast = if (castAvailable) ({
                     if (com.example.data.cast.CastLinks.isCastable(request.streamUrl)) showCastPicker = true
                     else android.widget.Toast.makeText(

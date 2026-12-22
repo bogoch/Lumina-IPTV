@@ -1,7 +1,6 @@
 package com.example.ui.player
 
 import com.example.data.cloud.MediaContentType
-import com.example.data.iptv.IsraeliChannelDictionary
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.sortChannelsByFavoriteOrder
 import com.example.viewmodel.favoriteCompositeKey
@@ -70,7 +69,7 @@ internal data class QuickZapList(
                 QuickZapFilter.FAVORITES -> favorites
                 QuickZapFilter.ALL -> all
             }
-            val shown = search(base, query.trim())
+            val shown = filterChannelsForPicker(base, query)
             return QuickZapList(
                 filter = filter,
                 base = base,
@@ -78,16 +77,6 @@ internal data class QuickZapList(
                 currentIndex = shown.indexOfFirst { it.streamId == activeChannelId },
                 favoriteCount = favorites.size
             )
-        }
-
-        private fun search(channels: List<CachedChannelEntity>, query: String): List<CachedChannelEntity> {
-            if (query.isEmpty()) return channels
-            val expanded = IsraeliChannelDictionary.expandSearchTerms(query)
-            if (expanded.isEmpty()) {
-                val lower = query.lowercase()
-                return channels.filter { it.name.lowercase().contains(lower) || it.categoryName.lowercase().contains(lower) }
-            }
-            return channels.filter { IsraeliChannelDictionary.matchesSearch(it.name, it.name, it.categoryName, expanded) }
         }
     }
 }

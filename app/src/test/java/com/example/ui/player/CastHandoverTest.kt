@@ -25,7 +25,8 @@ class CastHandoverTest {
         prepare()
         seekTo(600_000L)
     }
-    private val cast = CastHandover(player)
+    private var remoteStops = 0
+    private val cast = CastHandover(player) { remoteStops++ }
 
     @After
     fun release() = player.release()
@@ -69,5 +70,28 @@ class CastHandoverTest {
         cast.sync({ 1_001_000L }, { sent += it })
         assertEquals(1_001_000L, cast.currentPositionMs())
         assertEquals(listOf(1_000_000L), sent)
+    }
+
+    @Test
+    fun takingBackStopsTheChromecastOnce_andOnlyWhenCasting() {
+        cast.takeBack()
+        cast.stopWithPlayer()
+        assertEquals("another cast is left alone", 0, remoteStops)
+        cast.start()
+        cast.takeBack()
+        cast.takeBack()
+        assertEquals(1, remoteStops)
+        assertFalse(cast.isActive)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun closingWhileCastingKeepsTheChromecastPositionForTheSave() {
+        cast.start()
+        cast.positionMs = 3_600_000L
+        cast.stopWithPlayer()
+        assertEquals(1, remoteStops)
+        assertEquals(3_600_000L, cast.currentPositionMs())
+        assertFalse(player.playWhenReady)
     }
 }

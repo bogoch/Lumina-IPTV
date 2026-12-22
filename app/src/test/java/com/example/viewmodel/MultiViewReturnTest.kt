@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import com.example.data.cloud.MediaContentType
+import com.example.data.local.CachedChannelEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -36,5 +37,16 @@ class MultiViewReturnTest {
         back.onOpen(live.copy(itemKey = "catchup_1_5", isCatchup = true))
         back.onPosition(live.copy(itemKey = "catchup_1_5", isCatchup = true), 70_000L)
         assertEquals(70_000L, back.take()?.startPositionMs)
+    }
+
+    @Test
+    fun onlyALiveChannelTakesTheFirstHalf() {
+        val channel = CachedChannelEntity("u", "p", "1", 1, "ערוץ", "", "", "", "")
+        val find = { id: String -> channel.takeIf { it.streamId == id } }
+        assertSame(channel, live.liveChannel(find))
+        // A film can have the same number as a channel.
+        assertNull(film.copy(itemKey = "1").liveChannel(find))
+        assertNull(live.copy(isCatchup = true).liveChannel(find))
+        assertNull((null as PlaybackRequest?).liveChannel(find))
     }
 }

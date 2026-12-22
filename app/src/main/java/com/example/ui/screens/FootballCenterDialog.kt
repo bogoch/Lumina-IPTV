@@ -167,7 +167,8 @@ fun FootballCenterDialog(
     var upcomingLoaded by remember { mutableStateOf<UpcomingDays?>(null) }
     val lookAhead = selectedTab == FootballHubOpening.TAB_MY_TEAMS && followedTeams.isNotEmpty() &&
         myTeamFixtures.isEmpty() && !(fixturesLoading && fixtures.isEmpty())
-    LaunchedEffect(lookAhead, followedLeagues) {
+    var upcomingRetry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(lookAhead, followedLeagues, upcomingRetry) {
         if (lookAhead) upcomingLoaded = loadUpcoming()
     }
     val upcoming = remember(upcomingLoaded, followedTeams) {
@@ -204,6 +205,15 @@ fun FootballCenterDialog(
     fun selectDay(day: Int) {
         initialFocus.userMoved = true
         onSelectDayOffset(day)
+    }
+    fun refresh() {
+        onRefreshFixtures()
+        val last = upcomingLoaded
+        if (last?.failed == true) {
+            // Shows "searching" again; matches that did load stay on screen meanwhile.
+            if (upcoming.isNullOrEmpty()) upcomingLoaded = null
+            upcomingRetry++
+        }
     }
     fun tabFocus(tab: Int): Modifier =
         if (focusFixtureId == null && tab == selectedTab) Modifier.focusRequester(initialFocus.requester) else Modifier
@@ -285,7 +295,7 @@ fun FootballCenterDialog(
                                     .phoneTouchTarget()
                                     .size(40.dp)
                                     .testTag("football_center_refresh")
-                                    .luminaInteractive(shape = CircleShape, onClick = onRefreshFixtures)
+                                    .luminaInteractive(shape = CircleShape, onClick = ::refresh)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     if (fixturesLoading) {

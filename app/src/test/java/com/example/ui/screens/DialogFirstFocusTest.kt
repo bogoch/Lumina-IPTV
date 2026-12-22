@@ -21,6 +21,7 @@ import com.example.data.football.FootballFixture
 import com.example.data.football.MatchStatusState
 import com.example.data.football.MatchStreamResolution
 import com.example.data.football.RankedStreamCandidate
+import com.example.data.football.UpcomingDays
 import com.example.data.iptv.SportsHubData
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LocalIsTvMode
@@ -70,13 +71,18 @@ class DialogFirstFocusTest {
     private var loading by mutableStateOf(false)
 
     @Composable
-    private fun Hub(followed: Set<String> = emptySet(), pickedTab: Int? = null, onPickTab: (Int) -> Unit = {}) = FootballCenterDialog(
+    private fun Hub(
+        followed: Set<String> = emptySet(),
+        pickedTab: Int? = null,
+        onPickTab: (Int) -> Unit = {},
+        loadUpcoming: suspend () -> UpcomingDays = { UpcomingDays(emptyList()) }
+    ) = FootballCenterDialog(
         sportsHub = SportsHubData(), fixtures = fixtures, fixturesLoading = loading, dayOffset = 0,
         followedLeagues = emptySet(), followedTeams = followed, antiSpoilerMode = false, preferIsraeliStreams = true,
         scheduledReminderKeys = emptySet(), onSelectDayOffset = {}, onRefreshFixtures = {}, onToggleLeague = {},
         onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {}, onWatchFixture = {},
         onToggleFixtureReminder = {}, onPlayChannel = { _, _ -> }, onOpenSportsMultiView = {}, onDismiss = {},
-        pickedTab = pickedTab, onPickTab = onPickTab
+        pickedTab = pickedTab, onPickTab = onPickTab, loadUpcoming = loadUpcoming
     )
 
     private val finished = List(12) { fx("f$it", "Done $it", MatchStatusState.POST, league = "א") }
@@ -145,6 +151,31 @@ class DialogFirstFocusTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("fixture_watch_live").assertExists()
         composeRule.onNodeWithTag("fixture_watch_mine").assertIsFocused()
+    }
+
+    @Test
+    fun hub_refreshRetriesAFailedLookAhead_andOnlyThen() {
+        fixtures = listOf(fx("other", "Now", MatchStatusState.IN))
+        var loads = 0
+        val next = fx("next", "Juventus", MatchStatusState.PRE, System.currentTimeMillis() + 86_400_000L)
+        show {
+            Hub(followed = setOf("Juventus"), pickedTab = FootballHubOpening.TAB_MY_TEAMS, loadUpcoming = {
+                loads++
+                if (loads < 3) UpcomingDays(emptyList(), failed = true) else UpcomingDays(listOf(next))
+            })
+        }
+        assertEquals("a failure is not retried by itself", 1, loads)
+        fun refresh() {
+            composeRule.onNodeWithTag("football_center_refresh").performClick()
+            composeRule.waitForIdle()
+        }
+        refresh()
+        assertEquals(2, loads)
+        refresh()
+        assertEquals(3, loads)
+        composeRule.onNodeWithTag("fixture_watch_next").assertExists()
+        refresh()
+        assertEquals("a good answer is kept", 3, loads)
     }
 
     // ---------- the others ----------
