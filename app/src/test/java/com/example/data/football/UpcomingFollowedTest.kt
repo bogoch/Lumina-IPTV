@@ -65,14 +65,36 @@ class UpcomingFollowedTest {
         assertEquals("שבת\n26.12", UpcomingFollowed.dayLabel(t("2026-12-26T18:00:00Z"), now, israel))
     }
 
+    private fun day(fixtures: List<FootballFixture> = emptyList(), failed: Boolean = false) =
+        FootballApiClient.ScoreboardDay(fixtures, emptyList(), failed)
+
+    @Test
+    fun `a partly failed load shows what it found and is asked again`() = runBlocking {
+        val cache = UpcomingDaysCache { now }
+        var offline = true
+        var asked = 0
+        val load: suspend (Int) -> FootballApiClient.ScoreboardDay = {
+            asked++
+            if (it == 3 && offline) day(failed = true)
+            else day(listOf(fx("$it", "Arsenal", "Everton", "2026-12-23T15:00:00Z")))
+        }
+        val first = cache.load(setOf("eng.1"), load)
+        assertEquals(true, first.failed)
+        assertEquals(5, first.fixtures.size)
+        offline = false
+        assertEquals(false, cache.load(setOf("eng.1"), load).failed)
+        cache.load(setOf("eng.1"), load)
+        assertEquals(12, asked)
+    }
+
     @Test
     fun `days load in order and are kept for a few hours`() = runBlocking {
         var clock = now
         val cache = UpcomingDaysCache { clock }
         val asked = mutableListOf<Int>()
-        val load: suspend (Int) -> List<FootballFixture> = {
+        val load: suspend (Int) -> FootballApiClient.ScoreboardDay = {
             asked += it
-            listOf(fx("$it", "Arsenal", "Everton", "2026-12-23T15:00:00Z"))
+            day(listOf(fx("$it", "Arsenal", "Everton", "2026-12-23T15:00:00Z")))
         }
         cache.load(setOf("eng.1"), load)
         cache.load(setOf("eng.1"), load)

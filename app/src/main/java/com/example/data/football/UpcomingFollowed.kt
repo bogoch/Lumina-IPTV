@@ -55,29 +55,34 @@ object UpcomingFollowed {
     }
 }
 
+/** The matches found ahead; [failed] when some of them could not be read. */
+data class UpcomingDays(val fixtures: List<FootballFixture>, val failed: Boolean = false)
+
 /**
  * The matches of the coming [UpcomingFollowed.DAYS_AHEAD] days, kept in memory for a few hours.
- * Days load one after another; a cancelled load keeps nothing.
+ * Days load one after another; a cancelled or partly failed load is not kept.
  */
 class UpcomingDaysCache(private val clock: () -> Long = System::currentTimeMillis) {
     private class Entry(val leagues: Set<String>, val day: Int, val atMs: Long, val fixtures: List<FootballFixture>)
 
     private var entry: Entry? = null
 
-    suspend fun load(leagues: Set<String>, loadDay: suspend (Int) -> List<FootballFixture>): List<FootballFixture> {
+    suspend fun load(leagues: Set<String>, loadDay: suspend (Int) -> FootballApiClient.ScoreboardDay): UpcomingDays {
         val now = clock()
         val today = Calendar.getInstance().apply { timeInMillis = now }
             .let { it.get(Calendar.YEAR) * 1000 + it.get(Calendar.DAY_OF_YEAR) }
         entry?.takeIf { it.leagues == leagues && it.day == today && now - it.atMs in 0 until KEEP_MS }
-            ?.let { return it.fixtures }
+            ?.let { return UpcomingDays(it.fixtures) }
         val all = ArrayList<FootballFixture>()
+        var failed = false
         for (offset in 1..UpcomingFollowed.DAYS_AHEAD) {
             currentCoroutineContext().ensureActive()
-            all += loadDay(offset)
+            val day = loadDay(offset)
+            all += day.fixtures
+            failed = failed || day.failed
         }
-        // Nothing at all is more likely no network than six empty days: ask again next time.
-        if (all.isNotEmpty()) entry = Entry(leagues, today, now, all)
-        return all
+        if (!failed) entry = Entry(leagues, today, now, all)
+        return UpcomingDays(all, failed)
     }
 
     private companion object {

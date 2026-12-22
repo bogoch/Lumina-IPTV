@@ -297,7 +297,7 @@ class AppScreensScreenshotTest {
             preferIsraeliStreams = true, scheduledReminderKeys = emptySet(), onSelectDayOffset = {}, onRefreshFixtures = {},
             onToggleLeague = {}, onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {},
             onWatchFixture = {}, onToggleFixtureReminder = {}, onPlayChannel = { _, _ -> }, onOpenSportsMultiView = {},
-            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice, pickedTab = pickedTab, loadUpcoming = { upcoming }
+            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice, pickedTab = pickedTab, loadUpcoming = { com.example.data.football.UpcomingDays(upcoming) }
         )
     }
 

@@ -3228,13 +3228,13 @@ class LuminaViewModel(
      * read from cache only. Nothing here reaches the shown day, goal alerts or reminders. Runs in
      * the caller's scope, so closing the hub stops it.
      */
-    suspend fun loadUpcomingFixtures(): List<FootballFixture> {
+    suspend fun loadUpcomingFixtures(): com.example.data.football.UpcomingDays {
         val leagues = prefsRepo.followedLeagues.first()
         val ahead = upcomingDays.load(leagues) { offset ->
-            footballApiClient.fetchScoreboardDay(leagues, offset, QuotaUse.CACHE_ONLY).fixtures
+            footballApiClient.fetchScoreboardDay(leagues, offset, QuotaUse.CACHE_ONLY)
         }
         // Today's are already held; fetching them again would restamp what goal alerts read.
-        return footballDays.today.value + ahead
+        return ahead.copy(fixtures = footballDays.today.value + ahead.fixtures)
     }
 
     /** Selects the football hub's day tab and loads its matches. */

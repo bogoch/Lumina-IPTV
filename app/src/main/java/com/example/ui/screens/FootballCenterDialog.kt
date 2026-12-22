@@ -90,6 +90,7 @@ import com.example.data.iptv.MatchReminderManager
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.MatchStreamResolution
+import com.example.data.football.UpcomingDays
 import com.example.data.football.UpcomingFollowed
 import com.example.data.football.RankedStreamCandidate
 import com.example.data.iptv.SportsHubData
@@ -143,7 +144,7 @@ fun FootballCenterDialog(
     /** The tab the user picked last time since the app started; null = the hub chooses. */
     pickedTab: Int? = null,
     onPickTab: (Int) -> Unit = {},
-    loadUpcoming: suspend () -> List<FootballFixture> = { emptyList() }
+    loadUpcoming: suspend () -> UpcomingDays = { UpcomingDays(emptyList()) }
 ) {
     // 0 = All Fixtures, 1 = My Teams, 2 = Leagues & Teams Setup, 3 = Sports Channels
     var revealedScoreIds by remember { mutableStateOf(emptySet<String>()) }
@@ -163,14 +164,14 @@ fun FootballCenterDialog(
     val leagues = remember(fixtures) { fixtures.groupBy { it.leagueNameHe } }
     // "My teams" with nothing on the shown day: look ahead, only while that tab is open. Leaving
     // the tab or closing the hub cancels the load.
-    var upcomingLoaded by remember { mutableStateOf<List<FootballFixture>?>(null) }
+    var upcomingLoaded by remember { mutableStateOf<UpcomingDays?>(null) }
     val lookAhead = selectedTab == FootballHubOpening.TAB_MY_TEAMS && followedTeams.isNotEmpty() &&
         myTeamFixtures.isEmpty() && !(fixturesLoading && fixtures.isEmpty())
     LaunchedEffect(lookAhead, followedLeagues) {
         if (lookAhead) upcomingLoaded = loadUpcoming()
     }
     val upcoming = remember(upcomingLoaded, followedTeams) {
-        upcomingLoaded?.let { UpcomingFollowed.nextPerTeam(it, followedTeams, System.currentTimeMillis()) }
+        upcomingLoaded?.let { UpcomingFollowed.nextPerTeam(it.fixtures, followedTeams, System.currentTimeMillis()) }
     }
     val myTeamRows = if (myTeamFixtures.isEmpty()) upcoming.orEmpty() else myTeamFixtures
     val focusFixtureId = remember(leagues, myTeamRows, followedTeams, selectedTab) {
@@ -540,7 +541,8 @@ fun FootballCenterDialog(
                                 if (upcoming != null && upcoming.isEmpty()) {
                                     item {
                                         FootballEmptyHint(
-                                            title = "אין משחק בששת הימים הקרובים",
+                                            title = if (upcomingLoaded?.failed == true) "לא הצלחתי לטעון את המשחקים הקרובים"
+                                            else "אין משחק בששת הימים הקרובים",
                                             subtitle = "אפשר לראות את כל המשחקים בלשונית \"משחקים\"."
                                         )
                                     }
