@@ -1241,8 +1241,12 @@ class LuminaViewModel(
         safeScope.launch {
             _activePlayback.collect { req ->
                 if (req != null && req.contentType == MediaContentType.LIVE && !req.isCatchup) {
-                    while (_activePlayback.value?.streamUrl == req.streamUrl) {
-                        delay(GOAL_POLL_INTERVAL_MS)
+                    // The shell collects the alert while the app is on screen, picture-in-picture included.
+                    pollGoals(
+                        GOAL_POLL_INTERVAL_MS,
+                        viewers = _activeGoalAlert.subscriptionCount,
+                        watching = { _activePlayback.value?.streamUrl == req.streamUrl }
+                    ) {
                         if (!antiSpoilerModePref.value) {
                             safeScope.launch { loadFootballDay(0, silent = true) }
                         }
@@ -3248,6 +3252,8 @@ class LuminaViewModel(
         if (dayOffset != 0) safeScope.launch { loadFootballDay(0, silent = true) }
     }
 
+    private val todayAnswers = NewestAnswer()
+
     /**
      * Loads one day's matches; never changes the day selected in the hub.
      *
@@ -3262,6 +3268,7 @@ class LuminaViewModel(
     ) {
         if (!silent) _footballLoading.value = true
         val loadedOn = footballDays.date()
+        val todayRequest = if (dayOffset == 0) todayAnswers.start() else null
         val leagues = prefsRepo.followedLeagues.first()
         val day = runCatching {
             val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
@@ -3269,11 +3276,14 @@ class LuminaViewModel(
             else footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
         }.getOrNull()
         val list = day?.fixtures.orEmpty()
+        // A later request was answered first: these scores must not replace the newer ones.
+        val old = todayRequest != null && todayAnswers.isOld(todayRequest)
+        if (todayRequest != null && list.isNotEmpty()) todayAnswers.accept(todayRequest)
 
         // Goals in OTHER live matches (never the one being watched). Each score reading keeps
         // the time its data was fetched: a cached answer that only now shows a goal from minutes
         // ago is old news, and a fresh goal can be replayed from just before it.
-        if (dayOffset == 0 && list.isNotEmpty()) {
+        if (dayOffset == 0 && !old && list.isNotEmpty()) {
             val prevScores = lastKnownFixtureScores
             val nowMs = System.currentTimeMillis()
             val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
@@ -3297,7 +3307,7 @@ class LuminaViewModel(
             lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
         }
 
-        footballDays.publish(dayOffset, list, loadedOn)
+        if (!old) footballDays.publish(dayOffset, list, loadedOn)
         // Another tab pressed meanwhile is still loading; its own load turns this off.
         if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
         applyMatchChanges(day?.fresh.orEmpty())
