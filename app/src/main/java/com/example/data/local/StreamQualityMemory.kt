@@ -98,6 +98,22 @@ object StreamQualityMemory {
         persist(newer)
     }
 
+    /** Drops what was measured at a provider that was deleted. */
+    fun forgetPlaylist(playlistId: String) {
+        val prefix = key(playlistId, "")
+        _entries.update { all -> all.filterKeys { !it.startsWith(prefix) } }
+        val app = appContext ?: return
+        scope.launch {
+            // From disk, not from memory: it may not be loaded yet.
+            loaded.await()
+            _entries.update { all -> all.filterKeys { !it.startsWith(prefix) } }
+            val stored = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val editor = stored.edit()
+            stored.all.keys.filter { it.startsWith(prefix) }.forEach { editor.remove(it) }
+            editor.apply()
+        }
+    }
+
     private fun persist(changes: Map<String, MeasuredQuality>) {
         val app = appContext ?: return
         scope.launch {

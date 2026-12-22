@@ -4,7 +4,6 @@ import android.content.Context
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
-import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -24,7 +23,8 @@ import java.util.UUID
 
 class CloudSyncRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    /** The signed-in account now, or null. */
+    private val currentUid: () -> String? = { Firebase.auth.currentUser?.uid }
 ) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -33,7 +33,7 @@ class CloudSyncRepository(
     )
 
     private fun requireUserId(expectedUid: String? = null): String {
-        val uid = auth.currentUser?.uid
+        val uid = currentUid()
             ?: throw IllegalStateException("יש להתחבר עם חשבון Google לפני גישה לענן.")
         if (expectedUid != null && uid != expectedUid) {
             throw IllegalStateException("המשתמש המחובר השתנה.")
@@ -72,7 +72,7 @@ class CloudSyncRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                    if (exceptionToLog != null && currentUid() == userId) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -105,7 +105,7 @@ class CloudSyncRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                    if (exceptionToLog != null && currentUid() == userId) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -134,7 +134,7 @@ class CloudSyncRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                    if (exceptionToLog != null && currentUid() == userId) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -165,7 +165,7 @@ class CloudSyncRepository(
                     if (error is CancellationException &&
                         generateSequence(error.cause) { it.cause }.none { it is FirebaseFirestoreException }
                     ) throw error
-                    if (auth.currentUser?.uid == userId) {
+                    if (currentUid() == userId) {
                         handleFirestoreError(error, OperationType.LIST, "users/$userId/playlists")
                     }
                 }

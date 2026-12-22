@@ -29,6 +29,7 @@ import com.example.data.cloud.HighlightlyKeySync
 import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
 import com.example.data.football.ReminderFixture
+import com.example.data.local.ProviderCleanup
 import com.example.data.local.StreamQualityMemory
 import com.example.data.iptv.ReminderEvents
 import com.example.data.iptv.SyncErrorText
@@ -222,6 +223,7 @@ class LuminaViewModel(
         private const val GUIDE_WAIT_MS = 5_000L
         private const val REMINDER_FIXTURE_WAIT_MS = 8_000L
         private const val PROFILE_WAIT_MS = 5_000L
+        private const val PROVIDER_DELETE_WAIT_MS = 4_000L
         private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
         private const val SEARCHING_BROADCAST_MESSAGE = "מאתר את השידור של המשחק…"
@@ -256,6 +258,8 @@ class LuminaViewModel(
             }
         }
     }
+
+    private val providerCleanup = ProviderCleanup(catalogRepo, prefsRepo, reminderAlarms::cancel, watchNext)
 
     private val _cloudError = MutableStateFlow<String?>(null)
     val cloudError: StateFlow<String?> = _cloudError.asStateFlow()
@@ -1154,6 +1158,17 @@ class LuminaViewModel(
             }
         }
 
+        // A provider deleted just before the app was closed: finish removing it from this device.
+        safeScope.launch {
+            val unfinished = prefsRepo.unfinishedProviderCleanups()
+            if (unfinished.isEmpty()) return@launch
+            // The account's entries say whose a reminder is.
+            val cloud = withTimeoutOrNull(PROFILE_WAIT_MS) {
+                cloudFavorites.first { it.confirmed || it.items.isNotEmpty() }
+            }?.items.orEmpty()
+            unfinished.forEach { providerCleanup.run(it, currentUserId, cloud, watchHistory.value) }
+        }
+
         // Auto-play last watched live channel on launch ("מצב ממיר") if enabled in Settings
         safeScope.launch {
             liveChannels.collect { channels ->
@@ -1585,8 +1600,11 @@ class LuminaViewModel(
                         .forEach { prefsRepo.addSyncedReminderKey(currentUserId, it) }
                     val synced = prefsRepo.syncedReminderKeys(currentUserId)
                     if (reminderAlarms.canNotify()) {
+                        val deletedProviders = prefsRepo.deletedProviders()
+                        val present = playlists.value.mapTo(HashSet()) { it.id }
                         for ((key, e) in cloudKeys) {
                             if (key in scheduled) continue
+                            if (ProviderCleanup.isOfDeletedProvider(e, deletedProviders, present)) continue
                             val (streamId, start) = RemoteCommands.parseReminderKey(e.itemKey) ?: continue
                             if (start <= nowMs || key in replacedReminderKeys) continue
                             val c = AutoReminders.Candidate(streamId, e.category, e.title, start)
@@ -2151,12 +2169,22 @@ class LuminaViewModel(
 
     fun deleteProvider(playlist: PlaylistProfile) {
         safeScope.launch {
-            catalogRepo.deleteLocalCache(playlist.id)
-            val res = cloudRepo.deletePlaylist(currentUserId, playlist.id)
-            if (res.isFailure) {
+            val cloud = rawCloudFavorites.value
+            val history = watchHistory.value
+            // Offline the deletion waits in Firestore's queue and never answers: a few seconds are
+            // enough to hear that it was refused, and then nothing is removed here either.
+            val deletion = safeScope.async { cloudRepo.deletePlaylist(currentUserId, playlist.id) }
+            val res = withTimeoutOrNull(PROVIDER_DELETE_WAIT_MS) { deletion.await() }
+            if (res?.isFailure == true) {
                 _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "מחיקת הספק נכשלה."
-            } else {
-                _statusBanner.value = "הספק \"${playlist.name}\" נמחק."
+                return@launch
+            }
+            val reminders = providerCleanup.run(playlist.id, currentUserId, cloud, history)
+            _shortEpgByPlaylist.update { it - playlist.id }
+            _statusBanner.value = "הספק \"${playlist.name}\" נמחק." + when (reminders) {
+                0 -> ""
+                1 -> " תזכורת אחת שלו בוטלה."
+                else -> " $reminders תזכורות שלו בוטלו."
             }
         }
     }

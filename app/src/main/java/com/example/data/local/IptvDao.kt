@@ -7,6 +7,8 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
+data class ChannelOwner(val playlistId: String, val streamId: String)
+
 @Dao
 interface IptvDao {
 
@@ -16,6 +18,10 @@ interface IptvDao {
 
     @Query("SELECT DISTINCT categoryName FROM cached_channels WHERE playlistId = :playlistId ORDER BY categoryName ASC")
     fun observeChannelCategories(playlistId: String): Flow<List<String>>
+
+    /** Which cached providers have each of these channel ids. */
+    @Query("SELECT DISTINCT playlistId, streamId FROM cached_channels WHERE streamId IN (:streamIds)")
+    suspend fun channelOwners(streamIds: List<String>): List<ChannelOwner>
 
     @Query("SELECT COUNT(*) FROM cached_channels WHERE playlistId = :playlistId")
     suspend fun countChannels(playlistId: String): Int
