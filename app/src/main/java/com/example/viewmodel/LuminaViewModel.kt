@@ -3284,27 +3284,24 @@ class LuminaViewModel(
         // the time its data was fetched: a cached answer that only now shows a goal from minutes
         // ago is old news, and a fresh goal can be replayed from just before it.
         if (dayOffset == 0 && !old && list.isNotEmpty()) {
-            val prevScores = lastKnownFixtureScores
             val nowMs = System.currentTimeMillis()
             val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
-            if (prevScores.isNotEmpty() &&
-                _activePlayback.value != null &&
-                !antiSpoilerModePref.value
-            ) {
-                val goal = com.example.data.football.GoalAlerts.findGoal(list, prevScores, asOf, nowMs) {
-                    isFixtureCurrentlyWatched(it)
-                }
-                if (goal != null) {
-                    val fx = goal.fixture
-                    _activeGoalAlert.value = LiveGoalAlert(
-                        fixture = fx,
-                        scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
-                        scoreText = "${fx.homeScore} - ${fx.awayScore}",
-                        replayFromMs = goal.replayFromMs
-                    )
-                }
+            val check = com.example.data.football.GoalAlerts.check(
+                list, lastKnownFixtureScores, asOf, nowMs,
+                alertsOn = _activePlayback.value != null && !antiSpoilerModePref.value,
+                // The app may have left the screen while this answer was on its way.
+                onScreen = _activeGoalAlert.subscriptionCount.value > 0
+            ) { isFixtureCurrentlyWatched(it) }
+            check.goal?.let { goal ->
+                val fx = goal.fixture
+                _activeGoalAlert.value = LiveGoalAlert(
+                    fixture = fx,
+                    scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
+                    scoreText = "${fx.homeScore} - ${fx.awayScore}",
+                    replayFromMs = goal.replayFromMs
+                )
             }
-            lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
+            lastKnownFixtureScores = check.readings
         }
 
         if (!old) footballDays.publish(dayOffset, list, loadedOn)
