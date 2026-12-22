@@ -225,6 +225,7 @@ fun LuminaAuthenticatedRoot(
     val activeMatchDetailsLoading by luminaViewModel.activeMatchDetailsLoading.collectAsStateWithLifecycle()
     val currentBackupChannels by luminaViewModel.currentBackupChannels.collectAsStateWithLifecycle()
     val watchedMovieKeys by luminaViewModel.watchedMovieKeys.collectAsStateWithLifecycle()
+    val lastEpisodes by luminaViewModel.lastEpisodes.collectAsStateWithLifecycle()
     val watchedEpisodeKeys by luminaViewModel.watchedEpisodeKeys.collectAsStateWithLifecycle()
     val playlists by luminaViewModel.playlists.collectAsStateWithLifecycle()
     val activePlaylist by luminaViewModel.activePlaylist.collectAsStateWithLifecycle()
@@ -544,6 +545,8 @@ fun LuminaAuthenticatedRoot(
                                         onOpenSeries = luminaViewModel::openSeriesDetails,
                                         onResumeProgress = luminaViewModel::resumeWatchProgress,
                                         onRemoveFromHistory = luminaViewModel::removeFromWatchHistory,
+                                        lastEpisodes = lastEpisodes,
+                                        onOpenNextEpisode = luminaViewModel::openSeriesOf,
                                         lastSyncError = lastSyncError,
                                         onRetrySync = { luminaViewModel.syncProvider() },
                                         restoreFocusToken = restoreFocusToken,

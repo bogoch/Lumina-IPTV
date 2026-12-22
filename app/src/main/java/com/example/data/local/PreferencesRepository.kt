@@ -413,6 +413,15 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /** Episodes known to have nothing after them (see ContinueWatching.episodeKey). Per device. */
+    val lastEpisodes: Flow<Set<String>> = context.luminaDataStore.data.map { prefs ->
+        prefs[stringSetPreferencesKey("last_episodes")] ?: emptySet()
+    }
+
+    suspend fun setLastEpisodes(keys: Set<String>) {
+        context.luminaDataStore.edit { it[stringSetPreferencesKey("last_episodes")] = keys }
+    }
+
     suspend fun setSubtitleSize(size: SubtitleSizePref) {
         context.luminaDataStore.edit { it[keySubtitleSize] = size.name }
     }

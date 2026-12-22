@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.WatchProgress
+import com.google.firebase.Timestamp
 import com.example.data.local.CachedChannelEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,7 +86,67 @@ class ContinueWatchingTest {
             item(MediaContentType.MOVIE, 600_000L, key = "other", pl = "pl2"),
             item(MediaContentType.MOVIE, 600_000L, key = "__cast__:1")
         )
-        assertEquals(listOf("half", "ep"), ContinueWatching.rowFor(history, "pl").map { it.itemKey })
+        assertEquals(listOf("half", "ep"), ContinueWatching.rowFor(history, "pl", now).map { it.item.itemKey })
+    }
+
+    private val now = 1_800_000_000_000L
+    private val day = 24 * 3_600_000L
+
+    /** An episode of a 100-minute series, seen [percent] of it, [daysAgo]. */
+    private fun episode(key: String, percent: Int, series: String = "s", daysAgo: Int = 0) = WatchProgress(
+        id = "id_$key", playlistId = "pl", itemKey = key, contentType = "EPISODE", seriesId = series,
+        positionMs = percent * 60_000L, durationMs = 100 * 60_000L,
+        updatedAt = Timestamp(java.util.Date(now - daysAgo * day))
+    )
+    private fun marked(key: String) = episode(key, 100).copy(
+        positionMs = ContinueWatching.MARKED_EPISODE_MS, durationMs = ContinueWatching.MARKED_EPISODE_MS
+    )
+    private fun row(vararg history: WatchProgress, last: Set<String> = emptySet()) =
+        ContinueWatching.rowFor(history.toList(), "pl", now, last).map { it.item.itemKey + if (it.isNext) "+" else "" }
+
+    @Test
+    fun aFinishedEpisodeOffersTheNextOne_fromTheSamePointAsTheSeriesPage() {
+        assertEquals(listOf("e2"), row(episode("e2", 87), episode("e1", 100)))
+        assertEquals(listOf("e2+"), row(episode("e2", 88), episode("e1", 100)))
+        assertEquals(listOf("e2+"), row(episode("e2", 90), episode("e1", 100)))
+        // The place in it is kept all the same: opened from the series page, it goes on from there.
+        assertEquals(90 * 60_000L, ContinueWatching.resumePositionMs(episode("e2", 90)))
+    }
+
+    @Test
+    fun oneCardPerSeries_andAnEpisodeInProgressWins() {
+        assertEquals(listOf("e3"), row(episode("e4", 95), episode("e3", 50), episode("e2", 40)))
+        assertEquals(listOf("a2+", "b1"), row(episode("a2", 95, "a"), episode("b1", 30, "b"), episode("a1", 95, "a")))
+        // Opened for a moment: neither in progress nor watched.
+        assertEquals(listOf("e2+"), row(episode("e3", 1), episode("e2", 95)))
+    }
+
+    @Test
+    fun noNextEpisode_whenMarkedByHandOldOrLast() {
+        assertEquals(emptyList<String>(), row(marked("e3"), episode("e2", 95)))
+        assertEquals(listOf("e2+"), row(episode("e2", 95, daysAgo = 14)))
+        assertEquals(emptyList<String>(), row(episode("e2", 95, daysAgo = 15)))
+        assertEquals(emptyList<String>(), row(episode("e2", 95), last = setOf(ContinueWatching.episodeKey("pl", "e2"))))
+        assertEquals(emptyList<String>(), row(episode("e2", 95, series = "")))
+    }
+
+    /** What removing [item] leaves in the row, stored the way the ViewModel does it. */
+    private fun rowAfterRemoving(item: WatchProgress, vararg history: WatchProgress): List<String> {
+        val closed = ContinueWatching.toCloseOnRemove(history.toList(), item, now)
+        val left = history.toList()
+            .filter { it.id != item.id || ContinueWatching.isWatched(item) }
+            .map { if (it.id == closed?.id) closed else it }
+        return row(*left.toTypedArray())
+    }
+
+    @Test
+    fun removingEitherCardLeavesNothingOfTheSeriesBehind() {
+        val history = arrayOf(episode("e3", 95), episode("e2", 95), episode("e1", 95))
+        assertEquals(emptyList<String>(), rowAfterRemoving(history[0], *history))
+        val current = episode("e4", 30)
+        assertEquals(emptyList<String>(), rowAfterRemoving(current, current, *history))
+        val movie = item(MediaContentType.MOVIE, 600_000L, key = "m")
+        assertEquals(null, ContinueWatching.toCloseOnRemove(listOf(movie, *history), movie, now))
     }
 
     private val channels = listOf("1", "2", "3").map { CachedChannelEntity("pl-$it", "pl", it, 1, it, "", "", "", "") }

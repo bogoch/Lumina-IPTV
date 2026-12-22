@@ -217,7 +217,10 @@ class AppScreensScreenshotTest {
             posterUrl = "http://poster/m0", positionMs = 3_200_000, durationMs = 10_800_000),
         WatchProgress(id = "w2", playlistId = "p1", itemKey = "s0e3", contentType = "EPISODE", title = "פאודה",
             subtitle = "עונה 4 פרק 3", posterUrl = "http://poster/s0", positionMs = 1_200_000, durationMs = 2_700_000, seriesId = "0", seasonNumber = 4, episodeNumber = 3),
-        WatchProgress(id = "w3", playlistId = "p1", itemKey = "4", contentType = "LIVE", title = "ספורט 1", posterUrl = "http://logo/4")
+        WatchProgress(id = "w3", playlistId = "p1", itemKey = "4", contentType = "LIVE", title = "ספורט 1", posterUrl = "http://logo/4"),
+        WatchProgress(id = "w4", playlistId = "p1", itemKey = "s1e5", contentType = "EPISODE", title = "שטיסל",
+            subtitle = "עונה 1 פרק 5", posterUrl = "http://poster/s1", positionMs = 2_600_000, durationMs = 2_800_000, seriesId = "1",
+            updatedAt = com.google.firebase.Timestamp.now())
     )
     private val sportsHub by lazy {
         fun item(i: Int, live: Boolean) = SportsMatchItem(channels[i], epg.getValue(if (i % 2 == 0) channels[i].streamId else channels[i].epgChannelId)[if (live) 0 else 1], live, true, "r$i")
@@ -279,6 +282,11 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun home_recordings_tv() = homeRecordings("home_recordings_tv", true)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun home_next_episode_tv() = capture("home_next_episode_tv", focusTag = "continue_next_s1e5") {
+        Shell(true, LuminaTab.HOME) { Home() }
+    }
 
     @Composable private fun Live(grid: Boolean) = LiveTvScreen(
         activePlaylist = pl, channels = channels, categories = channelNames.map { it.second }.distinct(),

@@ -131,6 +131,10 @@ fun HomeScreen(
     onOpenSeries: (CachedSeriesEntity) -> Unit,
     onResumeProgress: (WatchProgress) -> Unit,
     onRemoveFromHistory: (WatchProgress) -> Unit = {},
+    /** Episodes known to have none after them (see ContinueWatching.episodeKey). */
+    lastEpisodes: Set<String> = emptySet(),
+    /** "Next episode": opens the page of the series this finished episode belongs to. */
+    onOpenNextEpisode: (WatchProgress) -> Unit = {},
     onToggleFavorite: (MediaContentType, String, String, String, String, String) -> Unit,
     onNavigateToLive: () -> Unit,
     onNavigateToMovies: () -> Unit,
@@ -223,8 +227,8 @@ fun HomeScreen(
             }
         )
     }
-    val activeHistory = remember(watchHistory, activePlaylist.id) {
-        ContinueWatching.rowFor(watchHistory, activePlaylist.id)
+    val activeHistory = remember(watchHistory, activePlaylist.id, lastEpisodes) {
+        ContinueWatching.rowFor(watchHistory, activePlaylist.id, System.currentTimeMillis(), lastEpisodes)
     }
     LaunchedEffect(activeHistory.isEmpty()) {
         if (activeHistory.isEmpty()) editingHistory = false
@@ -615,13 +619,16 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(activeHistory, key = { "hist_${it.id}" }) { progress ->
+                    items(activeHistory, key = { "hist_${it.item.id}" }) { (progress, isNext) ->
+                        val open = { if (isNext) onOpenNextEpisode(progress) else onResumeProgress(progress) }
                         ContinueWatchingCard(
                             item = progress,
+                            isNext = isNext,
+                            modifier = if (isNext) Modifier.testTag("continue_next_${progress.itemKey}") else Modifier,
                             removeMode = editingHistory,
                             onLongClick = { confirmRemoveItem = progress },
                             onClick = {
-                                if (editingHistory) confirmRemoveItem = progress else onResumeProgress(progress)
+                                if (editingHistory) confirmRemoveItem = progress else open()
                             },
                             onFocused = {
                                 if (isTv && !editingHistory) {
@@ -641,11 +648,12 @@ fun HomeScreen(
                                         contentType = favType,
                                         itemKey = favKey,
                                         title = progress.title,
-                                        subtitle = progress.subtitle,
-                                        badge = if (isLive) "ערוץ אחרון" else "המשך צפייה",
+                                        // Its subtitle names the episode that was finished.
+                                        subtitle = if (isNext) "" else progress.subtitle,
+                                        badge = if (isLive) "ערוץ אחרון" else if (isNext) "הפרק הבא" else "המשך צפייה",
                                         isLive = isLive,
                                         backdropUrl = progress.posterUrl,
-                                        onPlay = { onResumeProgress(progress) },
+                                        onPlay = open,
                                         onToggleFavorite = {
                                             onToggleFavorite(
                                                 favType,
