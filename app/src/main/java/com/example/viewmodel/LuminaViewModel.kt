@@ -2202,6 +2202,14 @@ class LuminaViewModel(
                 _cloudError.value = res.exceptionOrNull()?.localizedMessage ?: "מחיקת הספק נכשלה."
                 return@launch
             }
+            val reminders = providerCleanup.run(playlist.id, currentUserId, cloud, history)
+            _shortEpgByPlaylist.update { it - playlist.id }
+            _statusBanner.value = "הספק \"${playlist.name}\" נמחק." + when (reminders) {
+                0 -> ""
+                1 -> " תזכורת אחת שלו בוטלה."
+                else -> " $reminders תזכורות שלו בוטלו."
+            }
+            // After the clean-up, so a late refusal never syncs channels that are then wiped.
             if (res == null) safeScope.launch {
                 // Refused only now: the provider is back in the list, so bring its channels back too.
                 val late = deletion.await()
@@ -2210,13 +2218,6 @@ class LuminaViewModel(
                     _cloudError.value = late.exceptionOrNull()?.localizedMessage ?: "מחיקת הספק נכשלה."
                     syncProvider(playlist)
                 }
-            }
-            val reminders = providerCleanup.run(playlist.id, currentUserId, cloud, history)
-            _shortEpgByPlaylist.update { it - playlist.id }
-            _statusBanner.value = "הספק \"${playlist.name}\" נמחק." + when (reminders) {
-                0 -> ""
-                1 -> " תזכורת אחת שלו בוטלה."
-                else -> " $reminders תזכורות שלו בוטלו."
             }
         }
     }
