@@ -64,7 +64,9 @@ data class FootballFixture(
     val homeAltColor: String = "",
     val awayAltColor: String = "",
     /** Postponed or cancelled before it began. */
-    val calledOff: Boolean = false
+    val calledOff: Boolean = false,
+    /** The break between the two halves, as reported by a live source (ESPN). See [HalfTime]. */
+    val isHalfTime: Boolean = false
 ) {
     val isLive: Boolean get() = statusState == MatchStatusState.IN
     val isFinished: Boolean get() = statusState == MatchStatusState.POST
@@ -664,7 +666,8 @@ class FootballApiClient(
             awayColor = awayTeamObj?.optString("color").orEmpty(),
             homeAltColor = homeTeamObj?.optString("alternateColor").orEmpty(),
             awayAltColor = awayTeamObj?.optString("alternateColor").orEmpty(),
-            calledOff = calledOff
+            calledOff = calledOff,
+            isHalfTime = statusState == MatchStatusState.IN && HalfTime.isEspnHalfTime(statusName, shortDetail)
         )
     }
 
@@ -698,7 +701,11 @@ class FootballApiClient(
             homeScore = homeScore,
             awayScore = awayScore,
             statusState = statusState,
-            statusDetail = detail
+            statusDetail = detail,
+            isHalfTime = statusState == MatchStatusState.IN && HalfTime.isEspnHalfTime(
+                statusType?.optString("name").orEmpty(),
+                statusType?.optString("shortDetail").orEmpty()
+            )
         )
     }
 
@@ -911,7 +918,7 @@ class FootballApiClient(
         val lower = shortDetail.lowercase(Locale.ROOT)
         return when (state) {
             MatchStatusState.IN -> when {
-                lower.contains("ht") || lower.contains("half") -> "מחצית"
+                HalfTime.isHalfTimeText(shortDetail) -> "מחצית"
                 clock.isNotBlank() -> clock
                 shortDetail.isNotBlank() -> shortDetail
                 else -> "חי"

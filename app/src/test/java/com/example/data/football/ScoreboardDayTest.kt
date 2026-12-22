@@ -112,6 +112,21 @@ class ScoreboardDayTest {
         assertEquals(setOf("site.api.espn.com", "www.thesportsdb.com"), hosts.toSet())
     }
 
+    @Test
+    fun halfTimeIsReadFromTheStatusAndNotFromLettersInsideWords() = runBlocking {
+        fun live(id: String, name: String, detail: String) = espn(id, name, "in")
+            .replace(""""state":"in"""", """"state":"in","shortDetail":"$detail"""")
+        val events = listOf(
+            live("1", "STATUS_HALFTIME", "HT"),
+            live("2", "STATUS_SECOND_HALF", "2nd Half"),
+            live("3", "STATUS_DELAYED", "Floodlight failure"),
+            live("4", "STATUS_SECOND_HALF", "46'")
+        )
+        val day = client { """{"events":[${events.joinToString(",")}]}""" }.fetchScoreboardDay(setOf("eng.1"))
+        assertEquals(listOf("1"), day.fixtures.filter { it.isHalfTime }.map { it.eventId })
+        assertEquals(listOf("1"), day.fixtures.filter { it.statusDetail == "מחצית" }.map { it.eventId })
+    }
+
     private fun List<FootballFixture>.off() = filter { it.calledOff }.map { it.eventId }
 
     @Test
