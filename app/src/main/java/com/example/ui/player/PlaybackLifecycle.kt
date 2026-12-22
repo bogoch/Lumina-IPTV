@@ -7,9 +7,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSession
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,6 +82,27 @@ internal fun Player.rejoinLive() {
 }
 
 /**
+ * Waits while a call or another app holds the sound. Loading again meanwhile would ask for the
+ * sound back: refused, the player ends up paused; granted, it talks over a voice message.
+ */
+internal suspend fun Player.awaitNotSilenced() {
+    while (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) delay(500L)
+}
+
+/** What the app plays, for the system's audio focus. */
+internal val MovieAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+    .setUsage(C.USAGE_MEDIA)
+    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+    .build()
+
+/**
+ * Whether a player stops for calls and other apps' sound, and when headphones are unplugged.
+ * Phones only: on a TV system sounds or an HDMI hiccup must never pause what is on. In
+ * multi-view only the pane that is heard; panes of one app would take the focus from each other.
+ */
+internal fun handlesAudioFocus(isTv: Boolean, isAudible: Boolean): Boolean = !isTv && isAudible
+
+/**
  * Back on this device after a Chromecast played the stream: a film goes on from [castPositionMs],
  * live from the live edge. The stream was stopped, not paused, so it is loaded again.
  */
@@ -96,7 +120,9 @@ internal fun Player.resumeAfterCast(isLive: Boolean, castPositionMs: Long) {
  * is moving, so a stream that is still loading or reconnecting can be paused too.
  */
 internal fun Player.togglePlay(hasError: Boolean) {
-    if (playWhenReady && !hasError && playbackState != Player.STATE_ENDED) pause() else play()
+    // Silenced by a call or another app: the press asks for the sound back.
+    val isSuppressed = playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+    if (playWhenReady && !isSuppressed && !hasError && playbackState != Player.STATE_ENDED) pause() else play()
 }
 
 /**

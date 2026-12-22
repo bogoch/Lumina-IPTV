@@ -84,6 +84,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -91,8 +93,10 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.data.cloud.findActivity
 import com.example.data.iptv.XtreamClient
+import com.example.data.iptv.MemoryBudget
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LiveBadge
+import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.luminaInteractive
 import com.example.ui.components.rememberTvInitialFocus
 import com.example.ui.theme.CinemaGold
@@ -122,6 +126,7 @@ fun MultiViewPlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isTv = LocalIsTvMode.current
 
     var activeAudioSlot by remember { mutableIntStateOf(0) }
     var pickerSlot by remember { mutableStateOf<Int?>(null) }
@@ -179,7 +184,7 @@ fun MultiViewPlayerScreen(
 
     // Weak devices: two panes at most (each pane needs its own video decoder and buffers).
     val maxPanes = remember(context) {
-        if (com.example.data.iptv.MemoryBudget.forDevice(context) == com.example.data.iptv.MemoryBudget.LOW) 2 else 4
+        if (MemoryBudget.forDevice(context) == MemoryBudget.LOW) 2 else 4
     }
     val slotCount = channels.size.coerceIn(2, maxPanes)
     val isQuad = slotCount >= 4
@@ -192,9 +197,13 @@ fun MultiViewPlayerScreen(
     val okHttpClient = XtreamClient.playbackOkHttpClient
     val players = remember(context) {
         val dsFactory = OkHttpDataSource.Factory(okHttpClient)
+        val targetBufferBytes = PlayerMemory.targetBufferBytes(isTv, MemoryBudget.forDevice(context), isMultiView = true)
         List(4) {
-            ExoPlayer.Builder(context)
+            // Phone: a pane whose decoder fails to start tries the device's next one. Not on a TV:
+            // there it would be a software decoder, too slow next to the other panes.
+            ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(!isTv))
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+                .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
                 .build()
         }
     }
@@ -236,10 +245,24 @@ fun MultiViewPlayerScreen(
         }
     }
 
+    fun activatePane(slot: Int) {
+        activeAudioSlot = slot
+        // Phone: a call or unplugged headphones may have paused the pane, and panes have no play button.
+        if (!isTv) players[slot].play()
+    }
+
     // Sync audio focus across all active panes
     LaunchedEffect(activeAudioSlot, slotCount) {
         players.forEachIndexed { idx, p ->
             p.volume = if (idx == activeAudioSlot && idx < slotCount) 1f else 0f
+        }
+        if (!isTv) {
+            // Let go of the focus first, then take it for the pane that is heard.
+            players.indices.sortedBy { it == activeAudioSlot }.forEach { idx ->
+                val handles = handlesAudioFocus(isTv, isAudible = idx == activeAudioSlot && idx < slotCount)
+                players[idx].setAudioAttributes(MovieAudioAttributes, handles)
+                players[idx].setHandleAudioBecomingNoisy(handles)
+            }
         }
     }
 
@@ -361,7 +384,7 @@ fun MultiViewPlayerScreen(
                             isAudioActive = activeAudioSlot == 0,
                             slotIndex = 0,
                             isCompact = true,
-                            onActivateAudio = { activeAudioSlot = 0 },
+                            onActivateAudio = { activatePane(0) },
                             onSwapChannel = { pickerSlot = 0 },
                             onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
                             modifier = Modifier
@@ -374,7 +397,7 @@ fun MultiViewPlayerScreen(
                             isAudioActive = activeAudioSlot == 1,
                             slotIndex = 1,
                             isCompact = true,
-                            onActivateAudio = { activeAudioSlot = 1 },
+                            onActivateAudio = { activatePane(1) },
                             onSwapChannel = { pickerSlot = 1 },
                             onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
                             modifier = Modifier
@@ -394,7 +417,7 @@ fun MultiViewPlayerScreen(
                             isAudioActive = activeAudioSlot == 2,
                             slotIndex = 2,
                             isCompact = true,
-                            onActivateAudio = { activeAudioSlot = 2 },
+                            onActivateAudio = { activatePane(2) },
                             onSwapChannel = { pickerSlot = 2 },
                             onPromoteFullscreen = { onPromoteToFullscreen(channels[2]) },
                             modifier = Modifier
@@ -407,7 +430,7 @@ fun MultiViewPlayerScreen(
                             isAudioActive = activeAudioSlot == 3,
                             slotIndex = 3,
                             isCompact = true,
-                            onActivateAudio = { activeAudioSlot = 3 },
+                            onActivateAudio = { activatePane(3) },
                             onSwapChannel = { pickerSlot = 3 },
                             onPromoteFullscreen = { onPromoteToFullscreen(channels[3]) },
                             modifier = Modifier
@@ -427,7 +450,7 @@ fun MultiViewPlayerScreen(
                         isAudioActive = activeAudioSlot == 0,
                         slotIndex = 0,
                         isCompact = false,
-                        onActivateAudio = { activeAudioSlot = 0 },
+                        onActivateAudio = { activatePane(0) },
                         onSwapChannel = { pickerSlot = 0 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
                         modifier = Modifier
@@ -440,7 +463,7 @@ fun MultiViewPlayerScreen(
                         isAudioActive = activeAudioSlot == 1,
                         slotIndex = 1,
                         isCompact = false,
-                        onActivateAudio = { activeAudioSlot = 1 },
+                        onActivateAudio = { activatePane(1) },
                         onSwapChannel = { pickerSlot = 1 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
                         modifier = Modifier
@@ -459,7 +482,7 @@ fun MultiViewPlayerScreen(
                         isAudioActive = activeAudioSlot == 0,
                         slotIndex = 0,
                         isCompact = false,
-                        onActivateAudio = { activeAudioSlot = 0 },
+                        onActivateAudio = { activatePane(0) },
                         onSwapChannel = { pickerSlot = 0 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
                         modifier = Modifier
@@ -472,7 +495,7 @@ fun MultiViewPlayerScreen(
                         isAudioActive = activeAudioSlot == 1,
                         slotIndex = 1,
                         isCompact = false,
-                        onActivateAudio = { activeAudioSlot = 1 },
+                        onActivateAudio = { activatePane(1) },
                         onSwapChannel = { pickerSlot = 1 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
                         modifier = Modifier
@@ -543,6 +566,7 @@ private fun MultiViewPane(
                     retryJob?.cancel()
                     retryJob = scope.launch {
                         kotlinx.coroutines.delay((retries * 1_500L).coerceAtMost(15_000L))
+                        player.awaitNotSilenced()
                         player.rejoinLive()
                     }
                 } else {

@@ -191,6 +191,7 @@ fun LuminaAuthenticatedRoot(
     val autoSyncWifiOnlyPref by luminaViewModel.autoSyncWifiOnlyPref.collectAsStateWithLifecycle()
     val lastLocalSyncMsPref by luminaViewModel.lastLocalSyncMsPref.collectAsStateWithLifecycle()
     val bufferProfilePref by luminaViewModel.bufferProfilePref.collectAsStateWithLifecycle()
+    val matchRefreshRatePref by luminaViewModel.matchRefreshRatePref.collectAsStateWithLifecycle()
     val autoReconnectPref by luminaViewModel.autoReconnectPref.collectAsStateWithLifecycle()
     val autoPlayLastChannelPref by luminaViewModel.autoPlayLastChannelPref.collectAsStateWithLifecycle()
     val subtitleStylePref by luminaViewModel.subtitleStylePref.collectAsStateWithLifecycle()
@@ -742,6 +743,8 @@ fun LuminaAuthenticatedRoot(
                                         },
                                         bufferProfile = bufferProfilePref,
                                         autoReconnect = autoReconnectPref,
+                                        matchRefreshRate = matchRefreshRatePref,
+                                        onToggleMatchRefreshRate = luminaViewModel::setMatchRefreshRate,
                                         autoPlayLastChannel = autoPlayLastChannelPref,
                                         subtitleStyle = subtitleStylePref,
                                         epgTimeOffsetMinutes = epgTimeOffsetMinutesPref,
@@ -907,6 +910,7 @@ fun LuminaAuthenticatedRoot(
                     },
                     bufferProfile = bufferProfilePref,
                     autoReconnectEnabled = autoReconnectPref,
+                    matchRefreshRate = matchRefreshRatePref,
                     subtitleStyle = subtitleStylePref,
                     backupChannels = currentBackupChannels,
                     liveFixtures = matchCenterFixtures,

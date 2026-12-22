@@ -171,6 +171,7 @@ import com.example.data.local.StreamQualityMemory
 import com.example.data.local.AudioDelayMemory
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.BufferProfile
+import com.example.data.iptv.MemoryBudget
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.PreferredLanguagePref
@@ -226,6 +227,8 @@ fun LuminaPlayerScreen(
     onOpenCatchupArchive: () -> Unit = {},
     bufferProfile: BufferProfile = BufferProfile.BALANCED,
     autoReconnectEnabled: Boolean = true,
+    /** TV: switch the screen to a refresh rate that fits the stream. */
+    matchRefreshRate: Boolean = false,
     subtitleStyle: SubtitleStylePrefs = SubtitleStylePrefs(),
     backupChannels: List<CachedChannelEntity> = emptyList(),
     liveFixtures: List<FootballFixture> = emptyList(),
@@ -353,7 +356,11 @@ fun LuminaPlayerScreen(
     var autoFailoverTarget by remember { mutableStateOf<String?>(null) }
     val latestBackupChannels by rememberUpdatedState(backupChannels)
     val latestOnSwitchBackup by rememberUpdatedState(onSwitchBackupChannel)
+    val stallWatchdog = remember { LiveStallWatchdog() }
+    val liveWindowRejoins = remember { LiveWindowRejoins() }
     var isReconnecting by remember { mutableStateOf(false) }
+    // What a press on play/pause would do now: while a channel loads, it pauses.
+    val showsPause = isPlaying || (playRequested && errorText == null && (isBuffering || isReconnecting))
     var currentPosMs by remember(request.streamUrl) { mutableLongStateOf(request.startPositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
@@ -480,6 +487,9 @@ fun LuminaPlayerScreen(
                 bufferProfile.bufferForPlaybackMs,
                 bufferProfile.bufferForPlaybackAfterRebufferMs
             )
+            .setTargetBufferBytes(
+                PlayerMemory.targetBufferBytes(isTv, MemoryBudget.forDevice(context), isMultiView = false)
+            )
             .build()
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
@@ -493,10 +503,19 @@ fun LuminaPlayerScreen(
                     .setAudioProcessors(arrayOf(audioSyncProcessor))
                     .build()
             }
+        }.apply {
+            // A video decoder that fails to start: try the device's next one before giving up.
+            setEnableDecoderFallback(true)
         }
         ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(loadControl)
+            .apply {
+                if (handlesAudioFocus(isTv, isAudible = true)) {
+                    setAudioAttributes(MovieAudioAttributes, /* handleAudioFocus = */ true)
+                    setHandleAudioBecomingNoisy(true)
+                }
+            }
             .build()
     }
     val cast = remember(exoPlayer) { CastHandover(exoPlayer) }
@@ -535,7 +554,7 @@ fun LuminaPlayerScreen(
     }
 
     // Keep Foreground mediaPlayback service active during Background Audio-Only Mode on phone
-    LaunchedEffect(isAudioOnlyMode, request.title, nowNext.current?.title, isPlaying) {
+    LaunchedEffect(isAudioOnlyMode, request.title, nowNext.current?.title, showsPause) {
         if (isAudioOnlyMode && !isTv) {
             val subtitle = nowNext.current?.title?.takeIf { it.isNotBlank() }
                 ?: request.subtitle.ifBlank { "האזנה ברקע פעילה" }
@@ -543,7 +562,7 @@ fun LuminaPlayerScreen(
                 context = context,
                 title = request.title,
                 subtitle = subtitle,
-                isPlaying = isPlaying
+                isPlaying = showsPause
             )
         } else {
             BackgroundAudioService.stop(context)
@@ -555,7 +574,7 @@ fun LuminaPlayerScreen(
         BackgroundAudioService.commands.collect { cmd ->
             when (cmd) {
                 BackgroundAudioCommand.TOGGLE_PLAY_PAUSE -> {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    exoPlayer.togglePlay(hasError = errorText != null)
                 }
                 BackgroundAudioCommand.STOP_AUDIO_MODE -> {
                     isAudioOnlyMode = false
@@ -589,6 +608,59 @@ fun LuminaPlayerScreen(
             delay(goalBannerDurationMs(isTv))
             onDismissGoalAlert()
         }
+    }
+
+    // [error] is null when the stream froze without one (see LiveStallWatchdog).
+    fun onStreamDropped(error: PlaybackException?, playedUntilMs: Long) {
+        // Network drops and stalls are retried for as long as the viewer stays on the
+        // channel. Errors that won't fix themselves (stream gone, no access, unplayable
+        // format) get a few tries, then show the error.
+        if (StreamErrorPolicy.wasSteady(readySinceMs, playedUntilMs)) {
+            reconnectAttempts = 0
+            failoverTried.clear()
+        }
+        readySinceMs = 0L
+        attemptsSinceReady += 1
+        val status = error?.let { StreamErrorPolicy.httpStatusOf(it) }
+        val retry = StreamErrorPolicy.shouldRetry(
+            isLive = latestIsTrueLive,
+            autoReconnect = latestAutoReconnect,
+            permanent = error != null && StreamErrorPolicy.isPermanent(error.errorCode, status),
+            attempts = reconnectAttempts,
+            // A source that loads and freezes again each time counts as failing too, although
+            // it does become ready.
+            failuresInARow = if (error == null) maxOf(attemptsSinceReady, reconnectAttempts + 1) else attemptsSinceReady,
+            hasUntriedBackup = latestBackupChannels.any { it.streamId !in failoverTried && it.streamId != latestRequest.itemKey }
+        )
+        if (retry) {
+            reconnectAttempts += 1
+            isReconnecting = true
+            isBuffering = true
+            errorText = null
+            return
+        }
+        // This source is dead: move to the best backup source of the same channel
+        // once, before showing an error.
+        val backup = if (latestIsTrueLive && latestAutoReconnect) {
+            failoverTried.add(latestRequest.itemKey)
+            StreamErrorPolicy.pickFailover(latestBackupChannels, failoverTried)
+        } else null
+        if (backup != null) {
+            failoverTried.add(backup.streamId)
+            autoFailoverTarget = backup.streamId
+            playerNotice = "המקור לא עובד. עברתי אל ${Bidi.isolate(backup.name)}"
+            isReconnecting = false
+            isBuffering = true
+            errorText = null
+            latestOnSwitchBackup(backup)
+            return
+        }
+        isReconnecting = false
+        isBuffering = false
+        val code = error?.errorCode ?: PlaybackException.ERROR_CODE_TIMEOUT
+        val codeName = PlaybackException.getErrorCodeName(code)
+        errorText = StreamErrorPolicy.hebrewReason(code, status)
+        errorCodeText = status?.let { "$codeName · HTTP $it" } ?: codeName
     }
 
     // Bind playback listener, stream quality telemetry, and lifecycle cleanup
@@ -674,50 +746,16 @@ fun LuminaPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Network drops and stalls are retried for as long as the viewer stays on the
-                // channel. Errors that won't fix themselves (stream gone, no access, unplayable
-                // format) get a few tries, then show the error.
                 val now = SystemClock.elapsedRealtime()
-                if (readySinceMs > 0L && now - readySinceMs >= StreamErrorPolicy.STEADY_PLAYBACK_MS) {
-                    reconnectAttempts = 0
-                    failoverTried.clear()
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+                    latestIsTrueLive &&
+                    exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                    liveWindowRejoins.allow(now)
+                ) {
+                    exoPlayer.rejoinLive()
+                    return
                 }
-                readySinceMs = 0L
-                attemptsSinceReady += 1
-                val permanent = StreamErrorPolicy.isPermanent(error.errorCode, StreamErrorPolicy.httpStatusOf(error))
-                val maxAttempts = if (permanent) 3 else Int.MAX_VALUE
-                // A source that keeps failing without ever playing (503, expired line) moves to a
-                // backup after a few tries instead of retrying forever; with no backup it keeps trying.
-                val stuck = !permanent && attemptsSinceReady > StreamErrorPolicy.TRANSIENT_FAILOVER_AFTER &&
-                    latestBackupChannels.any { it.streamId !in failoverTried && it.streamId != latestRequest.itemKey }
-                if (!stuck && latestIsTrueLive && latestAutoReconnect && reconnectAttempts < maxAttempts) {
-                    reconnectAttempts += 1
-                    isReconnecting = true
-                    isBuffering = true
-                    errorText = null
-                } else {
-                    // This source is dead: move to the best backup source of the same channel
-                    // once, before showing an error.
-                    val backup = if (latestIsTrueLive && latestAutoReconnect) {
-                        failoverTried.add(latestRequest.itemKey)
-                        StreamErrorPolicy.pickFailover(latestBackupChannels, failoverTried)
-                    } else null
-                    if (backup != null) {
-                        failoverTried.add(backup.streamId)
-                        autoFailoverTarget = backup.streamId
-                        playerNotice = "המקור לא עובד. עברתי אל ${Bidi.isolate(backup.name)}"
-                        isReconnecting = false
-                        isBuffering = true
-                        errorText = null
-                        latestOnSwitchBackup(backup)
-                        return
-                    }
-                    isReconnecting = false
-                    isBuffering = false
-                    val status = StreamErrorPolicy.httpStatusOf(error)
-                    errorText = StreamErrorPolicy.hebrewReason(error.errorCode, status)
-                    errorCodeText = status?.let { "${error.errorCodeName} · HTTP $it" } ?: error.errorCodeName
-                }
+                onStreamDropped(error, playedUntilMs = now)
             }
         }
         exoPlayer.addListener(listener)
@@ -732,6 +770,15 @@ fun LuminaPlayerScreen(
 
     PlayerMediaSession(player = exoPlayer, sessionId = "lumina_player")
 
+    MatchTvRefreshRate(
+        enabled = isTv && matchRefreshRate,
+        player = exoPlayer,
+        window = activity?.window,
+        view = view,
+        streamUrl = request.streamUrl,
+        isZapping = zapPreview != null
+    )
+
     PauseWhenBackgrounded(
         players = remember(exoPlayer) { listOf(exoPlayer) },
         isLive = isTrueLive,
@@ -742,8 +789,31 @@ fun LuminaPlayerScreen(
     LaunchedEffect(isReconnecting, reconnectAttempts, request.streamUrl) {
         if (isReconnecting && reconnectAttempts >= 1) {
             delay((reconnectAttempts * 1500L).coerceAtMost(15_000L))
+            exoPlayer.awaitNotSilenced()
             if (isReconnecting) {
                 exoPlayer.rejoinLive()
+            }
+        }
+    }
+
+    // A live stream that freezes without an error is a dropped stream too.
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            delay(1000L)
+            val now = SystemClock.elapsedRealtime()
+            val stalled = stallWatchdog.isStalled(
+                shouldPlay = latestIsTrueLive && latestAutoReconnect && exoPlayer.playWhenReady &&
+                    exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                    // Idle: a retry is waiting its turn, or the error is on screen.
+                    exoPlayer.playbackState != Player.STATE_IDLE &&
+                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                isPlaying = exoPlayer.isPlaying,
+                positionMs = exoPlayer.playedPositionMs(),
+                nowMs = now
+            )
+            if (stalled) {
+                exoPlayer.stop() // prepare() does nothing unless the player is idle
+                onStreamDropped(error = null, playedUntilMs = stallWatchdog.lastPlayedMs)
             }
         }
     }
@@ -757,6 +827,8 @@ fun LuminaPlayerScreen(
         reconnectAttempts = 0
         readySinceMs = 0L
         attemptsSinceReady = 0
+        stallWatchdog.reset()
+        liveWindowRejoins.reset()
         // A zap or a source picked by hand: earlier failover attempts no longer apply.
         val isAutoFailover = request.itemKey == autoFailoverTarget
         if (!isAutoFailover) failoverTried.clear()
@@ -1559,14 +1631,14 @@ fun LuminaPlayerScreen(
                                 .size(64.dp)
                                 .luminaInteractive(
                                     shape = CircleShape,
-                                    onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
+                                    onClick = { exoPlayer.togglePlay(hasError = errorText != null) }
                                 )
                                 .background(MaterialTheme.colorScheme.primary),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "השהה" else "נגן",
+                                imageVector = if (showsPause) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (showsPause) "השהה" else "נגן",
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(32.dp)
                             )

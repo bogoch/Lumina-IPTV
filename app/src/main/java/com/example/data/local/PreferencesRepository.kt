@@ -186,6 +186,7 @@ class PreferencesRepository(private val context: Context) {
 
     // New Player, Stability, Subtitles, EPG & Reminders Preferences
     private val keyBufferProfile = stringPreferencesKey("buffer_profile")
+    private val keyMatchRefreshRate = booleanPreferencesKey("match_refresh_rate")
     private val keyAutoReconnect = booleanPreferencesKey("auto_reconnect")
     private val keyAutoPlayLastChannel = booleanPreferencesKey("auto_play_last_channel")
     private val keyLastWatchedChannelId = stringPreferencesKey("last_watched_channel_id")
@@ -247,6 +248,11 @@ class PreferencesRepository(private val context: Context) {
 
     val bufferProfile: Flow<BufferProfile> = context.luminaDataStore.data.map { prefs ->
         BufferProfile.fromRaw(prefs[keyBufferProfile])
+    }
+
+    /** TV: match the screen's refresh rate to the stream. Off by default, per device. */
+    val matchRefreshRate: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
+        prefs[keyMatchRefreshRate] ?: false
     }
 
     val autoReconnect: Flow<Boolean> = context.luminaDataStore.data.map { prefs ->
@@ -391,6 +397,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setBufferProfile(profile: BufferProfile) {
         context.luminaDataStore.edit { it[keyBufferProfile] = profile.name }
+    }
+
+    suspend fun setMatchRefreshRate(enabled: Boolean) {
+        context.luminaDataStore.edit { it[keyMatchRefreshRate] = enabled }
     }
 
     suspend fun setAutoReconnect(enabled: Boolean) {
