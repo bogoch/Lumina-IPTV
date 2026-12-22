@@ -3995,7 +3995,7 @@ class LuminaViewModel(
         }
     }
 
-    fun addParallelMatchToMultiView(fixture: FootballFixture) {
+    fun addParallelMatchToMultiView(fixture: FootballFixture, isCasting: Boolean = false) {
         safeScope.launch {
             val all = liveChannels.value
             if (all.size < 2) {
@@ -4015,6 +4015,8 @@ class LuminaViewModel(
             } else {
                 openSportsMultiView()
             }
+            // The split screen took over from the player that was casting: free the provider's connection.
+            if (isCasting && _multiViewChannels.value.isNotEmpty()) com.example.data.cast.Chromecast.stop()
         }
     }
 
