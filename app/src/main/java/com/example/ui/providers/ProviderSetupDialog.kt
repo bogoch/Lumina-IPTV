@@ -113,11 +113,15 @@ fun ProviderSetupDialog(
         }
     }
 
+    fun clearError() {
+        validationError = null
+        if (!saving) canSaveAnyway = false
+    }
+
     fun submit(skipCheck: Boolean) {
         if (saving) return
         val trimmedName = name.trim()
         val trimmedUrl = serverUrl.trim()
-        canSaveAnyway = false
         validationError = when {
             trimmedName.isEmpty() -> "נא להזין שם לפרופיל הספק."
             selectedType == PlaylistType.XTREAM &&
@@ -128,6 +132,8 @@ fun ProviderSetupDialog(
                 "נא לבחור קובץ M3U מהמכשיר."
             else -> null
         }
+        // "Save anyway" stays while it saves: taking it away would drop the TV remote's focus.
+        canSaveAnyway = skipCheck && validationError == null
         if (validationError != null) return
         saving = true
         submitJob[0] = onSubmit(
@@ -146,7 +152,7 @@ fun ProviderSetupDialog(
                 ProviderSaveResult.Saved -> if (isOpen[0]) onDismiss()
                 is ProviderSaveResult.NotSaved -> {
                     validationError = result.message
-                    canSaveAnyway = result.canSaveAnyway
+                    canSaveAnyway = result.canSaveAnyway || skipCheck
                 }
             }
         }
@@ -219,19 +225,19 @@ fun ProviderSetupDialog(
                 LuminaFilterPill(
                     label = "Xtream Codes",
                     selected = selectedType == PlaylistType.XTREAM,
-                    onClick = { selectedType = PlaylistType.XTREAM; validationError = null },
+                    onClick = { selectedType = PlaylistType.XTREAM; clearError() },
                     testTag = "provider_tab_xtream"
                 )
                 LuminaFilterPill(
                     label = "קישור M3U",
                     selected = selectedType == PlaylistType.M3U_URL,
-                    onClick = { selectedType = PlaylistType.M3U_URL; validationError = null },
+                    onClick = { selectedType = PlaylistType.M3U_URL; clearError() },
                     testTag = "provider_tab_m3u_url"
                 )
                 LuminaFilterPill(
                     label = "קובץ M3U",
                     selected = selectedType == PlaylistType.M3U_LOCAL,
-                    onClick = { selectedType = PlaylistType.M3U_LOCAL; validationError = null },
+                    onClick = { selectedType = PlaylistType.M3U_LOCAL; clearError() },
                     testTag = "provider_tab_m3u_file"
                 )
             }
@@ -249,7 +255,7 @@ fun ProviderSetupDialog(
 
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it.take(80); validationError = null },
+                onValueChange = { name = it.take(80); clearError() },
                 label = { Text("שם הפרופיל (לדוגמה: IPTV סלון)") },
                 singleLine = true,
                 colors = fieldColors,
@@ -263,7 +269,7 @@ fun ProviderSetupDialog(
                 PlaylistType.XTREAM -> {
                     OutlinedTextField(
                         value = serverUrl,
-                        onValueChange = { serverUrl = it; validationError = null },
+                        onValueChange = { serverUrl = it; clearError() },
                         label = { Text("כתובת שרת (לדוגמה: http://line.server.tv:8080)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -276,7 +282,7 @@ fun ProviderSetupDialog(
 
                     OutlinedTextField(
                         value = username,
-                        onValueChange = { username = it; validationError = null },
+                        onValueChange = { username = it; clearError() },
                         label = { Text("שם משתמש") },
                         singleLine = true,
                         colors = fieldColors,
@@ -288,7 +294,7 @@ fun ProviderSetupDialog(
 
                     OutlinedTextField(
                         value = password,
-                        onValueChange = { password = it; validationError = null },
+                        onValueChange = { password = it; clearError() },
                         label = { Text("סיסמה") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -312,7 +318,7 @@ fun ProviderSetupDialog(
                 PlaylistType.M3U_URL -> {
                     OutlinedTextField(
                         value = serverUrl,
-                        onValueChange = { serverUrl = it; validationError = null },
+                        onValueChange = { serverUrl = it; clearError() },
                         label = { Text("קישור לרשימת M3U / M3U8") },
                         singleLine = true,
                         leadingIcon = {
@@ -388,17 +394,17 @@ fun ProviderSetupDialog(
                     color = LiveCrimsonText,
                     modifier = Modifier.testTag("provider_error")
                 )
-                if (canSaveAnyway) {
-                    OutlinedButton(
-                        onClick = { submit(skipCheck = true) },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("save_provider_anyway_button")
-                    ) {
-                        Text("שמור בכל זאת, בלי בדיקה")
-                    }
+            }
+            if (canSaveAnyway) {
+                OutlinedButton(
+                    onClick = { submit(skipCheck = true) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("save_provider_anyway_button")
+                ) {
+                    Text("שמור בכל זאת, בלי בדיקה")
                 }
             }
 
