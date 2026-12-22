@@ -492,6 +492,12 @@ fun LuminaPlayerScreen(
         ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(loadControl)
+            .apply {
+                if (handlesAudioFocus(isTv, isAudible = true)) {
+                    setAudioAttributes(MovieAudioAttributes, /* handleAudioFocus = */ true)
+                    setHandleAudioBecomingNoisy(true)
+                }
+            }
             .build()
     }
 

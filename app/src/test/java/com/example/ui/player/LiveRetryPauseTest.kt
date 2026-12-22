@@ -98,6 +98,13 @@ class LiveRetryPauseTest {
     }
 
     @Test
+    fun onlyTheAudiblePlayerOnAPhoneFollowsAudioFocus() {
+        assertTrue(handlesAudioFocus(isTv = false, isAudible = true))
+        assertFalse(handlesAudioFocus(isTv = false, isAudible = false))
+        assertFalse(handlesAudioFocus(isTv = true, isAudible = true))
+    }
+
+    @Test
     fun automaticFailoverKeepsAPauseButAChosenChannelPlays() {
         assertFalse(StreamErrorPolicy.playAfterLoad(isAutoFailover = true, wasPlaying = false))
         assertTrue(StreamErrorPolicy.playAfterLoad(isAutoFailover = true, wasPlaying = true))

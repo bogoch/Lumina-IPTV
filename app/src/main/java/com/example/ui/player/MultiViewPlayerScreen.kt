@@ -239,10 +239,24 @@ fun MultiViewPlayerScreen(
         }
     }
 
+    fun activatePane(slot: Int) {
+        activeAudioSlot = slot
+        // Phone: a call or unplugged headphones may have paused the pane, and panes have no play button.
+        if (!isTv) players[slot].play()
+    }
+
     // Sync audio focus across all active panes
     LaunchedEffect(activeAudioSlot, slotCount) {
         players.forEachIndexed { idx, p ->
             p.volume = if (idx == activeAudioSlot && idx < slotCount) 1f else 0f
+        }
+        if (!isTv) {
+            // Let go of the focus first, then take it for the pane that is heard.
+            players.indices.sortedBy { it == activeAudioSlot }.forEach { idx ->
+                val handles = handlesAudioFocus(isTv, isAudible = idx == activeAudioSlot && idx < slotCount)
+                players[idx].setAudioAttributes(MovieAudioAttributes, handles)
+                players[idx].setHandleAudioBecomingNoisy(handles)
+            }
         }
     }
 
@@ -358,7 +372,7 @@ fun MultiViewPlayerScreen(
                             isAudioActive = activeAudioSlot == 0,
                             slotIndex = 0,
                             isCompact = true,
-                            onActivateAudio = { activeAudioSlot = 0 },
+                            onActivateAudio = { activatePane(0) },
                             onSwapChannel = { pickerSlot = 0 },
                             onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
                             modifier = Modifier
@@ -371,7 +385,7 @@ fun MultiViewPlayerScreen(
                             isAudioActive = activeAudioSlot == 1,
                             slotIndex = 1,
                             isCompact = true,
-                            onActivateAudio = { activeAudioSlot = 1 },
+                            onActivateAudio = { activatePane(1) },
                             onSwapChannel = { pickerSlot = 1 },
                             onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
                             modifier = Modifier
@@ -391,7 +405,7 @@ fun MultiViewPlayerScreen(
                             isAudioActive = activeAudioSlot == 2,
                             slotIndex = 2,
                             isCompact = true,
-                            onActivateAudio = { activeAudioSlot = 2 },
+                            onActivateAudio = { activatePane(2) },
                             onSwapChannel = { pickerSlot = 2 },
                             onPromoteFullscreen = { onPromoteToFullscreen(channels[2]) },
                             modifier = Modifier
@@ -404,7 +418,7 @@ fun MultiViewPlayerScreen(
                             isAudioActive = activeAudioSlot == 3,
                             slotIndex = 3,
                             isCompact = true,
-                            onActivateAudio = { activeAudioSlot = 3 },
+                            onActivateAudio = { activatePane(3) },
                             onSwapChannel = { pickerSlot = 3 },
                             onPromoteFullscreen = { onPromoteToFullscreen(channels[3]) },
                             modifier = Modifier
@@ -424,7 +438,7 @@ fun MultiViewPlayerScreen(
                         isAudioActive = activeAudioSlot == 0,
                         slotIndex = 0,
                         isCompact = false,
-                        onActivateAudio = { activeAudioSlot = 0 },
+                        onActivateAudio = { activatePane(0) },
                         onSwapChannel = { pickerSlot = 0 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
                         modifier = Modifier
@@ -437,7 +451,7 @@ fun MultiViewPlayerScreen(
                         isAudioActive = activeAudioSlot == 1,
                         slotIndex = 1,
                         isCompact = false,
-                        onActivateAudio = { activeAudioSlot = 1 },
+                        onActivateAudio = { activatePane(1) },
                         onSwapChannel = { pickerSlot = 1 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
                         modifier = Modifier
@@ -456,7 +470,7 @@ fun MultiViewPlayerScreen(
                         isAudioActive = activeAudioSlot == 0,
                         slotIndex = 0,
                         isCompact = false,
-                        onActivateAudio = { activeAudioSlot = 0 },
+                        onActivateAudio = { activatePane(0) },
                         onSwapChannel = { pickerSlot = 0 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[0]) },
                         modifier = Modifier
@@ -469,7 +483,7 @@ fun MultiViewPlayerScreen(
                         isAudioActive = activeAudioSlot == 1,
                         slotIndex = 1,
                         isCompact = false,
-                        onActivateAudio = { activeAudioSlot = 1 },
+                        onActivateAudio = { activatePane(1) },
                         onSwapChannel = { pickerSlot = 1 },
                         onPromoteFullscreen = { onPromoteToFullscreen(channels[1]) },
                         modifier = Modifier
