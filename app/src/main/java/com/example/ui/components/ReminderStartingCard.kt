@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,7 +52,11 @@ fun ReminderCardHost(
     reminder: ReminderEvents.Reminder,
     onWatchNow: () -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Another card is on screen: this one waits for it, so there are never two. */
+    held: Boolean = false,
+    /** Whether a card of this reminder is on screen now (it hides between "soon" and "now"). */
+    onShowingChange: (Boolean) -> Unit = {}
 ) {
     var phase by remember(reminder) {
         mutableStateOf(
@@ -59,9 +64,10 @@ fun ReminderCardHost(
             else ReminderCardPhase.NOW
         )
     }
-    LaunchedEffect(reminder, phase) {
+    LaunchedEffect(reminder, phase, held) {
         when (phase) {
             ReminderCardPhase.SOON -> {
+                if (held) return@LaunchedEffect
                 delay(SOON_CARD_MS)
                 phase = ReminderCardPhase.WAITING
             }
@@ -72,7 +78,14 @@ fun ReminderCardHost(
             ReminderCardPhase.NOW -> Unit
         }
     }
-    BackHandler(enabled = phase != ReminderCardPhase.WAITING, onBack = onCancel)
+    val showing = !held && phase != ReminderCardPhase.WAITING
+    val latestShowingChange by rememberUpdatedState(onShowingChange)
+    DisposableEffect(showing) {
+        latestShowingChange(showing)
+        onDispose { latestShowingChange(false) }
+    }
+    if (held) return
+    BackHandler(enabled = showing, onBack = onCancel)
     when (phase) {
         ReminderCardPhase.SOON -> ReminderCard(
             title = "מתחיל ${ReminderEvents.startsInText(reminder.startTimeMs, System.currentTimeMillis())}: " +

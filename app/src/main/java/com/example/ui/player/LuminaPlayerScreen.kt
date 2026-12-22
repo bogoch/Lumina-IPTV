@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,6 +109,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.State
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -189,13 +193,15 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.BreakUi
 import com.example.viewmodel.EpgNowNext
+import com.example.viewmodel.HalfTimeOffer
 import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun LuminaPlayerScreen(
     request: PlaybackRequest,
@@ -258,6 +264,16 @@ fun LuminaPlayerScreen(
     onDismissGoalAlert: () -> Unit = {},
     /** "Switch to the match" on a goal alert: plays from just before the goal where it can. */
     onWatchGoal: (LiveGoalAlert) -> Unit = { onOpenParallelFixture(it.fixture) },
+    /** "הפסקה" (see MatchBreak). A State, read only by the small parts that count down. */
+    breakUi: State<BreakUi?> = NO_BREAK,
+    onStartBreak: (Int) -> Unit = {},
+    onReturnFromBreak: () -> Unit = {},
+    onCancelBreak: () -> Unit = {},
+    halfTimeOffer: HalfTimeOffer? = null,
+    onAcceptHalfTimeOffer: () -> Unit = {},
+    onDismissHalfTimeOffer: () -> Unit = {},
+    /** Another card (a reminder) is on screen: the half-time offer waits. */
+    holdOffers: Boolean = false,
     onSaveProgress: (PlaybackRequest, Long, Long) -> Unit,
     onClose: () -> Unit
 ) {
@@ -298,6 +314,10 @@ fun LuminaPlayerScreen(
     var showTracksDialog by remember { mutableStateOf(false) }
     var showAudioSyncDialog by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var showBreakDialog by remember { mutableStateOf(false) }
+    val breakActive by remember(breakUi) { derivedStateOf { breakUi.value != null } }
+    // The return card (drawn by the shell, over the player) is up and holds the remote.
+    val breakReturning by remember(breakUi) { derivedStateOf { breakUi.value?.returning == true } }
     var showCastPicker by remember { mutableStateOf(false) }
     val castAvailable by com.example.data.cast.Chromecast.available.collectAsStateWithLifecycle()
     var isAudioOnlyMode by remember { mutableStateOf(false) }
@@ -361,6 +381,7 @@ fun LuminaPlayerScreen(
     val scheduleCardFocusRequester = remember { FocusRequester() }
     val backupButtonFocusRequester = remember { FocusRequester() }
     val moreButtonFocusRequester = remember { FocusRequester() }
+    val breakPillFocusRequester = remember { FocusRequester() }
     var hudFocusTarget by remember { mutableStateOf(HudFocusTarget.PLAY_PAUSE) }
     // On TV the controls can show "passively" (after a channel change or when a stream starts):
     // the remote then still acts on the video (up/down keep zapping) until OK moves the focus
@@ -559,8 +580,9 @@ fun LuminaPlayerScreen(
     }
 
     // Auto-dismiss live goal alert banner after 8s
-    LaunchedEffect(activeGoalAlert?.timestampMs) {
-        if (activeGoalAlert != null) {
+    LaunchedEffect(activeGoalAlert?.timestampMs, breakReturning) {
+        // One card at a time: a goal waits for the return card, then gets its full 8 seconds.
+        if (activeGoalAlert != null && !breakReturning) {
             delay(8000L)
             onDismissGoalAlert()
         }
@@ -853,9 +875,11 @@ fun LuminaPlayerScreen(
         showTracksDialog,
         showSleepTimerDialog,
         showAudioSyncDialog,
+        showBreakDialog,
         interactionCounter
     ) {
         if (showControls &&
+            !showBreakDialog &&
             !showAudioSyncDialog &&
             !showChannelDrawer &&
             !showMatchStatsDrawer &&
@@ -880,7 +904,7 @@ fun LuminaPlayerScreen(
     // flicker on the TV box), so while one is open it owns the remote and the controls step
     // aside: otherwise the arrows could wander from the menu onto the buttons behind it.
     val isMenuOpen = showMoreMenu || showBackupDialog || showTracksDialog || showSleepTimerDialog ||
-        showAudioSyncDialog || (showScheduleDialog && isTrueLive)
+        showAudioSyncDialog || showBreakDialog || (showScheduleDialog && isTrueLive)
     val isHudVisible = showControls && !isAudioOnlyMode && !showChannelDrawer && !showMatchStatsDrawer &&
         !showScheduleDialog && !isMenuOpen && !isLocked && !isInPipMode
     val isDrawerOpen = (showChannelDrawer || showMatchStatsDrawer || isMenuOpen) && !isLocked && !isInPipMode
@@ -890,7 +914,38 @@ fun LuminaPlayerScreen(
         if (!showControls) hudInteractive = false
     }
 
-    LaunchedEffect(isTv, hudHoldsFocus, isDrawerOpen, isLocked, isInPipMode) {
+    // The return card replaces whatever was open: one thing to answer, and the remote has a clear
+    // place to go back to when the card is gone.
+    LaunchedEffect(breakReturning) {
+        if (breakReturning && !isInPipMode) {
+            showControls = false
+            showChannelDrawer = false
+            showMatchStatsDrawer = false
+            showScheduleDialog = false
+            showMoreMenu = false
+            showBackupDialog = false
+            showTracksDialog = false
+            showSleepTimerDialog = false
+            showAudioSyncDialog = false
+            showBreakDialog = false
+        }
+    }
+
+    // Half-time offer: only over a clear picture. It waits behind anything else on screen, and
+    // its 20 seconds count only while it is seen.
+    val showHalfTimeOffer = halfTimeOffer != null && halfTimeOffer.streamId == request.itemKey && isTrueLive &&
+        !isHudVisible && !isDrawerOpen && !isLocked && !isInPipMode && !isAudioOnlyMode && !showCastPicker &&
+        !breakReturning && errorText == null && !isReconnecting && failoverNotice == null &&
+        (activeGoalAlert == null || antiSpoilerMode) && !holdOffers
+    LaunchedEffect(showHalfTimeOffer, halfTimeOffer?.eventId) {
+        if (showHalfTimeOffer) {
+            delay(20_000L)
+            onDismissHalfTimeOffer()
+        }
+    }
+
+    LaunchedEffect(isTv, hudHoldsFocus, isDrawerOpen, isLocked, isInPipMode, breakReturning) {
+        if (breakReturning) return@LaunchedEffect
         if (hudHoldsFocus && isTv) {
             withFrameNanos { }
             val wanted = when (hudFocusTarget) {
@@ -900,6 +955,7 @@ fun LuminaPlayerScreen(
                 HudFocusTarget.SCHEDULE -> scheduleCardFocusRequester
                 HudFocusTarget.BACKUP -> backupButtonFocusRequester
                 HudFocusTarget.MORE -> moreButtonFocusRequester
+                HudFocusTarget.BREAK -> breakPillFocusRequester
             }
             hudFocusTarget = HudFocusTarget.PLAY_PAUSE
             if (runCatching { wanted.requestFocus() }.isFailure) {
@@ -944,6 +1000,7 @@ fun LuminaPlayerScreen(
             showTracksDialog -> showTracksDialog = false
             showAudioSyncDialog -> showAudioSyncDialog = false
             showSleepTimerDialog -> showSleepTimerDialog = false
+            showBreakDialog -> showBreakDialog = false
             showMatchStatsDrawer -> showMatchStatsDrawer = false
             showChannelDrawer -> showChannelDrawer = false
             isAudioOnlyMode -> isAudioOnlyMode = false
@@ -959,6 +1016,7 @@ fun LuminaPlayerScreen(
     }
 
     BackHandler(onBack = ::handleBackAction)
+    BackHandler(enabled = showHalfTimeOffer, onBack = onDismissHalfTimeOffer)
 
     val resizeMode = when (aspectRatioMode) {
         AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -1009,6 +1067,11 @@ fun LuminaPlayerScreen(
                 // The "next episode" card is up and the controls are not: OK plays it now.
                 if (keyEvent.key.isOkKey() && showNextEpisodeCard && !hudHoldsFocus && !isDrawerOpen) {
                     onPlayNextEpisode()
+                    return@onPreviewKeyEvent true
+                }
+                // The half-time offer is up and the controls are not: OK accepts it.
+                if (keyEvent.key.isOkKey() && showHalfTimeOffer && channelDigitBuffer.isEmpty()) {
+                    if (keyEvent.nativeKeyEvent.repeatCount == 0) onAcceptHalfTimeOffer()
                     return@onPreviewKeyEvent true
                 }
                 val action = resolvePlayerKey(
@@ -1520,7 +1583,7 @@ fun LuminaPlayerScreen(
 
         // Smart Live Goal Alert Banner (only for OTHER parallel matches; active match is auto-silenced!)
         AnimatedVisibility(
-            visible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode,
+            visible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode && !breakReturning,
             enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
             exit = fadeOut(tween(150)),
             modifier = Modifier
@@ -1642,6 +1705,36 @@ fun LuminaPlayerScreen(
                     }
                 }
             }
+        }
+
+        // "הפסקה": where the viewer returns and when. With the controls up the pill there says it.
+        val chipVisible = breakActive && !breakReturning && !isHudVisible && !isDrawerOpen && !isLocked &&
+            !isInPipMode && !isAudioOnlyMode && channelDigitBuffer.isEmpty() &&
+            // On a phone the top banners take the whole width.
+            (isTv || (!showHalfTimeOffer && !isReconnecting && failoverNotice == null && activeGoalAlert == null))
+        AnimatedVisibility(
+            visible = chipVisible,
+            enter = fadeIn(tween(200, easing = EaseOutStrong)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .safeDrawingPadding()
+                .padding(top = if (isTv) 24.dp else 12.dp, end = if (isTv) 36.dp else 12.dp)
+        ) { BreakChip(breakUi) }
+
+        // Kept while it fades out, after the offer itself is already gone.
+        val lastOffer = remember { mutableStateOf<HalfTimeOffer?>(null) }
+        if (halfTimeOffer != null) lastOffer.value = halfTimeOffer
+        AnimatedVisibility(
+            visible = showHalfTimeOffer,
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 24.dp, start = 16.dp, end = 16.dp)
+        ) {
+            lastOffer.value?.let { HalfTimeOfferCard(it, onAcceptHalfTimeOffer, onDismissHalfTimeOffer) }
         }
 
         // Gesture Feedback HUD (Brightness / Volume / Double-Tap ±10s)
@@ -1979,6 +2072,8 @@ fun LuminaPlayerScreen(
                                 .testTag("player_play_pause_button")
                                 .size(68.dp)
                                 .focusRequester(playPauseFocusRequester)
+                                // Down, OK: leaving for the ads takes two presses.
+                                .focusProperties { if (isTrueLive) down = breakPillFocusRequester }
                                 .luminaInteractive(
                                     shape = CircleShape,
                                     tvScale = 1.12f,
@@ -2073,6 +2168,14 @@ fun LuminaPlayerScreen(
                             }
                         }
                     }
+                    if (!isTrueLive && breakActive) {
+                        BreakPill(breakUi, breakPillFocusRequester) {
+                            interactionCounter++
+                            hudFocusTarget = HudFocusTarget.BREAK
+                            hudInteractive = true
+                            showBreakDialog = true
+                        }
+                    }
                     if (isTrueLive) {
                         val curProg = nowNext.current
                         val nextProg = nowNext.next
@@ -2080,82 +2183,87 @@ fun LuminaPlayerScreen(
                         // Instant 1-Tap Previous Channel Recall + 1-Tap "התחל מהתחלה" (Start Over) shortcut row
                         val showPrevPill = previousChannel != null && previousChannel.streamId != request.itemKey
                         val showStartOverPill = supportsCatchup && curProg != null
-                        if (showPrevPill || showStartOverPill) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (showPrevPill && previousChannel != null) {
-                                    Surface(
-                                        color = ObsidianSurface.copy(alpha = 0.88f),
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier
-                                            .testTag("player_previous_channel_recall")
-                                            .luminaInteractive(
-                                                shape = RoundedCornerShape(50),
-                                                tvScale = 1.06f,
-                                                unfocusedBorderColor = CinemaGold.copy(alpha = 0.7f),
-                                                onClick = {
-                                                    interactionCounter++
-                                                    onSwitchPreviousChannel()
-                                                }
-                                            )
+                        // Wraps on a narrow phone instead of cutting names.
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BreakPill(breakUi, breakPillFocusRequester) {
+                                interactionCounter++
+                                hudFocusTarget = HudFocusTarget.BREAK
+                                hudInteractive = true
+                                showBreakDialog = true
+                            }
+                            if (showPrevPill && previousChannel != null) {
+                                Surface(
+                                    color = ObsidianSurface.copy(alpha = 0.88f),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .testTag("player_previous_channel_recall")
+                                        .luminaInteractive(
+                                            shape = RoundedCornerShape(50),
+                                            tvScale = 1.06f,
+                                            unfocusedBorderColor = CinemaGold.copy(alpha = 0.7f),
+                                            onClick = {
+                                                interactionCounter++
+                                                onSwitchPreviousChannel()
+                                            }
+                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.History,
-                                                contentDescription = "חזרה לערוץ הקודם",
-                                                tint = CinemaGold,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "חזור אל ${Bidi.isolate(previousChannel.name)}",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = PlatinumText,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.History,
+                                            contentDescription = "חזרה לערוץ הקודם",
+                                            tint = CinemaGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "חזור אל ${Bidi.isolate(previousChannel.name)}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = PlatinumText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
-                                if (showStartOverPill) {
-                                    Surface(
-                                        color = ObsidianSurface.copy(alpha = 0.88f),
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier
-                                            .testTag("player_start_over_pill")
-                                            .luminaInteractive(
-                                                shape = RoundedCornerShape(50),
-                                                tvScale = 1.06f,
-                                                unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.75f),
-                                                onClick = {
-                                                    interactionCounter++
-                                                    onStartOverCurrentProgram()
-                                                }
-                                            )
+                            }
+                            if (showStartOverPill) {
+                                Surface(
+                                    color = ObsidianSurface.copy(alpha = 0.88f),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .testTag("player_start_over_pill")
+                                        .luminaInteractive(
+                                            shape = RoundedCornerShape(50),
+                                            tvScale = 1.06f,
+                                            unfocusedBorderColor = ElectricSapphire.copy(alpha = 0.75f),
+                                            onClick = {
+                                                interactionCounter++
+                                                onStartOverCurrentProgram()
+                                            }
+                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Replay,
-                                                contentDescription = "התחל מהתחלה",
-                                                tint = ElectricSapphire,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "התחל מהתחלה",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = PlatinumText
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.Replay,
+                                            contentDescription = "התחל מהתחלה",
+                                            tint = ElectricSapphire,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "התחל מהתחלה",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = PlatinumText
+                                        )
                                     }
                                 }
                             }
@@ -2500,7 +2608,12 @@ fun LuminaPlayerScreen(
                         isLive = isTrueLive,
                         positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     ),
-                    onCastStarted = { skipLivePause[0] = exoPlayer.playWhenReady; exoPlayer.pause() },
+                    onCastStarted = {
+                        skipLivePause[0] = exoPlayer.playWhenReady
+                        exoPlayer.pause()
+                        // Watching goes on at the TV: nothing may start playing here by itself.
+                        onCancelBreak()
+                    },
                     onDismiss = { showCastPicker = false }
                 )
             }
@@ -2580,6 +2693,25 @@ fun LuminaPlayerScreen(
             )
         }
 
+        // "חזור לכאן בעוד…"
+        if (showBreakDialog) {
+            // Back to the video, free to change channels at once.
+            fun closeToVideo() {
+                showBreakDialog = false
+                hudInteractive = false
+                hudFocusTarget = HudFocusTarget.PLAY_PAUSE
+                showControls = false
+            }
+            BreakChooserDialog(
+                state = breakUi,
+                channelName = request.title,
+                onChoose = { closeToVideo(); onStartBreak(it) },
+                onReturnNow = { closeToVideo(); onReturnFromBreak() },
+                onCancelBreak = { closeToVideo(); onCancelBreak() },
+                onDismiss = { showBreakDialog = false }
+            )
+        }
+
         // SLEEP TIMER DIALOG
         if (showSleepTimerDialog) {
             SleepTimerDialog(
@@ -2609,6 +2741,8 @@ fun LuminaPlayerScreen(
         }
     }
 }
+
+private val NO_BREAK: State<BreakUi?> = mutableStateOf(null)
 
 /** Arrow keys the timeline handles itself on the remote (their key-up is swallowed too). */
 private val SLIDER_REMOTE_KEYS = setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)

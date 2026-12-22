@@ -14,6 +14,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.LayoutDirection
@@ -364,6 +370,112 @@ class AppScreensScreenshotTest {
                 onPromoteToFullscreen = {}, onClose = {})
         }
     }
+
+    // ---------- "הפסקה" ----------
+    private val awayChip = com.example.viewmodel.BreakUi(
+        com.example.viewmodel.BreakTarget("p1", "6", "ספורט 5"), halfTime = false, returning = false,
+        secondsLeft = 160, totalSeconds = 300, atHome = false
+    )
+    private val halfTimeOffer = com.example.viewmodel.HalfTimeOffer("1", "6", "הפועל באר שבע", "יובנטוס")
+
+    /** The player on another channel, with a break running; the video is a flat picture. */
+    @Composable private fun BreakPlayer(
+        isTv: Boolean,
+        ui: com.example.viewmodel.BreakUi?,
+        channel: CachedChannelEntity = channels[1],
+        offer: com.example.viewmodel.HalfTimeOffer? = null,
+        nowTitle: String? = "הליגה האירופית: הפועל באר שבע - יובנטוס"
+    ) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+        val state = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(ui) }
+        Box(Modifier.fillMaxSize()) {
+            LuminaPlayerScreen(
+                request = PlaybackRequest("p1", channel.streamId, MediaContentType.LIVE, channel.name, channel.categoryName, channel.logoUrl, "", epgChannelId = channel.epgChannelId),
+                contextChannels = channels, allLiveChannels = channels, favoriteKeys = favKeys,
+                aspectRatioMode = com.example.data.local.AspectRatioMode.values().first(), isFavorite = true,
+                nowNext = findNowNext.forChannel(channel), findNowNext = findNowNext, onChangeAspectRatio = {},
+                onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = {}, onPlayNextEpisode = {},
+                onOpenMultiView = {}, onSaveProgress = { _, _, _ -> }, onClose = {}, supportsCatchup = true,
+                previousChannel = channels[6], breakUi = state, halfTimeOffer = offer
+            )
+            if (ui?.returning == true) {
+                com.example.ui.player.BreakReturnCard(
+                    state, { nowTitle }, {}, {},
+                    Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+                        .padding(top = 24.dp, start = 16.dp, end = 16.dp)
+                )
+            }
+        }
+    }
+
+    private fun breakShot(name: String, tap: String? = null, hideControls: Boolean = false, content: @Composable () -> Unit) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            LuminaTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    ProvideTvFocusIndication(name.contains("_tv")) { content() }
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(1200)
+        if (hideControls) {
+            composeRule.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.3f, height * 0.7f)) }
+            composeRule.mainClock.advanceTimeBy(1200)
+        }
+        if (tap != null) {
+            composeRule.onNodeWithTag(tap, useUnmergedTree = true).performClick()
+            composeRule.mainClock.advanceTimeBy(1200)
+        }
+        captureScreenRoboImage("build/screenshots/$name.png")
+    }
+
+    private fun returning(halfTime: Boolean) =
+        awayChip.copy(returning = true, secondsLeft = 7, totalSeconds = 10, halfTime = halfTime)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun break_chip_tv() = breakShot("break_chip_tv", hideControls = true) { BreakPlayer(true, awayChip) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun break_controls_tv() = breakShot("break_controls_tv") { BreakPlayer(true, null, channels[6]) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun break_controls_away_tv() = breakShot("break_controls_away_tv") { BreakPlayer(true, awayChip) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun break_chooser_tv() = breakShot("break_chooser_tv", tap = "player_break_pill") { BreakPlayer(true, null, channels[6]) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun break_chooser_away_tv() = breakShot("break_chooser_away_tv", tap = "player_break_pill") { BreakPlayer(true, awayChip) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun break_return_tv() = breakShot("break_return_tv") { BreakPlayer(true, returning(false)) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun break_half_time_tv() = breakShot("break_half_time_tv", hideControls = true) { BreakPlayer(true, null, channels[6], halfTimeOffer) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun break_chip_phone() = breakShot("break_chip_phone", hideControls = true) {
+        BreakPlayer(false, awayChip.copy(halfTime = true, secondsLeft = null))
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun break_controls_phone() = breakShot("break_controls_phone") { BreakPlayer(false, awayChip) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun break_chooser_phone() = breakShot("break_chooser_phone", tap = "player_break_pill") { BreakPlayer(false, null, channels[6]) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun break_return_phone() = breakShot("break_return_phone") {
+        BreakPlayer(false, returning(true).copy(target = com.example.viewmodel.BreakTarget("p1", "13", "Sky Sports Main Event UHD")))
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun break_half_time_phone() = breakShot("break_half_time_phone", hideControls = true) { BreakPlayer(false, null, channels[6], halfTimeOffer) }
+
+    @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
+    fun break_return_phone_land() = breakShot("break_return_phone_land") { BreakPlayer(false, returning(false)) }
+
+    @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
+    fun break_controls_phone_land() = breakShot("break_controls_phone_land") { BreakPlayer(false, awayChip) }
 
     // ---------- Phone portrait ----------
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
