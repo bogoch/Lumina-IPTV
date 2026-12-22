@@ -277,6 +277,8 @@ class LuminaViewModel(
     private val _optimisticWatchlist = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _shortEpgByKey = MutableStateFlow<Map<String, List<CachedEpgEntity>>>(emptyMap())
     private val _zapContextChannels = MutableStateFlow<List<CachedChannelEntity>?>(null)
+    /** Set while a backup source plays in place of the chosen channel; see [ZapNavigator.next]. */
+    private var zapAnchor: ZapAnchor? = null
     private val _previousLiveChannel = MutableStateFlow<CachedChannelEntity?>(null)
     val previousLiveChannel: StateFlow<CachedChannelEntity?> = _previousLiveChannel.asStateFlow()
     private val _multiViewChannels = MutableStateFlow<List<CachedChannelEntity>>(emptyList())
@@ -2267,6 +2269,7 @@ class LuminaViewModel(
         }
         watchTargetJob?.cancel()
         _shownFixtureWatchTarget.value = null
+        zapAnchor = null
         if (!preserveContext) {
             _zapContextChannels.value = contextChannels?.takeIf { it.isNotEmpty() }
         }
@@ -2434,7 +2437,10 @@ class LuminaViewModel(
         val req = _activePlayback.value ?: return
         val streamId = req.itemKey.removePrefix("catchup_").substringBeforeLast('_')
         val ch = liveChannels.value.firstOrNull { it.streamId == streamId } ?: return
-        playLiveChannel(ch)
+        // Same channel as before: up/down stay in the list it was opened from.
+        val anchor = zapAnchor?.takeIf { it.playingId == streamId }
+        playLiveChannel(ch, contextChannels = ZapNavigator.contextFor(_zapContextChannels.value, anchor?.chosenId ?: streamId))
+        zapAnchor = anchor
     }
 
     fun playCatchupProgram(channel: CachedChannelEntity, program: CachedEpgEntity) {
@@ -2642,6 +2648,11 @@ class LuminaViewModel(
         } else {
             null
         }
+        if (type == MediaContentType.LIVE) {
+            // Not opened from a channel list: up/down go through all the channels.
+            _zapContextChannels.value = null
+            zapAnchor = null
+        }
         val epgId = matchedChannel?.epgChannelId.orEmpty()
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
@@ -2686,8 +2697,14 @@ class LuminaViewModel(
         // A preview from before another play/close no longer applies.
         if (zapBase !== current) _zapPreview.value = null
         if (_zapPreview.value == null) zapBase = current
-        val fromKey = _zapPreview.value?.streamId ?: current.itemKey
-        val target = ZapNavigator.next(channels, fromKey, delta) ?: return
+        val preview = _zapPreview.value?.streamId
+        val target = ZapNavigator.next(
+            context = channels,
+            all = liveChannels.value,
+            playingId = preview ?: current.itemKey,
+            anchorId = if (preview == null) zapAnchor?.chosenFor(current.itemKey) else null,
+            delta = delta
+        ) ?: return
         _zapPreview.value = target
         zapJob?.cancel()
         zapJob = safeScope.launch {
@@ -3308,7 +3325,8 @@ class LuminaViewModel(
             if (replay != null) {
                 playGoalReplay(fixture, channel, replay.replayFromMs)
             } else {
-                playLiveChannel(channel, contextChannels = backupCandidates.ifEmpty { null })
+                // The match's channels, starting with the one playing.
+                playLiveChannel(channel, contextChannels = (listOf(channel) + backupCandidates).takeIf { it.size > 1 })
             }
             loadMatchDetails(fixture, fromStatsScreen = false)
         }
@@ -3342,7 +3360,9 @@ class LuminaViewModel(
 
     fun switchToBackupChannel(channel: CachedChannelEntity) {
         val existingBackups = currentBackupChannels.value
+        val anchor = ZapNavigator.anchorAfterSwitch(zapAnchor, _activePlayback.value?.itemKey, channel.streamId)
         playLiveChannel(channel, preserveContext = true)
+        zapAnchor = anchor
         _matchBackupChannels.value = existingBackups
     }
 
