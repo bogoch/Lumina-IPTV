@@ -366,7 +366,10 @@ class FootballApiClient(
         val fresh: List<FootballFixture>,
         /** Some league could not be read, so a missing match proves nothing. */
         val failed: Boolean = false
-    )
+    ) {
+        /** For the home-screen widget: [fixtures] and the called-off matches that are not listed there. */
+        val withCalledOff: List<FootballFixture> get() = (fixtures + fresh).distinctBy { it.eventId }
+    }
 
     /**
      * Today's matches, and in the first hours after midnight also the ones from yesterday that are

@@ -1013,6 +1013,23 @@ fun LuminaAuthenticatedRoot(
                     ReminderEvents.consumeLaunchTarget()?.let(luminaViewModel::openReminderFromNotification)
                 }
             }
+            val openFootball by com.example.widget.FootballLaunch.requested.collectAsStateWithLifecycle()
+            LaunchedEffect(openFootball) {
+                if (openFootball) {
+                    com.example.widget.FootballLaunch.consume()
+                    showFootballCenter = true
+                    luminaViewModel.refreshFootballFixtures(footballDayOffset, userInitiated = true)
+                }
+            }
+            // The home-screen widget draws from what was loaded here; a TV has no widgets.
+            val widgetContext = LocalContext.current.applicationContext
+            LaunchedEffect(footballFixtures, todayFootballFixtures, fixtureBroadcasters, followedTeamsPref) {
+                if (!isHardwareTv) {
+                    com.example.widget.NextMatchWidget.publish(
+                        widgetContext, todayFootballFixtures + footballFixtures, fixtureBroadcasters
+                    )
+                }
+            }
             val dueReminder by ReminderEvents.due.collectAsStateWithLifecycle()
             dueReminder?.let { reminder ->
                 val alreadyWatching = activePlayback?.itemKey == reminder.streamId
