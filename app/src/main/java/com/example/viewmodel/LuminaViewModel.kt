@@ -981,28 +981,13 @@ class LuminaViewModel(
      */
     val searchEpgResults: StateFlow<List<EpgSearchHit>> =
         combine(liveChannels, epgByChannelId, _searchQuery) { channels, epgMap, rawQuery ->
-            val q = rawQuery.trim().lowercase()
-            if (q.length < 2 || channels.isEmpty() || epgMap.isEmpty()) return@combine emptyList()
-            val nowMs = System.currentTimeMillis()
-            val hits = ArrayList<EpgSearchHit>(32)
-            for (ch in channels) {
-                val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
-                    ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
-                    ?: continue
-                for (prog in progs) {
-                    if (prog.endTimeMs <= nowMs) continue
-                    val titleLow = prog.title.lowercase()
-                    val descLow = prog.description.lowercase()
-                    if (titleLow.contains(q) || descLow.contains(q)) {
-                        val isLive = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
-                        hits.add(EpgSearchHit(channel = ch, program = prog, isLiveNow = isLive))
-                    }
-                }
-            }
-            hits.sortedWith(
-                compareByDescending<EpgSearchHit> { it.isLiveNow }
-                    .thenBy { it.program.startTimeMs }
-            ).take(40)
+            val playlistId = channels.firstOrNull()?.playlistId ?: return@combine emptyList()
+            val favourites = favoriteKeys.value
+            EpgSearch.find(
+                channels, epgMap, rawQuery, System.currentTimeMillis(),
+                isFavorite = { favoriteCompositeKey(MediaContentType.LIVE, it) in favourites },
+                measured = StreamQualityMemory.forPlaylist(StreamQualityMemory.all.value, playlistId)
+            )
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
