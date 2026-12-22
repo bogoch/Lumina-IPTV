@@ -342,11 +342,13 @@ fun HeroSpotlightBanner(
     val isTv = LocalIsTvMode.current
     // TV: short enough that the first content rows fit on a 540dp-high screen.
     val bannerHeight: Dp = if (isTv) 220.dp else 300.dp
+    // Phone, live: there is no artwork to show off, so the banner only takes what its text needs.
+    val compact = !isTv && isLive
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(bannerHeight)
+            .then(if (compact) Modifier.heightIn(min = 240.dp) else Modifier.height(bannerHeight))
             .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
             .background(ObsidianSurface)
     ) {
@@ -357,7 +359,7 @@ fun HeroSpotlightBanner(
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 error = defaultBackdrop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.matchParentSize()
             )
         } else {
             // Live channels only have a small logo: blowing it up to the whole banner gave a
@@ -366,14 +368,14 @@ fun HeroSpotlightBanner(
                 painter = defaultBackdrop,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.matchParentSize()
             )
         }
 
         // Cinematic directional & bottom gradient scrims
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.verticalGradient(
                         0.0f to ObsidianCanvas.copy(alpha = 0.25f),
@@ -384,7 +386,7 @@ fun HeroSpotlightBanner(
         )
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
                         0.0f to ObsidianCanvas.copy(alpha = 0.78f),
@@ -393,13 +395,13 @@ fun HeroSpotlightBanner(
                 )
         )
 
-        // Live: the channel logo at its real size in the empty top corner (TV with side cards: before the title).
-        if (isLive && backdropUrl.isNotBlank() && (!isTv || sideContent == null)) {
+        // TV, live: the channel logo at its real size in the empty top corner (with side cards: before the title).
+        if (isTv && isLive && backdropUrl.isNotBlank() && sideContent == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(if (isTv) 24.dp else 20.dp)
-                    .size(if (isTv) 96.dp else 88.dp)
+                    .padding(24.dp)
+                    .size(96.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
                     .padding(12.dp),
@@ -426,45 +428,78 @@ fun HeroSpotlightBanner(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(if (isTv) 8.dp else 10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isLive) {
-                        LiveBadge()
-                    }
-                    if (badgeText.isNotBlank()) {
-                        Surface(
-                            color = ObsidianSurfaceElevated.copy(alpha = 0.82f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder)
-                        ) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = PlatinumText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .widthIn(max = if (isTv) 320.dp else 240.dp)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                val badges: @Composable () -> Unit = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isLive) {
+                            LiveBadge()
+                        }
+                        if (badgeText.isNotBlank()) {
+                            Surface(
+                                color = ObsidianSurfaceElevated.copy(alpha = 0.82f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, ObsidianGlassBorder)
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PlatinumText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .widthIn(max = if (isTv) 320.dp else 240.dp)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // TV with side cards: the logo can't go in the corner, so it sits before the name.
-                    if (isLive && isTv && sideContent != null && backdropUrl.isNotBlank()) {
+                val titleRow: @Composable () -> Unit = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // TV with side cards: the logo can't go in the corner, so it sits before the name.
+                        if (isLive && isTv && sideContent != null && backdropUrl.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
+                                    .padding(6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = backdropUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.displaySmall,
+                            color = PlatinumText,
+                            maxLines = if (isTv) 1 else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (compact && backdropUrl.isNotBlank()) {
+                    // Phone, live: the channel logo sits beside its name, not alone in a corner.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(ObsidianSurfaceElevated.copy(alpha = 0.7f))
-                                .padding(6.dp),
+                                .padding(8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             AsyncImage(
@@ -474,14 +509,14 @@ fun HeroSpotlightBanner(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            badges()
+                            titleRow()
+                        }
                     }
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = PlatinumText,
-                        maxLines = if (isTv) 1 else 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                } else {
+                    badges()
+                    titleRow()
                 }
 
                 if (subtitle.isNotBlank()) {
