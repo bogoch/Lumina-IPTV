@@ -649,6 +649,11 @@ class LuminaViewModel(
         .map { it?.id }
         .distinctUntilChanged()
 
+    /** Channels picked by hand for matches, per league, of the active provider. */
+    private val leagueChannelMemory: StateFlow<Map<String, List<String>>> = activePlaylistId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyMap()) else prefsRepo.leagueChannels(id) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     /**
      * The playlist whose movies and series should be read, or null in live-only mode. Built on the
      * DataStore flow (not [liveOnlyModePref], which starts as false) so a weak device never loads the
@@ -3216,6 +3221,22 @@ class LuminaViewModel(
         return relevant
     }
 
+    private val upcomingDays = com.example.data.football.UpcomingDaysCache()
+
+    /**
+     * Today's matches and those of the coming days, for "my teams" on an empty day. Highlightly is
+     * read from cache only. Nothing here reaches the shown day, goal alerts or reminders. Runs in
+     * the caller's scope, so closing the hub stops it.
+     */
+    suspend fun loadUpcomingFixtures(): com.example.data.football.UpcomingDays {
+        val leagues = prefsRepo.followedLeagues.first()
+        val ahead = upcomingDays.load(leagues) { offset ->
+            footballApiClient.fetchScoreboardDay(leagues, offset, QuotaUse.CACHE_ONLY)
+        }
+        // Today's are already held; fetching them again would restamp what goal alerts read.
+        return ahead.copy(fixtures = footballDays.today.value + ahead.fixtures)
+    }
+
     /** Selects the football hub's day tab and loads its matches. */
     fun refreshFootballFixtures(
         dayOffset: Int = footballDays.selectedDay.value,
@@ -3674,9 +3695,16 @@ class LuminaViewModel(
     fun playFixtureOnChannel(
         fixture: FootballFixture,
         channel: CachedChannelEntity,
-        resolution: MatchStreamResolution
+        resolution: MatchStreamResolution,
+        /** The viewer chose this channel from the list: remember it for the league. */
+        pickedByHand: Boolean = false
     ) {
         _pendingStreamPicker.value = null
+        if (pickedByHand) safeScope.launch {
+            prefsRepo.rememberLeagueChannel(
+                channel.playlistId, FootballDirectory.canonicalLeagueSlug(fixture.leagueSlug), channel.streamId
+            )
+        }
         val allChannels = liveChannels.value
         safeScope.launch {
             // "Switch source" offers only channels the guide confirms plus other feeds of this channel,
@@ -3751,7 +3779,7 @@ class LuminaViewModel(
      * the same. Scanning ~14k channels takes seconds on a TV stick, so the drawer's button used to
      * appear late; now each match is looked up once (and the drawer's other matches ahead of time).
      */
-    private data class WatchLookupStamp(val channels: Int, val epg: Int, val favorites: Int, val preferIsraeli: Boolean)
+    private data class WatchLookupStamp(val channels: Int, val epg: Int, val favorites: Int, val preferIsraeli: Boolean, val picks: Int)
     private class CachedWatchLookup(
         val stamp: WatchLookupStamp,
         val atMs: Long,
@@ -3771,7 +3799,8 @@ class LuminaViewModel(
         channels = System.identityHashCode(liveChannels.value),
         epg = System.identityHashCode(epgByChannelId.value),
         favorites = System.identityHashCode(favoriteKeys.value),
-        preferIsraeli = preferIsraeliStreamsPref.value
+        preferIsraeli = preferIsraeliStreamsPref.value,
+        picks = System.identityHashCode(leagueChannelMemory.value)
     )
 
     private fun cachedWatchLookup(fixture: FootballFixture, stamp: WatchLookupStamp, nowMs: Long): CachedWatchLookup? =
@@ -3801,7 +3830,10 @@ class LuminaViewModel(
                     channels = channels,
                     epgByChannelId = epgByChannelId.value,
                     favoriteKeys = favoriteKeys.value,
-                    preferIsraeliStreams = preferIsraeliStreamsPref.value
+                    preferIsraeliStreams = preferIsraeliStreamsPref.value,
+                    rememberedIds = leagueChannelMemory.value[
+                        FootballDirectory.canonicalLeagueSlug(fixture.leagueSlug)
+                    ].orEmpty()
                 )
             }.getOrNull()
         } finally {

@@ -36,6 +36,8 @@ import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.WatchProgress
 import com.example.data.football.MatchStreamResolution
+import com.example.data.football.MatchStatusState
+import com.example.data.football.FootballFixture
 import com.example.data.football.RankedStreamCandidate
 import com.example.data.iptv.SeriesDetails
 import com.example.data.iptv.SeriesEpisode
@@ -285,15 +287,40 @@ class AppScreensScreenshotTest {
         onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}, initialCategory = category
     )
 
-    @Composable private fun Football(isTv: Boolean, notice: String? = null, pickedTab: Int? = null) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+    @Composable private fun Football(
+        isTv: Boolean, notice: String? = null, pickedTab: Int? = null,
+        followedTeams: Set<String> = setOf("Juventus"), upcoming: List<FootballFixture> = emptyList()
+    ) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         FootballCenterDialog(
             sportsHub = sportsHub, fixtures = SampleFootball.fixtures, fixturesLoading = false, dayOffset = 0,
-            followedLeagues = setOf("uefa.europa"), followedTeams = setOf("Juventus"), antiSpoilerMode = false,
+            followedLeagues = setOf("uefa.europa"), followedTeams = followedTeams, antiSpoilerMode = false,
             preferIsraeliStreams = true, scheduledReminderKeys = emptySet(), onSelectDayOffset = {}, onRefreshFixtures = {},
             onToggleLeague = {}, onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {},
             onWatchFixture = {}, onToggleFixtureReminder = {}, onPlayChannel = { _, _ -> }, onOpenSportsMultiView = {},
-            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice, pickedTab = pickedTab
+            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice, pickedTab = pickedTab, loadUpcoming = { com.example.data.football.UpcomingDays(upcoming) }
         )
+    }
+
+    private fun nextMatches() = listOf("Arsenal" to "Chelsea", "Liverpool" to "Everton").mapIndexed { i, (home, away) ->
+        SampleFootball.main.copy(
+            eventId = "n$i", homeTeam = home, awayTeam = away, statusState = MatchStatusState.PRE,
+            statusDetail = "", homeScore = "", awayScore = "", kickoffMs = now + (i * 3 + 1) * 86_400_000L
+        )
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun football_next_matches_tv() = capture("football_next_matches_tv") {
+        Football(true, pickedTab = 1, followedTeams = setOf("arsenal", "liverpool"), upcoming = nextMatches())
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun football_next_matches_phone() = capture("football_next_matches_phone") {
+        Football(false, pickedTab = 1, followedTeams = setOf("arsenal", "liverpool"), upcoming = nextMatches())
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun football_next_none_phone() = capture("football_next_none_phone") {
+        Football(false, pickedTab = 1, followedTeams = setOf("liverpool"))
     }
 
     @Composable private fun MovieDetail() = DetailOverlayScreen(
@@ -499,7 +526,7 @@ class AppScreensScreenshotTest {
     fun football_channel_picker_tv() = capture("football_channel_picker_tv") {
         MatchStreamPickerDialog(
             MatchStreamResolution(SampleFootball.main, null, listOf(6, 7, 4).mapIndexed { i, c ->
-                RankedStreamCandidate(channels[c], 100 - i, if (i == 0) "מופיע בלוח השידורים" else "ערוץ ספורט", "FHD", true, i == 0)
+                RankedStreamCandidate(channels[c], 100 - i, if (i == 0) "מופיע בלוח השידורים" else "ערוץ ספורט", "FHD", true, i == 0, pickedLastTime = i == 0)
             }), {}, {}
         )
     }

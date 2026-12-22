@@ -54,6 +54,27 @@ class ScoreboardDayTest {
         return espn(id, "STATUS", state).replace("2026-12-22T20:00Z", iso)
     }
 
+    private fun failing(respond: (okhttp3.Request) -> Pair<Int, String>) = FootballApiClient(
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val (code, body) = respond(chain.request())
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+    )
+
+    @Test
+    fun offlineDayIsMarkedFailed() = runBlocking {
+        val day = failing { throw java.io.IOException("offline") }.fetchScoreboardDay(setOf("eng.1"), 1)
+        assertEquals(true, day.failed)
+        assertEquals(0, day.fixtures.size)
+    }
+
+    @Test
+    fun errorReplyIsMarkedFailedAndNoMatchesIsNot() = runBlocking {
+        assertEquals(true, failing { 500 to "" }.fetchScoreboardDay(setOf("eng.1"), 1).failed)
+        assertEquals(false, failing { 200 to "{\"events\":[]}" }.fetchScoreboardDay(setOf("eng.1"), 1).failed)
+    }
+
     @Test
     fun matchStillPlayingAfterMidnightStaysInToday() = runBlocking {
         val events = listOf(

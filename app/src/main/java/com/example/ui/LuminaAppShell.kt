@@ -1082,6 +1082,7 @@ fun LuminaAuthenticatedRoot(
                     onDismiss = { showFootballCenter = false },
                     fixtureBroadcasters = fixtureBroadcasters,
                     notice = footballCenterNotice,
+                    loadUpcoming = luminaViewModel::loadUpcomingFixtures,
                     pickedTab = footballTab,
                     onPickTab = { footballTab = it }
                 )
@@ -1093,7 +1094,7 @@ fun LuminaAuthenticatedRoot(
                 MatchStreamPickerDialog(
                     resolution = streamPicker,
                     onSelectChannel = { ch ->
-                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker)
+                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker, pickedByHand = true)
                     },
                     onDismiss = luminaViewModel::dismissStreamPicker
                 )
