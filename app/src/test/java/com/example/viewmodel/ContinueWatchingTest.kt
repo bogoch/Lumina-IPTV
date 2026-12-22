@@ -114,8 +114,9 @@ class ContinueWatchingTest {
     }
 
     @Test
-    fun oneCardPerSeries_andAnEpisodeInProgressWins() {
-        assertEquals(listOf("e3"), row(episode("e4", 95), episode("e3", 50), episode("e2", 40)))
+    fun oneCardPerSeries_byItsNewestEpisode() {
+        assertEquals(listOf("e4+"), row(episode("e4", 95), episode("e3", 85), episode("e2", 40)))
+        assertEquals(listOf("e3"), row(episode("e3", 50), episode("e4", 95), episode("e2", 40)))
         assertEquals(listOf("a2+", "b1"), row(episode("a2", 95, "a"), episode("b1", 30, "b"), episode("a1", 95, "a")))
         // Opened for a moment: neither in progress nor watched.
         assertEquals(listOf("e2+"), row(episode("e3", 1), episode("e2", 95)))
@@ -128,6 +129,12 @@ class ContinueWatchingTest {
         assertEquals(emptyList<String>(), row(episode("e2", 95, daysAgo = 15)))
         assertEquals(emptyList<String>(), row(episode("e2", 95), last = setOf(ContinueWatching.episodeKey("pl", "e2"))))
         assertEquals(emptyList<String>(), row(episode("e2", 95, series = "")))
+    }
+
+    @Test
+    fun anEpisodeInProgressStays_whenTheNewerOneOffersNoNext() {
+        assertEquals(listOf("e5"), row(marked("e1"), episode("e5", 50), episode("e4", 95)))
+        assertEquals(listOf("e3"), row(episode("e4", 95), episode("e3", 50), last = setOf(ContinueWatching.episodeKey("pl", "e4"))))
     }
 
     /** What removing [item] leaves in the row, stored the way the ViewModel does it. */

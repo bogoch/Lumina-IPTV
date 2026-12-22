@@ -87,6 +87,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -3165,13 +3166,18 @@ class LuminaViewModel(
 
     fun removeFromWatchHistory(item: WatchProgress) {
         safeScope.launch {
-            // First, so "next episode" doesn't show up in place of the episode that goes away.
-            ContinueWatching.toCloseOnRemove(watchHistory.value, item, System.currentTimeMillis())
-                ?.let { cloudRepo.upsertWatchProgress(currentUserId, it, it.id) }
+            // Each write shows in the history at once but returns only when the server answers, which
+            // offline is much later: both are started here, in this order, and not waited for.
+            // First this one, so "next episode" doesn't show up in place of the episode that goes away.
+            ContinueWatching.toCloseOnRemove(watchHistory.value, item, System.currentTimeMillis())?.let {
+                launch(start = CoroutineStart.UNDISPATCHED) { cloudRepo.upsertWatchProgress(currentUserId, it, it.id) }
+            }
             // A finished episode stays in the history: it keeps its "watched" mark on the series page.
             val isNextCard = MediaContentType.fromRaw(item.contentType) == MediaContentType.EPISODE &&
                 ContinueWatching.isWatched(item)
-            if (!isNextCard) cloudRepo.deleteWatchHistoryItem(currentUserId, item.id)
+            if (!isNextCard) {
+                launch(start = CoroutineStart.UNDISPATCHED) { cloudRepo.deleteWatchHistoryItem(currentUserId, item.id) }
+            }
             withContext(Dispatchers.IO) { watchNext.remove(item.itemKey) }
         }
     }

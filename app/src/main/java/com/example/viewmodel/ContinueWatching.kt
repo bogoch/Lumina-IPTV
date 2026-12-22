@@ -124,8 +124,9 @@ object ContinueWatching {
     fun episodeKey(playlistId: String, episodeId: String): String = "$playlistId::$episodeId"
 
     /**
-     * The row, from [history] (newest first). A series has one card: its newest episode in
-     * progress, else "next episode" when the last one was really watched to its end lately.
+     * The row, from [history] (newest first). A series has one card, by its newest
+     * episode: in progress, or "next episode" when it was really watched to its end lately. When
+     * that one gives no card (marked by hand, long ago, the last), its newest episode in progress.
      * [lastEpisodes] holds the [episodeKey]s known to have no episode after them.
      */
     fun rowFor(
@@ -135,20 +136,19 @@ object ContinueWatching {
         lastEpisodes: Set<String> = emptySet(),
         limit: Int = 15
     ): List<Card> {
+        fun cardOf(item: WatchProgress): Card? = when {
+            isShown(item) -> Card(item)
+            !isEpisodeOfSeries(item) || !isWatched(item) || isMarkedByHand(item) || !isRecent(item, nowMs) -> null
+            episodeKey(playlistId, item.itemKey) in lastEpisodes -> null
+            else -> Card(item, isNext = true)
+        }
         val own = history.filter { it.playlistId == playlistId }
-        val seriesInProgress = own.filter { isEpisodeOfSeries(it) && isShown(it) }.map { it.seriesId }.toSet()
-        val seriesDone = HashSet<String>()
+        val cardOfSeries = own.filter { isEpisodeOfSeries(it) && (isShown(it) || isWatched(it)) }
+            .groupBy { it.seriesId }
+            .mapValues { (_, episodes) -> cardOf(episodes.first()) ?: episodes.firstOrNull(::isShown)?.let { Card(it) } }
         return own.asSequence()
             .mapNotNull { item ->
-                when {
-                    !isEpisodeOfSeries(item) -> if (isShown(item)) Card(item) else null
-                    isShown(item) -> if (seriesDone.add(item.seriesId)) Card(item) else null
-                    // Only the newest watched episode of a series counts.
-                    item.seriesId in seriesInProgress || !isWatched(item) || !seriesDone.add(item.seriesId) -> null
-                    isMarkedByHand(item) || !isRecent(item, nowMs) -> null
-                    episodeKey(playlistId, item.itemKey) in lastEpisodes -> null
-                    else -> Card(item, isNext = true)
-                }
+                if (isEpisodeOfSeries(item)) cardOfSeries[item.seriesId]?.takeIf { it.item === item } else cardOf(item)
             }
             .take(limit)
             .toList()
