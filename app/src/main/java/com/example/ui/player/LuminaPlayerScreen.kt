@@ -218,6 +218,8 @@ fun LuminaPlayerScreen(
     onOpenCatchupArchive: () -> Unit = {},
     bufferProfile: BufferProfile = BufferProfile.BALANCED,
     autoReconnectEnabled: Boolean = true,
+    /** TV: switch the screen to a refresh rate that fits the stream. */
+    matchRefreshRate: Boolean = false,
     subtitleStyle: SubtitleStylePrefs = SubtitleStylePrefs(),
     backupChannels: List<CachedChannelEntity> = emptyList(),
     liveFixtures: List<FootballFixture> = emptyList(),
@@ -732,6 +734,15 @@ fun LuminaPlayerScreen(
     }
 
     PlayerMediaSession(player = exoPlayer, sessionId = "lumina_player")
+
+    MatchTvRefreshRate(
+        enabled = isTv && matchRefreshRate,
+        player = exoPlayer,
+        window = activity?.window,
+        view = view,
+        streamUrl = request.streamUrl,
+        isZapping = zapPreview != null
+    )
 
     PauseWhenBackgrounded(
         players = remember(exoPlayer) { listOf(exoPlayer) },

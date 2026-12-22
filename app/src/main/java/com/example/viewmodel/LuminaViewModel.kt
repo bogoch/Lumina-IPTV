@@ -332,6 +332,9 @@ class LuminaViewModel(
     val bufferProfilePref: StateFlow<BufferProfile> = prefsRepo.bufferProfile
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), BufferProfile.BALANCED)
 
+    val matchRefreshRatePref: StateFlow<Boolean> = prefsRepo.matchRefreshRate
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
     val autoReconnectPref: StateFlow<Boolean> = prefsRepo.autoReconnect
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
 
@@ -1246,6 +1249,10 @@ class LuminaViewModel(
 
     fun setBufferProfile(profile: BufferProfile) {
         safeScope.launch { prefsRepo.setBufferProfile(profile) }
+    }
+
+    fun setMatchRefreshRate(enabled: Boolean) {
+        safeScope.launch { prefsRepo.setMatchRefreshRate(enabled) }
     }
 
     fun setAutoReconnect(enabled: Boolean) {
