@@ -105,6 +105,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -2526,7 +2527,7 @@ class LuminaViewModel(
                 it.contentType == MediaContentType.EPISODE.name &&
                 it.itemKey == episode.id
         }
-        val nextInfo = findNextEpisode(series, episode, allSeasons)
+        val nextInfo = NextEpisode.after(series, episode.id, episode.seasonNum, allSeasons)
         val seasonLabel = "עונה ${episode.seasonNum} • פרק ${episode.episodeNum}"
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
@@ -2546,21 +2547,42 @@ class LuminaViewModel(
         )
     }
 
-    private fun findNextEpisode(
-        series: CachedSeriesEntity,
-        current: SeriesEpisode,
-        allSeasons: Map<Int, List<SeriesEpisode>>
-    ): NextEpisodeInfo? {
-        if (allSeasons.isEmpty()) return null
-        val sortedSeasonKeys = allSeasons.keys.sorted()
-        val currentSeasonEpisodes = allSeasons[current.seasonNum].orEmpty()
-        val curIdx = currentSeasonEpisodes.indexOfFirst { it.id == current.id }
-        if (curIdx >= 0 && curIdx + 1 < currentSeasonEpisodes.size) {
-            return NextEpisodeInfo(series, currentSeasonEpisodes[curIdx + 1], allSeasons)
+    /**
+     * An episode resumed from the history knows its series only by id. Loads the series in the
+     * background and adds the next episode, if that episode is still the one playing.
+     */
+    private fun loadNextEpisodeFor(request: PlaybackRequest) {
+        if (request.contentType != MediaContentType.EPISODE || request.seriesId.isBlank()) return
+        val pl = playlists.value.firstOrNull { it.id == request.playlistId } ?: return
+        if (pl.playlistType != PlaylistType.XTREAM) return
+        safeScope.launch {
+            val next = withContext(Dispatchers.Default) {
+                val series = rawSeriesList.value.firstOrNull {
+                    it.playlistId == request.playlistId && it.seriesId == request.seriesId
+                } ?: CachedSeriesEntity(
+                    uid = "${request.playlistId}_series_${request.seriesId}",
+                    playlistId = request.playlistId,
+                    seriesId = request.seriesId,
+                    name = request.title,
+                    categoryName = "",
+                    posterUrl = request.posterUrl,
+                    backdropUrl = "",
+                    plot = "",
+                    genre = "",
+                    rating = "",
+                    releaseDate = "",
+                    directStreamUrl = ""
+                )
+                try {
+                    NextEpisode.afterId(series, request.itemKey, catalogRepo.loadSeriesDetails(pl, series).seasons)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // The episode plays on, just without a next one.
+                }
+            } ?: return@launch
+            _activePlayback.update { NextEpisode.attach(it, request.playlistId, request.itemKey, next) }
         }
-        val nextSeasonKey = sortedSeasonKeys.firstOrNull { it > current.seasonNum } ?: return null
-        val nextFirstEp = allSeasons[nextSeasonKey]?.firstOrNull() ?: return null
-        return NextEpisodeInfo(series, nextFirstEp, allSeasons)
     }
 
     fun playNextEpisode() {
@@ -2578,7 +2600,7 @@ class LuminaViewModel(
         val epgId = matchedChannel?.epgChannelId.orEmpty()
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
-        _activePlayback.value = PlaybackRequest(
+        val request = PlaybackRequest(
             playlistId = progress.playlistId,
             itemKey = progress.itemKey,
             contentType = type,
@@ -2592,6 +2614,8 @@ class LuminaViewModel(
             seasonNumber = progress.seasonNumber.toInt(),
             episodeNumber = progress.episodeNumber.toInt()
         )
+        _activePlayback.value = request
+        loadNextEpisodeFor(request)
         val pl = activePlaylist.value
         if (pl != null && matchedChannel != null) {
             loadShortEpgIfNeeded(pl, matchedChannel)
