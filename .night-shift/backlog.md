@@ -69,3 +69,13 @@ Sources: 7 lenses. User-test lens skipped: the app can't run here (no emulator/K
 - P7 [3·S·low] Movie/series search empty when the first matches are hidden
 - P8 [3·S·low] Pressing save twice creates two providers
 - P9 [2·S·low] Back from split screen should return to the channel
+
+## Whole-night review and third discovery (11:40)
+- R1 goal polling off screen · R2 broken guide end time · R3 hub refresh retries
+- W1 bell cancels a reminder · W2 previous channel lost on replay/split · W3 cast keeps the provider connection · W4 split screen from a goal banner · W6-W8 small clean-up
+- Q1 [4·S·low] Morning summary drifts to a wrong hour
+- Q2 [4·S·low] Search repeats one programme per quality variant
+- Q3 [3·S·low] Series page: no retry, English error
+- Q4 [3·S·low] Editing a provider isn't checked before saving
+- Q5 [2·S·low] Google sign-out without a question
+- Q6 [2·S·low] Recording card shows no day; split screen while casting
