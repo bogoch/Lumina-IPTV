@@ -1,11 +1,11 @@
 profile: lite
 # State 2026-12-22
-## עכשיו (12:19)
-רץ: כרטיס הפרק הבא, חיפושים אחרונים וקיצורי דרך
-נכנסו: 84 · נכשלו: 0 · מחכים לך: 4
-אחרון שנכנס: סיכום בוקר, חיפוש ותיקוני מראה (PR 53)
+## עכשיו (12:55)
+רץ: המשמרת הסתיימה
+נכנסו: 87 · נכשלו: 0 · מחכים לך: 4
+אחרון שנכנס: הפרק הבא, חיפושים אחרונים וקיצורי דרך (PR 54)
 בריאות: טסטים pass · build pass
-הבא בתור: דוח
+הבא בתור: אין
 לעצירה: לסגור את ה־PR הזה או להוסיף תווית stop
 
 start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
@@ -63,3 +63,5 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - V1-V5 · lite · sonnet · PR 53 · build 154k, review 81k
 - 12:20 PR 53 merged (Q1-Q6, V1-V5) · 12:14 owner asked for status; 12:15 asked to be told when the report is ready, then stop
 - ideas lens · lite · sonnet · 6 ideas, 117k · G1-G3 · lite · opus · building
+- 12:40 PR 54 merged (G1-G3) · lite · opus · build 251k then 263k after the fix, review 174k then 210k · release v4.1.163-b263
+- 12:55 night ended at the owner's request once the report was ready
