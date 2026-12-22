@@ -44,6 +44,17 @@ class LeagueChannelRankingTest {
     }
 
     @Test
+    fun `many channels matching a broadcaster name do not push the pick away`() {
+        val tnt = (10..29).map { channel("$it", "TNT Sports $it") }
+        val r = MatchStreamMatcher.resolveStreamsForFixture(
+            match.copy(broadcasts = listOf("TNT")), tnt + sport3, emptyMap(), emptySet(),
+            nowMs = kickoff, rememberedIds = listOf("3")
+        )
+        assertEquals("3", r.ids().first())
+        assertNull(r.directMatch)
+    }
+
+    @Test
     fun `a channel confirming both teams beats the pick`() {
         val r = resolve(guide("1" to "Villarreal - Rayo Vallecano", "3" to "Villarreal magazine"), listOf("3"))
         assertEquals("1", r.directMatch?.channel?.streamId)

@@ -70,8 +70,6 @@ object MatchStreamMatcher {
         val leagueHints = leagueChannelHints[fixture.leagueSlug].orEmpty()
 
         val scored = mutableListOf<RankedStreamCandidate>()
-        /** Channels named by the fixture's own broadcast list. */
-        val officialIds = HashSet<String>()
 
         for (ch in channels) {
             val isSportCh = SportsMatchDetector.isSportsChannel(ch)
@@ -105,10 +103,7 @@ object MatchStreamMatcher {
             if (homeInEpg && awayInEpg) score += 140
             else if (exactEpg) score += 105
 
-            if (matchesBroadcastHint) {
-                score += 50
-                officialIds += ch.streamId
-            }
+            if (matchesBroadcastHint) score += 50
             if (matchesLeagueBroadcaster) score += 45
             if (isSportCh) score += 15
 
@@ -140,14 +135,9 @@ object MatchStreamMatcher {
             rememberedIds.indexOf(c.channel.streamId).let { if (it < 0) Int.MAX_VALUE else it }
 
         val byScore = compareByDescending<RankedStreamCandidate> { it.score }.thenBy { it.channel.number }
-        // With no guide confirmation, the viewer's own picks come first, behind only a channel
-        // this fixture names as its broadcaster.
-        val sortedAll = scored.sortedWith(
-            if (scored.none { rememberedRank(it) != Int.MAX_VALUE }) byScore
-            else compareByDescending<RankedStreamCandidate> { it.channel.streamId in officialIds }
-                .thenBy { rememberedRank(it) }
-                .then(byScore)
-        )
+        // With no guide confirmation the viewer's own picks come first. Broadcaster names match
+        // by substring ("TNT", "ESPN"), so on a big list they must not push a pick off the end.
+        val sortedAll = scored.sortedWith(compareBy<RankedStreamCandidate> { rememberedRank(it) }.then(byScore))
 
         // When exact EPG confirmation exists (e.g. Israeli EPG specifically shows this game on "ספורט 5 פלוס"),
         // narrow down to ONLY those exact-confirmed streams (plus their FHD/HD/Backup variants) instead of showing all 8 sports channels!
