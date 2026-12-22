@@ -72,6 +72,28 @@ object GoalAlerts {
         return (kept - finished) + fixtures.filter { it.isLive }.associate { it.eventId to reading(it, asOfMs(it)) }
     }
 
+    /** [goal] to alert now, if any, and the [readings] to compare with next time. */
+    data class Check(val goal: Goal?, val readings: Map<String, Reading>)
+
+    /**
+     * One answer against the [previous] readings. A goal found while the app is off screen
+     * ([onScreen] false) is neither alerted nor recorded: the first check after coming back finds
+     * it again, and alerts it only if it is still recent.
+     */
+    fun check(
+        fixtures: List<FootballFixture>,
+        previous: Map<String, Reading>,
+        asOfMs: (FootballFixture) -> Long,
+        nowMs: Long,
+        alertsOn: Boolean,
+        onScreen: Boolean,
+        skip: (FootballFixture) -> Boolean = { false }
+    ): Check {
+        val goal = if (alertsOn) findGoal(fixtures, previous, asOfMs, nowMs, skip) else null
+        if (goal != null && !onScreen) return Check(null, previous)
+        return Check(goal, nextReadings(fixtures, previous, asOfMs, nowMs))
+    }
+
     fun canReplay(replayFromMs: Long, nowMs: Long): Boolean =
         replayFromMs > 0L && replayFromMs < nowMs && nowMs - replayFromMs <= MAX_REPLAY_AGE_MS
 }

@@ -26,4 +26,17 @@ class SyncErrorTextTest {
         assertEquals(own, SyncErrorText.friendly(IOException(own)))
         assertEquals("סנכרון הספק נכשל. נסה שוב בעוד רגע.", SyncErrorText.friendly(IllegalStateException("boom")))
     }
+
+    @Test
+    fun aSeriesPageThatFailedNeverShowsEnglishLinksOrTheLogin() {
+        val link = "http://provider.test/player_api.php?username=secretuser&password=secretpass"
+        listOf(
+            IOException("unexpected end of stream on $link"),
+            IOException("פרטי הסדרה לא נטענו: $link"),
+            org.json.JSONException("Value פאודה secretuser of type java.lang.String cannot be converted to JSONObject"),
+            IllegalStateException("closed"),
+            RuntimeException()
+        ).forEach { assertEquals("הספק לא שלח את פרטי הסדרה. נסה שוב בעוד רגע.", SyncErrorText.seriesDetails(it)) }
+        assertTrue(SyncErrorText.seriesDetails(UnknownHostException("provider.test")).startsWith("אין חיבור"))
+    }
 }

@@ -11,7 +11,10 @@ import androidx.media3.common.Player
  * its connection to the provider, and many accounts allow only one.
  */
 @Stable
-internal class CastHandover(private val player: Player) {
+internal class CastHandover(
+    private val player: Player,
+    private val stopRemote: () -> Unit = com.example.data.cast.Chromecast::stop
+) {
     /** Compose state: starting to cast must also cancel a next-episode countdown already on screen. */
     var isActive by mutableStateOf(false)
 
@@ -30,6 +33,21 @@ internal class CastHandover(private val player: Player) {
         player.stop()
         isActive = true
         seekToSend = null
+    }
+
+    /**
+     * This device plays from now on: stops the Chromecast, so it lets go of the provider's
+     * connection. Not casting first, so nothing here answers to the Chromecast stopping.
+     */
+    fun takeBack() {
+        if (!isActive) return
+        isActive = false
+        stopRemote()
+    }
+
+    /** The player here closes and the Chromecast stops too. Still casting, for the position saved on close. */
+    fun stopWithPlayer() {
+        if (isActive) stopRemote()
     }
 
     /** Moves whoever is playing. The Chromecast gets it with the next [sync], not on every step of a drag. */

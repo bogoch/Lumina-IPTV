@@ -22,6 +22,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -215,7 +217,10 @@ class AppScreensScreenshotTest {
             posterUrl = "http://poster/m0", positionMs = 3_200_000, durationMs = 10_800_000),
         WatchProgress(id = "w2", playlistId = "p1", itemKey = "s0e3", contentType = "EPISODE", title = "פאודה",
             subtitle = "עונה 4 פרק 3", posterUrl = "http://poster/s0", positionMs = 1_200_000, durationMs = 2_700_000, seriesId = "0", seasonNumber = 4, episodeNumber = 3),
-        WatchProgress(id = "w3", playlistId = "p1", itemKey = "4", contentType = "LIVE", title = "ספורט 1", posterUrl = "http://logo/4")
+        WatchProgress(id = "w3", playlistId = "p1", itemKey = "4", contentType = "LIVE", title = "ספורט 1", posterUrl = "http://logo/4"),
+        WatchProgress(id = "w4", playlistId = "p1", itemKey = "s1e5", contentType = "EPISODE", title = "שטיסל",
+            subtitle = "עונה 1 פרק 5", posterUrl = "http://poster/s1", positionMs = 2_600_000, durationMs = 2_800_000, seriesId = "1",
+            updatedAt = com.google.firebase.Timestamp.now())
     )
     private val sportsHub by lazy {
         fun item(i: Int, live: Boolean) = SportsMatchItem(channels[i], epg.getValue(if (i % 2 == 0) channels[i].streamId else channels[i].epgChannelId)[if (live) 0 else 1], live, true, "r$i")
@@ -247,13 +252,41 @@ class AppScreensScreenshotTest {
         }
     }
 
-    @Composable private fun Home() = HomeScreen(
+    @Composable private fun Home(recordings: List<com.example.data.cloud.RemoteCommands.Recording> = emptyList()) = HomeScreen(
         activePlaylist = pl, syncProgress = SyncProgress(), channels = channels, vodMovies = movies,
         seriesList = series, favoriteKeys = favKeys, watchHistory = history, epgMap = epg, findNowNext = findNowNext,
         onAddProvider = {}, onPlayChannel = {}, onOpenMovie = {}, onOpenSeries = {}, onResumeProgress = {},
         onToggleFavorite = { _, _, _, _, _, _ -> }, onNavigateToLive = {}, onNavigateToMovies = {}, onNavigateToSeries = {},
-        sportsHub = sportsHub, footballFixtures = SampleFootball.fixtures, scheduledRemindersCount = 2
+        sportsHub = sportsHub, footballFixtures = SampleFootball.fixtures, scheduledRemindersCount = 2,
+        recordings = recordings
     )
+
+    /** Home with one recording of each kind, scrolled to them. */
+    private fun homeRecordings(name: String, isTv: Boolean) = capture(name, beforeCapture = {
+        // By key: performScrollToNode waits for ever while the test's clock is stopped.
+        val list = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        val index = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]("home_recordings")
+        list.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(index) }
+        composeRule.mainClock.advanceTimeBy(600)
+    }) {
+        val hour = 3_600_000L
+        Shell(isTv, LuminaTab.HOME) {
+            Home(listOf(-3 * hour to -hour, -hour to hour, 26 * hour to 27 * hour, 74 * hour to 75 * hour).mapIndexed { i, (from, to) ->
+                com.example.data.cloud.RemoteCommands.Recording("$i", now + from, now + to, showTitles[i], channelNames[i].first)
+            })
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun home_recordings_phone() = homeRecordings("home_recordings_phone", false)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun home_recordings_tv() = homeRecordings("home_recordings_tv", true)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun home_next_episode_tv() = capture("home_next_episode_tv", focusTag = "continue_next_s1e5") {
+        Shell(true, LuminaTab.HOME) { Home() }
+    }
 
     @Composable private fun Live(grid: Boolean) = LiveTvScreen(
         activePlaylist = pl, channels = channels, categories = channelNames.map { it.second }.distinct(),
@@ -268,6 +301,18 @@ class AppScreensScreenshotTest {
 
     @Composable private fun Series() = SeriesScreen(pl, series, series.map { it.categoryName }.distinct(), emptySet(),
         onAddProvider = {}, onOpenCategoryManager = {}, onOpenSeries = {})
+
+    @Composable private fun EmptySearch() = SearchScreen(
+        query = "", channelResults = emptyList(), vodResults = emptyList(), seriesResults = emptyList(), favoriteKeys = emptySet(),
+        findNowNext = findNowNext, onQueryChange = {}, onPlayChannel = {}, onToggleChannelFavorite = {}, onOpenMovie = {}, onOpenSeries = {},
+        recentSearches = listOf("ספורט 5", "The Bear", "כאן 11 HD", "מכבי תל אביב", "HBO", "Real Madrid - ברצלונה")
+    )
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun search_recent_tv() = capture("search_recent_tv", focusTag = "recent_search_The Bear") { Shell(true, LuminaTab.SEARCH) { EmptySearch() } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun search_recent_phone() = capture("search_recent_phone") { Shell(false, LuminaTab.SEARCH) { EmptySearch() } }
 
     @Composable private fun Search() = SearchScreen(
         query = "ספורט", channelResults = channels.filter { it.categoryName == "ספורט" },
@@ -331,6 +376,23 @@ class AppScreensScreenshotTest {
         watchHistory = history, favoriteKeys = emptySet(), onBack = {}, onPlayMovie = { _, _ -> },
         onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
     )
+
+    @Composable private fun SeriesFailed() = DetailOverlayScreen(
+        state = DetailOverlayState.Error(com.example.data.iptv.SyncErrorText.seriesDetails(java.io.InterruptedIOException()), series[0]),
+        watchHistory = emptyList(), favoriteKeys = emptySet(), onBack = {}, onPlayMovie = { _, _ -> },
+        onPlayEpisode = { _, _, _ -> }, onToggleMovieFavorite = {}, onToggleSeriesFavorite = {}
+    )
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun series_failed_phone() = capture("series_failed_phone") { SeriesFailed() }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun series_failed_tv() = capture("series_failed_tv", focusTag = "detail_error_button") {
+        // The test's window starts in touch mode, where a Material button doesn't take the focus.
+        val input = androidx.compose.ui.platform.LocalInputModeManager.current
+        androidx.compose.runtime.LaunchedEffect(Unit) { input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
+        SeriesFailed()
+    }
 
     @Composable private fun SeriesDetail(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         val seasons = (1..4).associateWith { season ->
@@ -470,6 +532,16 @@ class AppScreensScreenshotTest {
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun delete_provider_tv() = capture("delete_provider_tv", focusTag = "delete_provider_cancel") {
         Shell(true, LuminaTab.SETTINGS) { Settings(true); DeleteProviderDialog("Best IPTV", {}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun sign_out_phone() = capture("sign_out_phone") {
+        Shell(false, LuminaTab.SETTINGS) { Settings(false); com.example.ui.components.SignOutDialog({}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun sign_out_tv() = capture("sign_out_tv", focusTag = "sign_out_cancel") {
+        Shell(true, LuminaTab.SETTINGS) { Settings(true, SettingsCategory.ACCOUNT); com.example.ui.components.SignOutDialog({}, {}) }
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")

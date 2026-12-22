@@ -330,7 +330,8 @@ object MatchStreamMatcher {
     // (14k+ on big providers), and cleaning a name runs several regexes.
     private val signatureCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    private fun normalizeBaseChannelSignature(raw: String): String {
+    /** The channel's name without provider prefixes, quality words and punctuation: the same for its HD, FHD and 4K feeds. */
+    internal fun normalizeBaseChannelSignature(raw: String): String {
         signatureCache[raw]?.let { return it }
         val sig = computeBaseChannelSignature(raw)
         if (signatureCache.size >= IsraeliChannelDictionary.MAX_CACHE_ENTRIES) signatureCache.clear()

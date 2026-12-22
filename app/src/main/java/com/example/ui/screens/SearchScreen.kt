@@ -2,9 +2,12 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
@@ -35,11 +39,23 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,9 +69,11 @@ import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.CachedSeriesEntity
 import com.example.data.local.CachedVodEntity
+import com.example.ui.components.Bidi
 import com.example.ui.components.ChannelCard
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SimpleEmptyState
@@ -92,7 +110,11 @@ fun SearchScreen(
     onOpenMovie: (CachedVodEntity) -> Unit,
     onOpenSeries: (CachedSeriesEntity) -> Unit,
     /** The channel hidden last from its menu: TV moves the focus to the next result. */
-    hiddenChannelId: String? = null
+    hiddenChannelId: String? = null,
+    recentSearches: List<String> = emptyList(),
+    /** Gets the search that led to the result that was just opened. */
+    onResultOpened: (String) -> Unit = {},
+    onClearRecentSearches: () -> Unit = {}
 ) {
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
@@ -108,6 +130,22 @@ fun SearchScreen(
         onOpenChannelQuickActions(ch)
     }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val total = channelResults.size + epgResults.size + vodResults.size + seriesResults.size
+
+    // A recent search chip goes away when it is pressed: the remote's focus goes on to its results.
+    val inputFocus = remember { FocusRequester() }
+    val resultsFocus = remember { FocusRequester() }
+    var pickedRecent by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pickedRecent, query, total > 0) {
+        val picked = pickedRecent ?: return@LaunchedEffect
+        if (picked != query) {
+            pickedRecent = null
+        } else if (isTv && total > 0) {
+            withFrameNanos { }
+            runCatching { resultsFocus.requestFocus() }
+            pickedRecent = null
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(horizontal = hPad, vertical = 14.dp)) {
@@ -152,10 +190,32 @@ fun SearchScreen(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(inputFocus)
+                    // Remotes that Android sees as a virtual device (HDMI-CEC) don't leave a text field by themselves.
+                    .onPreviewKeyEvent {
+                        isTv && it.key == Key.DirectionDown && it.type == KeyEventType.KeyDown &&
+                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+                    }
                     .testTag("global_search_input")
             )
             VoiceSearchButton(onResult = onQueryChange)
             }
+        }
+
+        if (query.isBlank() && recentSearches.isNotEmpty()) {
+            RecentSearchChips(
+                searches = recentSearches,
+                onPick = {
+                    keyboard?.hide()
+                    pickedRecent = it
+                    onQueryChange(it)
+                },
+                onClear = {
+                    // The button goes away with the chips.
+                    if (isTv) runCatching { inputFocus.requestFocus() }
+                    onClearRecentSearches()
+                }
+            )
         }
 
         if (query.trim().length < 2) {
@@ -166,7 +226,6 @@ fun SearchScreen(
             return
         }
 
-        val total = channelResults.size + epgResults.size + vodResults.size + seriesResults.size
         if (total == 0) {
             SimpleEmptyState(
                 title = "לא נמצאו תוצאות עבור \"$query\"",
@@ -176,7 +235,7 @@ fun SearchScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().focusRequester(resultsFocus).focusGroup(),
             contentPadding = PaddingValues(bottom = if (isTv) 48.dp else 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -189,9 +248,9 @@ fun SearchScreen(
                         channel = ch,
                         nowNext = findNowNext.forChannel(ch),
                         isFavorite = favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys,
-                        onClick = { onPlayChannel(ch) },
+                        onClick = { onResultOpened(query); onPlayChannel(ch) },
                         onLongClick = { openQuickActions(ch) },
-                        onOpenSchedule = { onOpenChannelSchedule(ch) },
+                        onOpenSchedule = { onResultOpened(query); onOpenChannelSchedule(ch) },
                         onToggleFavorite = { onToggleChannelFavorite(ch) },
                         modifier = Modifier.padding(horizontal = hPad).then(focusAfterHide.modifierFor(ch.streamId))
                     )
@@ -214,9 +273,9 @@ fun SearchScreen(
                         hit = hit,
                         nowMs = nowMs,
                         isReminded = !hit.isLiveNow && remKey in scheduledReminderKeys,
-                        onWatchNow = { onPlayChannel(hit.channel) },
+                        onWatchNow = { onResultOpened(query); onPlayChannel(hit.channel) },
                         onToggleReminder = { onToggleProgramReminder(hit.channel, hit.program) },
-                        onOpenSchedule = { onOpenChannelSchedule(hit.channel) },
+                        onOpenSchedule = { onResultOpened(query); onOpenChannelSchedule(hit.channel) },
                         onLongClick = { openQuickActions(hit.channel) },
                         modifier = Modifier.padding(horizontal = hPad).then(focusAfterHide.modifierFor(hit.channel.streamId))
                     )
@@ -239,7 +298,7 @@ fun SearchScreen(
                                 rating = movie.rating,
                                 isFavorite = favoriteCompositeKey(MediaContentType.MOVIE, movie.streamId) in favoriteKeys,
                                 cardWidth = posterWidth,
-                                onClick = { onOpenMovie(movie) }
+                                onClick = { onResultOpened(query); onOpenMovie(movie) }
                             )
                         }
                     }
@@ -262,12 +321,34 @@ fun SearchScreen(
                                 rating = show.rating,
                                 isFavorite = favoriteCompositeKey(MediaContentType.SERIES, show.seriesId) in favoriteKeys,
                                 cardWidth = posterWidth,
-                                onClick = { onOpenSeries(show) }
+                                onClick = { onResultOpened(query); onOpenSeries(show) }
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecentSearchChips(searches: List<String>, onPick: (String) -> Unit, onClear: () -> Unit) {
+    val isTv = LocalIsTvMode.current
+    SectionHeader(title = "חיפושים אחרונים", actionLabel = "נקה הכל", onActionClick = onClear)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = if (isTv) 32.dp else 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        searches.forEach { search ->
+            LuminaFilterPill(
+                label = Bidi.isolate(search),
+                selected = false,
+                onClick = { onPick(search) },
+                testTag = "recent_search_$search",
+                icon = Icons.Filled.History
+            )
         }
     }
 }

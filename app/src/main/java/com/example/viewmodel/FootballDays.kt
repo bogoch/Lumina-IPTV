@@ -1,9 +1,12 @@
 package com.example.viewmodel
 
 import com.example.data.football.FootballFixture
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Calendar
 
 /**
@@ -29,6 +32,23 @@ internal class FootballDays(private val clock: () -> Long = System::currentTimeM
 
     private val _today = MutableStateFlow<List<FootballFixture>>(emptyList())
     val today: StateFlow<List<FootballFixture>> = _today.asStateFlow()
+
+    /** The matches of the days ahead, as last looked up for "my teams". Only the reminder bells need them here. */
+    private val upcoming = MutableStateFlow<List<FootballFixture>>(emptyList())
+
+    /** Every match the hub or the home screen may show with its broadcaster. */
+    val listed: Flow<List<FootballFixture>> = combine(shown, today) { shown, today ->
+        (shown + today).distinctBy { it.eventId }
+    }.distinctUntilChanged()
+
+    /** Every match that may show a reminder bell. */
+    val withBell: Flow<List<FootballFixture>> = combine(listed, upcoming) { listed, ahead ->
+        (listed + ahead).distinctBy { it.eventId }
+    }.distinctUntilChanged()
+
+    fun publishUpcoming(fixtures: List<FootballFixture>) {
+        upcoming.value = fixtures
+    }
 
     /** Moves the tab. The previous day's matches leave at once: today's are known, others load. */
     fun select(dayOffset: Int) {

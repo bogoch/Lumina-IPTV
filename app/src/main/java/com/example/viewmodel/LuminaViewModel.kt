@@ -66,6 +66,7 @@ import com.example.data.local.HiddenChannelSet
 import com.example.data.local.LuminaDatabase
 import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.PreferencesRepository
+import com.example.ui.AppShortcutEvents
 import com.example.data.local.ScheduledReminderRecord
 import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
@@ -87,6 +88,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -190,7 +192,8 @@ sealed interface DetailOverlayState {
     data class Loading(val title: String, val itemUid: String) : DetailOverlayState
     data class Movie(val vod: CachedVodEntity, val details: VodDetails) : DetailOverlayState
     data class Series(val series: CachedSeriesEntity, val details: SeriesDetails) : DetailOverlayState
-    data class Error(val message: String) : DetailOverlayState
+    /** [series]: the page to load again on "try again". */
+    data class Error(val message: String, val series: CachedSeriesEntity? = null) : DetailOverlayState
 }
 
 sealed interface CatchupDialogState {
@@ -213,7 +216,7 @@ class LuminaViewModel(
     /** Android TV home screen "continue watching" row. */
     private val watchNext: WatchNextPublisher = WatchNextPublisher.None,
     /** Turns the morning summary job on or off. */
-    private val applyMorningSummary: (Boolean) -> Unit = {},
+    private val applyMorningSummary: suspend (Boolean) -> Unit = {},
     /** Applies the background-sync setting to WorkManager (interval, Wi-Fi only, last sync time). */
     private val scheduleBackgroundSync: (AutoSyncInterval, Boolean, Long) -> Unit = { _, _, _ -> }
 ) : ViewModel() {
@@ -267,7 +270,7 @@ class LuminaViewModel(
                 override fun cancel(key: String) = MatchReminderManager.cancelReminder(appCtx, key)
             }
             val watchNext = AndroidWatchNextPublisher.createIfTv(appCtx)
-            val morning: (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
+            val morning: suspend (Boolean) -> Unit = { on -> MorningSummary.apply(appCtx, on) }
             return LuminaViewModel(currentUserId, cloudRepo, catalogRepo, prefsRepo, alarms, watchNext, morning) { interval, wifiOnly, lastSyncMs ->
                 BackgroundSyncScheduler.apply(appCtx, interval, wifiOnly, lastSyncMs)
             }
@@ -490,14 +493,9 @@ class LuminaViewModel(
     /** Today's matches, for the home screen and the goal check, whatever day the hub is on. */
     val todayFootballFixtures: StateFlow<List<FootballFixture>> = footballDays.today
 
-    /** Every match the hub or the home screen may show. */
-    private val listedFixtures = combine(footballDays.shown, footballDays.today) { shown, today ->
-        (shown + today).distinctBy { it.eventId }
-    }.distinctUntilChanged()
-
     /** Keys of the set reminders. A match on screen counts also when it was set from another source. */
     val scheduledReminderKeys: StateFlow<Set<String>> =
-        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, listedFixtures) { keys, records, fixtures ->
+        combine(prefsRepo.scheduledReminderKeys, prefsRepo.scheduledReminderRecords, footballDays.withBell) { keys, records, fixtures ->
             AutoReminders.keysWithMatchAliases(keys, records, fixtures)
         }
             .distinctUntilChanged()
@@ -902,7 +900,7 @@ class LuminaViewModel(
      * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(listedFixtures, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
+        combine(footballDays.listed, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
             if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
                 emptyMap()
             } else {
@@ -932,7 +930,7 @@ class LuminaViewModel(
                 .filter {
                     it.playlistId == plId &&
                         it.contentType == MediaContentType.MOVIE.name &&
-                        it.progressFraction >= 0.88f
+                        it.progressFraction >= ContinueWatching.WATCHED_FRACTION
                 }
                 .map { it.itemKey }
                 .toSet()
@@ -945,11 +943,25 @@ class LuminaViewModel(
                 .filter {
                     it.playlistId == plId &&
                         it.contentType == MediaContentType.EPISODE.name &&
-                        (it.progressFraction >= 0.88f || ContinueWatching.isFinished(it))
+                        ContinueWatching.isWatched(it)
                 }
                 .map { it.itemKey }
                 .toSet()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    /** The series whose episodes were loaded last (its page, or its episode playing): provider id and seasons. */
+    private val loadedSeries = MutableStateFlow<Pair<String, Map<Int, List<SeriesEpisode>>>?>(null)
+
+    /** Episodes known to have none after them: Home doesn't offer a next one. Learned without extra requests. */
+    val lastEpisodes: StateFlow<Set<String>> =
+        combine(prefsRepo.lastEpisodes, loadedSeries, watchHistory) { known, loaded, history ->
+            if (loaded == null || history.isEmpty()) return@combine known
+            val updated = SeriesResume.updateLastEpisodes(known, loaded.first, loaded.second, history)
+            if (updated != known) prefsRepo.setLastEpisodes(updated)
+            updated
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
 
     // --- GLOBAL SEARCH (BIDIRECTIONAL HEBREW <-> ENGLISH FOR ISRAELI CHANNELS) ---
 
@@ -991,28 +1003,13 @@ class LuminaViewModel(
      */
     val searchEpgResults: StateFlow<List<EpgSearchHit>> =
         combine(liveChannels, epgByChannelId, _searchQuery) { channels, epgMap, rawQuery ->
-            val q = rawQuery.trim().lowercase()
-            if (q.length < 2 || channels.isEmpty() || epgMap.isEmpty()) return@combine emptyList()
-            val nowMs = System.currentTimeMillis()
-            val hits = ArrayList<EpgSearchHit>(32)
-            for (ch in channels) {
-                val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
-                    ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
-                    ?: continue
-                for (prog in progs) {
-                    if (prog.endTimeMs <= nowMs) continue
-                    val titleLow = prog.title.lowercase()
-                    val descLow = prog.description.lowercase()
-                    if (titleLow.contains(q) || descLow.contains(q)) {
-                        val isLive = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
-                        hits.add(EpgSearchHit(channel = ch, program = prog, isLiveNow = isLive))
-                    }
-                }
-            }
-            hits.sortedWith(
-                compareByDescending<EpgSearchHit> { it.isLiveNow }
-                    .thenBy { it.program.startTimeMs }
-            ).take(40)
+            val playlistId = channels.firstOrNull()?.playlistId ?: return@combine emptyList()
+            val favourites = favoriteKeys.value
+            EpgSearch.find(
+                channels, epgMap, rawQuery, System.currentTimeMillis(),
+                isFavorite = { favoriteCompositeKey(MediaContentType.LIVE, it) in favourites },
+                measured = StreamQualityMemory.forPlaylist(StreamQualityMemory.all.value, playlistId)
+            )
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -1216,7 +1213,7 @@ class LuminaViewModel(
                 if (!hasTriggeredAutoPlay && channels.isNotEmpty()) {
                     hasTriggeredAutoPlay = true
                     val autoPlayEnabled = prefsRepo.autoPlayLastChannel.first()
-                    if (autoPlayEnabled && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
+                    if (autoPlayEnabled && !openedByShortcut && AppShortcutEvents.pending.value == null && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
                         val targetChannel = ContinueWatching.autoPlayChannel(
                             channels = channels,
                             lastChannelId = prefsRepo.lastWatchedChannelId.first(),
@@ -1270,8 +1267,12 @@ class LuminaViewModel(
         safeScope.launch {
             _activePlayback.collect { req ->
                 if (req != null && req.contentType == MediaContentType.LIVE && !req.isCatchup) {
-                    while (_activePlayback.value?.streamUrl == req.streamUrl) {
-                        delay(GOAL_POLL_INTERVAL_MS)
+                    // The shell collects the alert while the app is on screen, picture-in-picture included.
+                    pollGoals(
+                        GOAL_POLL_INTERVAL_MS,
+                        viewers = _activeGoalAlert.subscriptionCount,
+                        watching = { _activePlayback.value?.streamUrl == req.streamUrl }
+                    ) {
                         if (!antiSpoilerModePref.value) {
                             safeScope.launch { loadFootballDay(0, silent = true) }
                         }
@@ -1283,6 +1284,19 @@ class LuminaViewModel(
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    val recentSearches: StateFlow<List<String>> = prefsRepo.recentSearches
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /** A result was opened: its search is worth offering again. */
+    fun rememberSearch(query: String) {
+        safeScope.launch { prefsRepo.addRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        safeScope.launch { prefsRepo.clearRecentSearches() }
     }
 
     fun showStatus(message: String) {
@@ -1477,7 +1491,7 @@ class LuminaViewModel(
     // --- Phone and TV together ---
 
     /** Phone: the TV (app open, same account) starts this, at [positionMs] for a movie/episode. */
-    fun sendToTv(request: PlaybackRequest, positionMs: Long) {
+    fun sendToTv(request: PlaybackRequest, positionMs: Long, isCasting: Boolean = false) {
         safeScope.launch {
             val nowMs = System.currentTimeMillis()
             val type = when (request.contentType) {
@@ -1507,7 +1521,10 @@ class LuminaViewModel(
             // connection. Not when the viewer moved on, or the send waited for a lost network.
             if (res.isSuccess && request.isSameItemAs(_activePlayback.value) &&
                 System.currentTimeMillis() - nowMs < CAST_HANDOVER_MS
-            ) closePlayer()
+            ) {
+                closePlayer()
+                if (isCasting) com.example.data.cast.Chromecast.stop()
+            }
         }
     }
 
@@ -2064,8 +2081,8 @@ class LuminaViewModel(
                     subtitle = "$seasonLabel — ${episode.title}",
                     posterUrl = episode.thumbnailUrl.ifBlank { series.posterUrl },
                     streamUrl = episode.streamUrl,
-                    positionMs = 2_700_000L,
-                    durationMs = 2_700_000L,
+                    positionMs = ContinueWatching.MARKED_EPISODE_MS,
+                    durationMs = ContinueWatching.MARKED_EPISODE_MS,
                     seriesId = series.seriesId,
                     seasonNumber = episode.seasonNum.toLong(),
                     episodeNumber = episode.episodeNum.toLong()
@@ -2161,7 +2178,7 @@ class LuminaViewModel(
     }
 
     /**
-     * Saves the provider, makes it the active one and syncs it. A new Xtream login is tried first
+     * Saves the provider, makes it the active one and syncs it. A new or changed Xtream login is tried first
      * (unless [skipCheck]), so a typo doesn't replace a working provider. Cancelling the returned
      * job stops the check; once saving has begun it runs to the end.
      */
@@ -2177,7 +2194,8 @@ class LuminaViewModel(
         skipCheck: Boolean = false,
         onComplete: (ProviderSaveResult) -> Unit = {}
     ): Job = safeScope.launch {
-        if (editingId.isBlank() && type == PlaylistType.XTREAM && !skipCheck) {
+        val saved = playlists.value.firstOrNull { it.id == editingId && editingId.isNotBlank() }
+        if (!skipCheck && ProviderCheck.isNeeded(saved, type, serverUrl, username, password)) {
             val check = ProviderCheck.xtream(catalogRepo.xtreamClient.okHttpClient, serverUrl, username, password)
             val problem = when (check) {
                 ProviderCheck.Ok -> null
@@ -2516,13 +2534,44 @@ class LuminaViewModel(
         safeScope.launch {
             _detailOverlay.showLoaded(DetailOverlayState.Loading(series.name, series.uid)) {
                 try {
-                    DetailOverlayState.Series(series, catalogRepo.loadSeriesDetails(pl, series))
+                    val details = catalogRepo.loadSeriesDetails(pl, series)
+                    loadedSeries.value = pl.id to details.seasons
+                    DetailOverlayState.Series(series, details)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    DetailOverlayState.Error(e.localizedMessage ?: "לא ניתן לטעון את פרטי הסדרה.")
+                    DetailOverlayState.Error(SyncErrorText.seriesDetails(e), series)
                 }
             }
         }
     }
+
+    /** "Next episode" on Home: the series page picks which one, from the episodes as they are now. */
+    fun openSeriesOf(progress: WatchProgress) {
+        safeScope.launch {
+            openSeriesDetails(withContext(Dispatchers.Default) {
+                seriesOf(progress.playlistId, progress.seriesId, progress.title, progress.posterUrl)
+            })
+        }
+    }
+
+    /** The series of an episode: from the catalog, else (hidden, not synced yet) from what is known about the episode. */
+    private fun seriesOf(playlistId: String, seriesId: String, title: String, posterUrl: String): CachedSeriesEntity =
+        rawSeriesList.value.firstOrNull { it.playlistId == playlistId && it.seriesId == seriesId }
+            ?: CachedSeriesEntity(
+                uid = "${playlistId}_series_$seriesId",
+                playlistId = playlistId,
+                seriesId = seriesId,
+                name = title,
+                categoryName = "",
+                posterUrl = posterUrl,
+                backdropUrl = "",
+                plot = "",
+                genre = "",
+                rating = "",
+                releaseDate = "",
+                directStreamUrl = ""
+            )
 
     fun dismissDetails() {
         _detailOverlay.value = DetailOverlayState.None
@@ -2759,6 +2808,9 @@ class LuminaViewModel(
             durationMinutes = durationMin,
             serverTimeZone = XtreamClient.resolveServerTimeZone(prefsRepo.serverTimezone(pl.id))
         )
+        previousChannel.onOpen(_activePlayback.value, pl.id, channel.streamId) { id ->
+            liveChannels.value.firstOrNull { it.streamId == id }
+        }
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = emptyList()
         _activePlayback.value = PlaybackRequest(
@@ -2857,24 +2909,11 @@ class LuminaViewModel(
         if (pl.playlistType != PlaylistType.XTREAM) return
         safeScope.launch {
             val next = withContext(Dispatchers.Default) {
-                val series = rawSeriesList.value.firstOrNull {
-                    it.playlistId == request.playlistId && it.seriesId == request.seriesId
-                } ?: CachedSeriesEntity(
-                    uid = "${request.playlistId}_series_${request.seriesId}",
-                    playlistId = request.playlistId,
-                    seriesId = request.seriesId,
-                    name = request.title,
-                    categoryName = "",
-                    posterUrl = request.posterUrl,
-                    backdropUrl = "",
-                    plot = "",
-                    genre = "",
-                    rating = "",
-                    releaseDate = "",
-                    directStreamUrl = ""
-                )
+                val series = seriesOf(request.playlistId, request.seriesId, request.title, request.posterUrl)
                 try {
-                    NextEpisode.afterId(series, request.itemKey, catalogRepo.loadSeriesDetails(pl, series).seasons)
+                    val seasons = catalogRepo.loadSeriesDetails(pl, series).seasons
+                    loadedSeries.value = pl.id to seasons
+                    NextEpisode.afterId(series, request.itemKey, seasons)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -2932,6 +2971,35 @@ class LuminaViewModel(
             null
         }
         return cached ?: progress.streamUrl
+    }
+
+    /** Opened from an icon shortcut: that is what the viewer wants to see, not auto-play. */
+    private var openedByShortcut = false
+
+    fun onShortcutOpened() {
+        openedByShortcut = true
+    }
+
+    /** The "last channel" icon shortcut. On a cold start it waits for the channels. */
+    fun playLastChannel() {
+        val before = _activePlayback.value
+        safeScope.launch {
+            val channels = withTimeoutOrNull(CATALOG_WAIT_MS) { liveChannels.first { it.isNotEmpty() } }.orEmpty()
+            val lastId = prefsRepo.lastWatchedChannelId.first()
+            val lastPlaylistId = prefsRepo.lastWatchedPlaylistId.first()
+            val target = ContinueWatching.lastChannel(channels, lastId, lastPlaylistId, emptyList())
+                // Not watched on this device yet: the account's history, which may still be loading.
+                ?: withTimeoutOrNull(PROFILE_WAIT_MS) { watchHistory.first { it.isNotEmpty() } }
+                    ?.let { ContinueWatching.lastChannel(channels, lastId, lastPlaylistId, it) }
+            // Something else was started during the wait.
+            if (_activePlayback.value !== before || _multiViewChannels.value.isNotEmpty()) return@launch
+            when {
+                target != null -> playLiveChannel(target)
+                activePlaylist.value == null -> Unit // Home already asks to add a provider.
+                channels.isEmpty() -> _statusBanner.value = "רשימת הערוצים עוד לא נטענה. נסה שוב בעוד רגע."
+                else -> _statusBanner.value = "עוד לא צפית בערוץ, אז אין ערוץ אחרון לפתוח."
+            }
+        }
     }
 
     private fun startResumed(progress: WatchProgress) {
@@ -3017,25 +3085,24 @@ class LuminaViewModel(
 
     // --- MULTI-VIEW SPLIT-SCREEN PLAYER ---
 
+    private fun leavePlayerForSplitScreen() {
+        multiViewReturn.onOpen(_activePlayback.value)
+        previousChannel.onSplitScreen(_activePlayback.value)
+        _activePlayback.value = null
+    }
+
     fun openMultiView(primaryChannel: CachedChannelEntity? = null) {
         val all = liveChannels.value
         if (all.size < 2) {
             _statusBanner.value = "נדרשים לפחות 2 ערוצים זמינים למצב מסך מפוצל."
             return
         }
-        val currentLive = primaryChannel ?: _activePlayback.value?.let { req ->
-            if (req.contentType == MediaContentType.LIVE && !req.isCatchup) {
-                channelById(req.itemKey)
-            } else {
-                null
-            }
-        }
+        val currentLive = primaryChannel ?: _activePlayback.value.liveChannel(::channelById)
         val first = currentLive ?: all[0]
         val second = all.firstOrNull { it.streamId != first.streamId && it.categoryName == first.categoryName }
             ?: all.firstOrNull { it.streamId != first.streamId }
             ?: all[1]
-        multiViewReturn.onOpen(_activePlayback.value)
-        _activePlayback.value = null
+        leavePlayerForSplitScreen()
         _detailOverlay.value = DetailOverlayState.None
         _multiViewChannels.value = listOf(first, second)
     }
@@ -3045,8 +3112,7 @@ class LuminaViewModel(
         val candidates = (hub.liveMatches.map { it.channel } + hub.sportsChannels)
             .distinctBy { it.streamId }
         if (candidates.size >= 2) {
-            multiViewReturn.onOpen(_activePlayback.value)
-            _activePlayback.value = null
+            leavePlayerForSplitScreen()
             _detailOverlay.value = DetailOverlayState.None
             _multiViewChannels.value = listOf(candidates[0], candidates[1])
         } else {
@@ -3155,7 +3221,18 @@ class LuminaViewModel(
 
     fun removeFromWatchHistory(item: WatchProgress) {
         safeScope.launch {
-            cloudRepo.deleteWatchHistoryItem(currentUserId, item.id)
+            // Each write shows in the history at once but returns only when the server answers, which
+            // offline is much later: both are started here, in this order, and not waited for.
+            // First this one, so "next episode" doesn't show up in place of the episode that goes away.
+            ContinueWatching.toCloseOnRemove(watchHistory.value, item, System.currentTimeMillis())?.let {
+                launch(start = CoroutineStart.UNDISPATCHED) { cloudRepo.upsertWatchProgress(currentUserId, it, it.id) }
+            }
+            // A finished episode stays in the history: it keeps its "watched" mark on the series page.
+            val isNextCard = MediaContentType.fromRaw(item.contentType) == MediaContentType.EPISODE &&
+                ContinueWatching.isWatched(item)
+            if (!isNextCard) {
+                launch(start = CoroutineStart.UNDISPATCHED) { cloudRepo.deleteWatchHistoryItem(currentUserId, item.id) }
+            }
             withContext(Dispatchers.IO) { watchNext.remove(item.itemKey) }
         }
     }
@@ -3288,6 +3365,7 @@ class LuminaViewModel(
         val ahead = upcomingDays.load(leagues) { offset ->
             footballApiClient.fetchScoreboardDay(leagues, offset, QuotaUse.CACHE_ONLY)
         }
+        footballDays.publishUpcoming(ahead.fixtures)
         // Today's are already held; fetching them again would restamp what goal alerts read.
         return ahead.copy(fixtures = footballDays.today.value + ahead.fixtures)
     }
@@ -3303,6 +3381,8 @@ class LuminaViewModel(
         if (dayOffset != 0) safeScope.launch { loadFootballDay(0, silent = true) }
     }
 
+    private val todayAnswers = NewestAnswer()
+
     /**
      * Loads one day's matches; never changes the day selected in the hub.
      *
@@ -3317,6 +3397,7 @@ class LuminaViewModel(
     ) {
         if (!silent) _footballLoading.value = true
         val loadedOn = footballDays.date()
+        val todayRequest = if (dayOffset == 0) todayAnswers.start() else null
         val leagues = prefsRepo.followedLeagues.first()
         val day = runCatching {
             val quota = if (userInitiated) QuotaUse.USER else QuotaUse.CACHE_ONLY
@@ -3324,35 +3405,35 @@ class LuminaViewModel(
             else footballApiClient.fetchScoreboardDay(leagues, dayOffset, quota)
         }.getOrNull()
         val list = day?.fixtures.orEmpty()
+        // A later request was answered first: these scores must not replace the newer ones.
+        val old = todayRequest != null && todayAnswers.isOld(todayRequest)
+        if (todayRequest != null) todayAnswers.accept(todayRequest, day)
 
         // Goals in OTHER live matches (never the one being watched). Each score reading keeps
         // the time its data was fetched: a cached answer that only now shows a goal from minutes
         // ago is old news, and a fresh goal can be replayed from just before it.
-        if (dayOffset == 0 && list.isNotEmpty()) {
-            val prevScores = lastKnownFixtureScores
+        if (dayOffset == 0 && !old && list.isNotEmpty()) {
             val nowMs = System.currentTimeMillis()
             val asOf: (FootballFixture) -> Long = { footballApiClient.dataAsOfMs(it.eventId) ?: nowMs }
-            if (prevScores.isNotEmpty() &&
-                _activePlayback.value != null &&
-                !antiSpoilerModePref.value
-            ) {
-                val goal = com.example.data.football.GoalAlerts.findGoal(list, prevScores, asOf, nowMs) {
-                    isFixtureCurrentlyWatched(it)
-                }
-                if (goal != null) {
-                    val fx = goal.fixture
-                    _activeGoalAlert.value = LiveGoalAlert(
-                        fixture = fx,
-                        scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
-                        scoreText = "${fx.homeScore} - ${fx.awayScore}",
-                        replayFromMs = goal.replayFromMs
-                    )
-                }
+            val check = com.example.data.football.GoalAlerts.check(
+                list, lastKnownFixtureScores, asOf, nowMs,
+                alertsOn = _activePlayback.value != null && !antiSpoilerModePref.value,
+                // The app may have left the screen while this answer was on its way.
+                onScreen = _activeGoalAlert.subscriptionCount.value > 0
+            ) { isFixtureCurrentlyWatched(it) }
+            check.goal?.let { goal ->
+                val fx = goal.fixture
+                _activeGoalAlert.value = LiveGoalAlert(
+                    fixture = fx,
+                    scoringTeam = if (goal.homeScored) fx.homeTeam else fx.awayTeam,
+                    scoreText = "${fx.homeScore} - ${fx.awayScore}",
+                    replayFromMs = goal.replayFromMs
+                )
             }
-            lastKnownFixtureScores = com.example.data.football.GoalAlerts.nextReadings(list, prevScores, asOf, nowMs)
+            lastKnownFixtureScores = check.readings
         }
 
-        footballDays.publish(dayOffset, list, loadedOn)
+        if (!old) footballDays.publish(dayOffset, list, loadedOn)
         // Another tab pressed meanwhile is still loading; its own load turns this off.
         if (!silent && dayOffset == footballDays.selectedDay.value) _footballLoading.value = false
         applyMatchChanges(day?.fresh.orEmpty())
@@ -4054,31 +4135,19 @@ class LuminaViewModel(
         }
     }
 
-    fun addParallelMatchToMultiView(fixture: FootballFixture) {
+    fun addParallelMatchToMultiView(fixture: FootballFixture, isCasting: Boolean = false) {
         safeScope.launch {
             val all = liveChannels.value
             if (all.size < 2) {
                 _statusBanner.value = "הקטלוג עדיין נטען — נסה שוב בעוד רגע."
                 return@launch
             }
-            val curLive = _activePlayback.value?.let { req ->
-                all.firstOrNull { it.streamId == req.itemKey }
-            }
-            val resolution = withContext(Dispatchers.Default) {
-                runCatching {
-                    MatchStreamMatcher.resolveStreamsForFixture(
-                        fixture = fixture,
-                        channels = all,
-                        epgByChannelId = epgByChannelId.value,
-                        favoriteKeys = favoriteKeys.value,
-                        preferIsraeliStreams = preferIsraeliStreamsPref.value
-                    )
-                }.getOrNull()
-            }
+            // Also a hidden channel, when it is the one playing.
+            val curLive = _activePlayback.value.liveChannel(::channelById)
+            val resolution = watchResolutionForPress(fixture, currentWatchLookupStamp())
             val second = resolution?.candidates?.firstOrNull { it.channel.streamId != curLive?.streamId }?.channel
             if (curLive != null && second != null) {
-                multiViewReturn.onOpen(_activePlayback.value)
-                _activePlayback.value = null
+                leavePlayerForSplitScreen()
                 _detailOverlay.value = DetailOverlayState.None
                 _multiViewChannels.value = listOf(curLive, second)
             } else if (second != null) {
@@ -4086,6 +4155,8 @@ class LuminaViewModel(
             } else {
                 openSportsMultiView()
             }
+            // The split screen took over from the player that was casting: free the provider's connection.
+            if (isCasting && _multiViewChannels.value.isNotEmpty()) com.example.data.cast.Chromecast.stop()
         }
     }
 

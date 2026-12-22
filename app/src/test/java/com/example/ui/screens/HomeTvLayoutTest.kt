@@ -5,8 +5,12 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.LayoutDirection
 import com.example.data.cloud.MediaContentType
 import com.example.data.cloud.PlaylistProfile
@@ -19,6 +23,7 @@ import com.example.ui.components.LocalIsTvMode
 import com.example.ui.theme.LuminaTheme
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.favoriteCompositeKey
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -49,7 +54,11 @@ class HomeTvLayoutTest {
     )
     private val favKeys = setOf(0, 1, 3).map { favoriteCompositeKey(MediaContentType.LIVE, "$it") }.toSet()
 
-    private fun setHome(isTv: Boolean) {
+    private val finished = WatchProgress(id = "w3", playlistId = "p1", itemKey = "e5", contentType = "EPISODE", title = "שטיסל",
+        subtitle = "עונה 1 פרק 5", positionMs = 2_600_000, durationMs = 2_800_000, seriesId = "7", updatedAt = com.google.firebase.Timestamp.now())
+    private val pressed = mutableListOf<String>()
+
+    private fun setHome(isTv: Boolean, history: List<WatchProgress> = this.history) {
         composeRule.setContent {
             LuminaTheme {
                 CompositionLocalProvider(
@@ -60,7 +69,8 @@ class HomeTvLayoutTest {
                         activePlaylist = pl, syncProgress = SyncProgress(), channels = channels, vodMovies = movies,
                         seriesList = emptyList(), favoriteKeys = favKeys, watchHistory = history, epgMap = emptyMap(),
                         findNowNext = { EpgNowNext(null, null) }, onAddProvider = {}, onPlayChannel = {},
-                        onOpenMovie = {}, onOpenSeries = {}, onResumeProgress = {},
+                        onOpenMovie = {}, onOpenSeries = {}, onResumeProgress = { pressed += "resume ${it.itemKey}" },
+                        onOpenNextEpisode = { pressed += "next ${it.itemKey}" }, onRemoveFromHistory = { pressed += "remove ${it.itemKey}" },
                         onToggleFavorite = { _, _, _, _, _, _ -> }, onNavigateToLive = {}, onNavigateToMovies = {},
                         onNavigateToSeries = {}, footballFixtures = SampleFootball.fixtures, scheduledRemindersCount = 2
                     )
@@ -94,5 +104,26 @@ class HomeTvLayoutTest {
         val play = composeRule.onNodeWithTag("hero_play_button").getUnclippedBoundsInRoot()
         val football = composeRule.onNodeWithTag("home_football_banner").getUnclippedBoundsInRoot()
         assertTrue(football.top >= play.bottom)
+    }
+
+    @Test
+    fun nextEpisodeCard_opensTheSeries_andCanBeRemoved() {
+        setHome(isTv = false, history = listOf(finished))
+        composeRule.onNodeWithText("הפרק הבא").assertIsDisplayed()
+        // The number of the episode that was finished must not look like the next one.
+        composeRule.onNodeWithText("עונה 1 פרק 5").assertDoesNotExist()
+        composeRule.onNodeWithTag("continue_next_e5").performClick()
+        composeRule.onNodeWithText("ערוך").performClick()
+        composeRule.onNodeWithTag("continue_next_e5").performClick()
+        composeRule.onAllNodesWithText("הסר").onLast().performClick()
+        assertEquals(listOf("next e5", "remove e5"), pressed)
+    }
+
+    @Test
+    fun tv_heroOfTheNextEpisodeCard_opensTheSeriesToo() {
+        setHome(isTv = true, history = listOf(finished))
+        composeRule.onNodeWithTag("continue_next_e5").requestFocus()
+        composeRule.onNodeWithTag("hero_play_button").performClick()
+        assertEquals(listOf("next e5"), pressed)
     }
 }

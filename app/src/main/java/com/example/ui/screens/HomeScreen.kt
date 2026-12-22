@@ -67,6 +67,7 @@ import com.example.data.cloud.PlaylistProfile
 import com.example.data.cloud.WatchProgress
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
+import com.example.data.football.UpcomingFollowed
 import com.example.data.iptv.MatchReminderManager
 import com.example.data.iptv.SportsHubData
 import com.example.data.iptv.SyncProgress
@@ -130,6 +131,10 @@ fun HomeScreen(
     onOpenSeries: (CachedSeriesEntity) -> Unit,
     onResumeProgress: (WatchProgress) -> Unit,
     onRemoveFromHistory: (WatchProgress) -> Unit = {},
+    /** Episodes known to have none after them (see ContinueWatching.episodeKey). */
+    lastEpisodes: Set<String> = emptySet(),
+    /** "Next episode": opens the page of the series this finished episode belongs to. */
+    onOpenNextEpisode: (WatchProgress) -> Unit = {},
     onToggleFavorite: (MediaContentType, String, String, String, String, String) -> Unit,
     onNavigateToLive: () -> Unit,
     onNavigateToMovies: () -> Unit,
@@ -222,8 +227,8 @@ fun HomeScreen(
             }
         )
     }
-    val activeHistory = remember(watchHistory, activePlaylist.id) {
-        ContinueWatching.rowFor(watchHistory, activePlaylist.id)
+    val activeHistory = remember(watchHistory, activePlaylist.id, lastEpisodes) {
+        ContinueWatching.rowFor(watchHistory, activePlaylist.id, System.currentTimeMillis(), lastEpisodes)
     }
     LaunchedEffect(activeHistory.isEmpty()) {
         if (activeHistory.isEmpty()) editingHistory = false
@@ -614,13 +619,16 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = hPad, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(activeHistory, key = { "hist_${it.id}" }) { progress ->
+                    items(activeHistory, key = { "hist_${it.item.id}" }) { (progress, isNext) ->
+                        val open = { if (isNext) onOpenNextEpisode(progress) else onResumeProgress(progress) }
                         ContinueWatchingCard(
                             item = progress,
+                            isNext = isNext,
+                            modifier = if (isNext) Modifier.testTag("continue_next_${progress.itemKey}") else Modifier,
                             removeMode = editingHistory,
                             onLongClick = { confirmRemoveItem = progress },
                             onClick = {
-                                if (editingHistory) confirmRemoveItem = progress else onResumeProgress(progress)
+                                if (editingHistory) confirmRemoveItem = progress else open()
                             },
                             onFocused = {
                                 if (isTv && !editingHistory) {
@@ -640,11 +648,12 @@ fun HomeScreen(
                                         contentType = favType,
                                         itemKey = favKey,
                                         title = progress.title,
-                                        subtitle = progress.subtitle,
-                                        badge = if (isLive) "ערוץ אחרון" else "המשך צפייה",
+                                        // Its subtitle names the episode that was finished.
+                                        subtitle = if (isNext) "" else progress.subtitle,
+                                        badge = if (isLive) "ערוץ אחרון" else if (isNext) "הפרק הבא" else "המשך צפייה",
                                         isLive = isLive,
                                         backdropUrl = progress.posterUrl,
-                                        onPlay = { onResumeProgress(progress) },
+                                        onPlay = open,
                                         onToggleFavorite = {
                                             onToggleFavorite(
                                                 favType,
@@ -701,7 +710,7 @@ fun HomeScreen(
                             Text(rec.channelName, style = MaterialTheme.typography.labelMedium, color = SlateMutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(rec.title, style = MaterialTheme.typography.titleSmall, color = PlatinumText, fontWeight = FontWeight.Bold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
-                                text = if (ready) "● מוכן לצפייה" else "יוקלט ב־" + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(rec.startMs)),
+                                text = recordingStatusText(rec, nowMs),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (ready) LiveCrimsonText else CinemaGold
                             )
@@ -1236,7 +1245,23 @@ internal fun footballBannerLines(fixture: FootballFixture, liveCount: Int, hideS
     val detail = listOfNotNull(
         if (hideScore) "בשידור חי" else Bidi.pair(fixture.homeScore, fixture.awayScore),
         fixture.statusDetail.takeIf { !hideScore && it.isNotBlank() }?.let { Bidi.ltr(it) },
-        if (others > 0) "${Bidi.ltr("+$others")} חיים" else null
+        // In words: "+2 חיים" reads as two more lives.
+        if (others > 0) "עוד ${heCount(others, "משחק חי אחד", "משחקים חיים")}" else null
     ).joinToString(" · ")
     return Bidi.pair(fixture.homeNameHe, fixture.awayNameHe) to detail
+}
+
+/**
+ * When a recording airs, or that it can be watched. Nothing is recorded here: the provider's archive
+ * plays the programme once it ended, so while it is on the card says when that is.
+ */
+internal fun recordingStatusText(rec: RemoteCommands.Recording, nowMs: Long): String = when {
+    rec.endMs <= nowMs -> "● מוכן לצפייה"
+    rec.startMs <= nowMs -> "משודר עכשיו, מוכן ב־${formatTimeHm(rec.endMs)}"
+    else -> {
+        val day = UpcomingFollowed.dayLabel(rec.startMs, nowMs).replace('\n', ' ')
+        // "יוקלט היום", "יוקלט מחר", but "יוקלט ביום ב׳ 25.12".
+        val onDay = if (day == "היום" || day == "מחר") day else "ב$day"
+        "יוקלט $onDay ב־${formatTimeHm(rec.startMs)}"
+    }
 }
