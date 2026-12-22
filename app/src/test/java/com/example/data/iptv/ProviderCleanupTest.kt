@@ -54,7 +54,11 @@ class ProviderCleanupTest {
     }
 
     @After
-    fun tearDown() = db.close()
+    fun tearDown() = runBlocking {
+        db.close()
+        // The preferences are shared by every test in this process.
+        prefs.scheduledReminderKeys.first().forEach { prefs.removeScheduledReminderKey(it) }
+    }
 
     private fun channel(playlist: String, id: String) =
         CachedChannelEntity("$playlist-$id", playlist, id, 1, "ch$id", "", "", "http://h/user/password/$id", "")

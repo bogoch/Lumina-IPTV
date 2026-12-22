@@ -71,6 +71,8 @@ class DeleteProviderKeepsCloudTest {
             shadowOf(android.os.Looper.getMainLooper()).idle()
             Thread.sleep(20)
         }
+        // The preferences are shared by every test in this process.
+        runBlocking { prefs.scheduledReminderKeys.first().forEach { prefs.removeScheduledReminderKey(it) } }
         firestore.terminate()
         app.delete()
         room.close()
