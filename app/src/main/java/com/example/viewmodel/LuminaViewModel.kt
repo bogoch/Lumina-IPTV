@@ -1501,6 +1501,8 @@ class LuminaViewModel(
                     for (key in synced) {
                         if (key in seenInCloud && key !in cloudKeys) {
                             seenInCloud -= key
+                            prefsRepo.scheduledReminderRecords.first().firstOrNull { it.key == key }
+                                ?.let { rememberCancelledReminder(it.streamId, it.programTitle, it.startTimeMs) }
                             reminderAlarms.cancel(key)
                             prefsRepo.removeScheduledReminderKey(key)
                             prefsRepo.removeSyncedReminderKey(key)
@@ -1669,6 +1671,11 @@ class LuminaViewModel(
         safeScope.launch { prefsRepo.setPreferredSubtitleLanguage(lang) }
     }
 
+    /** A reminder the viewer cancelled, here or on another device, is not set again by itself. */
+    private suspend fun rememberCancelledReminder(streamId: String, title: String, startMs: Long) {
+        prefsRepo.addAutoReminderSeen(AutoReminders.seenKeys(streamId, title, startMs), System.currentTimeMillis())
+    }
+
     fun toggleMatchReminder(
         context: Context,
         channel: CachedChannelEntity,
@@ -1678,6 +1685,7 @@ class LuminaViewModel(
         val currentlyScheduled = key in scheduledReminderKeys.value
         safeScope.launch {
             if (currentlyScheduled) {
+                rememberCancelledReminder(channel.streamId, program.title, program.startTimeMs)
                 MatchReminderManager.cancelReminder(context, key)
                 prefsRepo.removeScheduledReminderKey(key)
                 unpublishReminder(key)
@@ -1711,6 +1719,7 @@ class LuminaViewModel(
 
     fun cancelReminderByKey(context: Context, record: ScheduledReminderRecord) {
         safeScope.launch {
+            rememberCancelledReminder(record.streamId, record.programTitle, record.startTimeMs)
             MatchReminderManager.cancelReminder(context, record.key)
             prefsRepo.removeScheduledReminderKey(record.key)
             unpublishReminder(record.key)
@@ -2989,7 +2998,9 @@ class LuminaViewModel(
                 reminderAlarms.cancel(key)
                 prefsRepo.removeScheduledReminderKey(key)
             }
-            val fresh = AutoReminders.newOnly(candidates, seen, prefsRepo.scheduledReminderKeys.first())
+            val fresh = AutoReminders.newOnly(
+                candidates, seen, prefsRepo.scheduledReminderKeys.first(), prefsRepo.scheduledReminderRecords.first()
+            )
             if (fresh.isEmpty()) return@withContext
             val set = fresh.filter { c ->
                 reminderAlarms.schedule(c).also { ok ->
@@ -2998,7 +3009,9 @@ class LuminaViewModel(
                     )
                 }
             }
-            if (set.isNotEmpty()) prefsRepo.addAutoReminderSeen(set.map { it.key }, System.currentTimeMillis())
+            if (set.isNotEmpty()) prefsRepo.addAutoReminderSeen(
+                set.flatMap { AutoReminders.seenKeys(it.streamId, it.title, it.startMs) }, System.currentTimeMillis()
+            )
             if (set.isNotEmpty()) {
                 _statusBanner.value = if (set.size == 1) "נקבעה תזכורת אוטומטית: ${set.first().title}"
                 else "נקבעו ${set.size} תזכורות אוטומטיות. אפשר לבטל במסך התזכורות."

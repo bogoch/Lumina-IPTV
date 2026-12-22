@@ -92,8 +92,7 @@ object AutoReminders {
                 if (p.startTimeMs <= nowMs || p.startTimeMs > nowMs + horizonMs) continue
                 val title = normalize(p.title)
                 if (keywords.none { title.contains(it) }) continue
-                val programmeKey = "$title|${p.startTimeMs}"
-                if (!seenProgrammes.add(programmeKey)) continue
+                if (!seenProgrammes.add(programmeKey(p.title, p.startTimeMs))) continue
                 hits += Candidate(ch.streamId, ch.name, p.title, p.startTimeMs) to (ch.streamId in favoriteStreamIds)
             }
         }
@@ -137,7 +136,36 @@ object AutoReminders {
             .map { it.key }
     }
 
-    /** Candidates not set before by the app and not already scheduled by the viewer. */
-    fun newOnly(candidates: List<Candidate>, seen: Set<String>, scheduled: Set<String>): List<Candidate> =
-        candidates.filter { it.key !in seen && it.key !in scheduled }
+    /**
+     * The same programme on any channel: title + start. '|' becomes '/' as in the saved reminder,
+     * and only the first 100 letters count, because a title shared through the cloud is cut.
+     */
+    fun programmeKey(title: String, startMs: Long): String =
+        "prog::${normalize(title.replace('|', '/')).take(100)}::$startMs"
+
+    /** What to remember about a reminder that was set or cancelled, so it is never set again by itself. */
+    fun seenKeys(streamId: String, title: String, startMs: Long): List<String> {
+        val key = MatchReminderManager.reminderKey(streamId, startMs)
+        return if (streamId.startsWith("fix_")) listOf(key) else listOf(key, programmeKey(title, startMs))
+    }
+
+    /**
+     * Candidates not set before by the app and not already scheduled. A guide programme counts as
+     * set when it was set on another channel too: a rescan may pick another feed of it.
+     */
+    fun newOnly(
+        candidates: List<Candidate>,
+        seen: Set<String>,
+        scheduled: Set<String>,
+        existing: List<ScheduledReminderRecord> = emptyList()
+    ): List<Candidate> {
+        val programmes = existing.filterNot { it.isFootballFixture }
+            .mapTo(HashSet()) { programmeKey(it.programTitle, it.startTimeMs) }
+        return candidates.filter { c ->
+            if (c.key in seen || c.key in scheduled) return@filter false
+            if (c.streamId.startsWith("fix_")) return@filter true
+            val programme = programmeKey(c.title, c.startMs)
+            programme !in seen && programme !in programmes
+        }
+    }
 }

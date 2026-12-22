@@ -78,6 +78,26 @@ class AutoRemindersTest {
         assertEquals(listOf(c), result)
         assertTrue(c.key.endsWith("::${now + hour}"))
     }
+
+    @Test
+    fun sameProgrammeOnAnotherChannelIsNotSetAgain() {
+        val start = now + hour
+        val onOtherFeed = AutoReminders.Candidate("b", "ערוץ ב", "דרבי ירושלים", start)
+        val seen = AutoReminders.seenKeys("a", "דרבי   ירושלים", start).toSet()
+        assertTrue("a::$start" in seen)
+        // Set on channel a, then cancelled: stays cancelled.
+        assertEquals(emptyList<AutoReminders.Candidate>(), AutoReminders.newOnly(listOf(onOtherFeed), seen, emptySet()))
+        // Still scheduled on channel a (also one set by an older version, with no programme key).
+        val existing = com.example.data.local.ScheduledReminderRecord("a::$start", "a", "ערוץ א", "דרבי ירושלים", start)
+        assertEquals(
+            emptyList<AutoReminders.Candidate>(),
+            AutoReminders.newOnly(listOf(onOtherFeed), setOf("a::$start"), setOf("a::$start"), listOf(existing))
+        )
+        // Another programme, or another airing, is new.
+        val rerun = onOtherFeed.copy(startMs = start + 5 * hour)
+        val other = onOtherFeed.copy(title = "דרבי תל אביב")
+        assertEquals(listOf(rerun, other), AutoReminders.newOnly(listOf(rerun, other), seen, setOf("a::$start"), listOf(existing)))
+    }
 }
 
 class M3uKeyMigrationTest {
