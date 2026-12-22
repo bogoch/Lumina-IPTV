@@ -97,6 +97,7 @@ import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
 import com.example.data.local.SubtitleStylePrefs
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.SignOutDialog
 import com.example.ui.providers.DeleteProviderDialog
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.SyncProgressBanner
@@ -214,6 +215,16 @@ fun SettingsScreen(
                 onDeleteProvider(pl)
             },
             onDismiss = { confirmDelete = null }
+        )
+    }
+    var confirmSignOut by remember { mutableStateOf(false) }
+    if (confirmSignOut) {
+        SignOutDialog(
+            onConfirm = {
+                confirmSignOut = false
+                onSignOut()
+            },
+            onDismiss = { confirmSignOut = false }
         )
     }
 
@@ -1355,7 +1366,7 @@ fun SettingsScreen(
                         }
 
                         OutlinedButton(
-                            onClick = onSignOut,
+                            onClick = { confirmSignOut = true },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()

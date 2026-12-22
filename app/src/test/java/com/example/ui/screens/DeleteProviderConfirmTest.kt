@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,7 +31,9 @@ class DeleteProviderConfirmTest {
     private val provider = PlaylistProfile(id = "p1", name = "הספק שלי", active = true)
     private val deleted = mutableListOf<String>()
 
-    private fun pressBin(isTv: Boolean) {
+    private var signedOut = 0
+
+    private fun showSettings(isTv: Boolean, category: SettingsCategory = SettingsCategory.PROVIDERS) {
         composeRule.setContent {
             CompositionLocalProvider(LocalIsTvMode provides isTv) {
                 SettingsScreen(
@@ -41,12 +44,42 @@ class DeleteProviderConfirmTest {
                     channelCount = 0, vodCount = 0, seriesCount = 0, onAddProvider = {}, onEditProvider = {},
                     onSelectProvider = {}, onDeleteProvider = { deleted += it.id }, onSyncNow = {}, onRefreshEpg = {},
                     onChangeDisplayMode = {}, onToggleCleanChannelNames = {}, onChangeAutoSyncInterval = {},
-                    onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}
+                    onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = { signedOut++ },
+                    initialCategory = category
                 )
             }
         }
+    }
+
+    private fun pressBin(isTv: Boolean) {
+        showSettings(isTv)
         composeRule.onNodeWithTag("settings_list").performScrollToNode(hasContentDescription("מחק ספק"))
         composeRule.onNodeWithContentDescription("מחק ספק").performClick()
+    }
+
+    private fun pressSignOut(isTv: Boolean) {
+        showSettings(isTv, SettingsCategory.ACCOUNT)
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("sign_out_button"))
+        composeRule.onNodeWithTag("sign_out_button").performClick()
+    }
+
+    @Test
+    fun signOutOnlyAsks() {
+        pressSignOut(isTv = false)
+        assertEquals(0, signedOut)
+        composeRule.onNodeWithTag("sign_out_confirm").performClick()
+        assertEquals(1, signedOut)
+        composeRule.onNodeWithTag("sign_out_confirm").assertDoesNotExist()
+    }
+
+    @Test
+    fun onTvSignOutStartsOnCancel() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        pressSignOut(isTv = true)
+        composeRule.onNodeWithTag("sign_out_cancel").assertIsFocused()
+        composeRule.onNodeWithTag("sign_out_cancel").performClick()
+        assertEquals(0, signedOut)
+        composeRule.onNodeWithTag("sign_out_cancel").assertDoesNotExist()
     }
 
     @Test

@@ -490,6 +490,16 @@ class AppScreensScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun sign_out_phone() = capture("sign_out_phone") {
+        Shell(false, LuminaTab.SETTINGS) { Settings(false); com.example.ui.components.SignOutDialog({}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun sign_out_tv() = capture("sign_out_tv", focusTag = "sign_out_cancel") {
+        Shell(true, LuminaTab.SETTINGS) { Settings(true, SettingsCategory.ACCOUNT); com.example.ui.components.SignOutDialog({}, {}) }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun hidden_channels_empty_phone() = capture("hidden_channels_empty_phone") { HiddenChannels(false, count = 0) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
