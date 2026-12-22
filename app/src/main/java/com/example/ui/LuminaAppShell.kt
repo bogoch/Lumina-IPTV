@@ -1093,7 +1093,7 @@ fun LuminaAuthenticatedRoot(
                 MatchStreamPickerDialog(
                     resolution = streamPicker,
                     onSelectChannel = { ch ->
-                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker)
+                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker, pickedByHand = true)
                     },
                     onDismiss = luminaViewModel::dismissStreamPicker
                 )

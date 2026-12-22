@@ -499,7 +499,7 @@ class AppScreensScreenshotTest {
     fun football_channel_picker_tv() = capture("football_channel_picker_tv") {
         MatchStreamPickerDialog(
             MatchStreamResolution(SampleFootball.main, null, listOf(6, 7, 4).mapIndexed { i, c ->
-                RankedStreamCandidate(channels[c], 100 - i, if (i == 0) "מופיע בלוח השידורים" else "ערוץ ספורט", "FHD", true, i == 0)
+                RankedStreamCandidate(channels[c], 100 - i, if (i == 0) "מופיע בלוח השידורים" else "ערוץ ספורט", "FHD", true, i == 0, pickedLastTime = i == 0)
             }), {}, {}
         )
     }

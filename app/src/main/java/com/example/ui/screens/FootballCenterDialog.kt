@@ -1299,6 +1299,14 @@ private fun RankedCandidateRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (candidate.pickedLastTime) {
+                Text(
+                    text = "בחרת בו בפעם הקודמת",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PlatinumText,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)

@@ -573,6 +573,22 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /** League slug to the channels picked by hand for its matches, see [LeagueChannelMemory]. */
+    fun leagueChannels(playlistId: String): Flow<Map<String, List<String>>> = context.luminaDataStore.data
+        .map { it[leagueChannelsKey(playlistId)].orEmpty() }
+        .distinctUntilChanged()
+        .map(LeagueChannelMemory::decode)
+
+    private fun leagueChannelsKey(playlistId: String) = stringPreferencesKey("league_channels_$playlistId")
+
+    suspend fun rememberLeagueChannel(playlistId: String, league: String, streamId: String) {
+        context.luminaDataStore.edit { prefs ->
+            val k = leagueChannelsKey(playlistId)
+            val memory = LeagueChannelMemory.decode(prefs[k].orEmpty())
+            prefs[k] = LeagueChannelMemory.encode(LeagueChannelMemory.remember(memory, league, streamId))
+        }
+    }
+
     /** One-time markers (data migrations and the like). */
     suspend fun isOneTimeDone(name: String): Boolean =
         context.luminaDataStore.data.first()[booleanPreferencesKey("once_$name")] == true

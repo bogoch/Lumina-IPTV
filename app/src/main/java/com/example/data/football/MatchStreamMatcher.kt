@@ -17,7 +17,9 @@ data class RankedStreamCandidate(
     val isIsraeli: Boolean,
     val isExactEpgMatch: Boolean,
     /** The guide names both teams on this channel (stronger than one team on a sports channel). */
-    val bothTeamsInEpg: Boolean = false
+    val bothTeamsInEpg: Boolean = false,
+    /** The viewer picked this channel by hand for the last match of this league. */
+    val pickedLastTime: Boolean = false
 )
 
 data class MatchStreamResolution(
@@ -58,7 +60,9 @@ object MatchStreamMatcher {
         epgByChannelId: Map<String, List<CachedEpgEntity>>,
         favoriteKeys: Set<String>,
         preferIsraeliStreams: Boolean = true,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        /** Channels picked by hand for earlier matches of this league, the latest first. */
+        rememberedIds: List<String> = emptyList()
     ): MatchStreamResolution {
         if (channels.isEmpty()) return MatchStreamResolution(fixture, null, emptyList())
 
@@ -66,6 +70,8 @@ object MatchStreamMatcher {
         val leagueHints = leagueChannelHints[fixture.leagueSlug].orEmpty()
 
         val scored = mutableListOf<RankedStreamCandidate>()
+        /** Channels named by the fixture's own broadcast list. */
+        val officialIds = HashSet<String>()
 
         for (ch in channels) {
             val isSportCh = SportsMatchDetector.isSportsChannel(ch)
@@ -99,7 +105,10 @@ object MatchStreamMatcher {
             if (homeInEpg && awayInEpg) score += 140
             else if (exactEpg) score += 105
 
-            if (matchesBroadcastHint) score += 50
+            if (matchesBroadcastHint) {
+                score += 50
+                officialIds += ch.streamId
+            }
             if (matchesLeagueBroadcaster) score += 45
             if (isSportCh) score += 15
 
@@ -121,16 +130,24 @@ object MatchStreamMatcher {
                     qualityTag = qualityTag,
                     isIsraeli = isIsraeli,
                     isExactEpgMatch = exactEpg,
-                    bothTeamsInEpg = homeInEpg && awayInEpg
+                    bothTeamsInEpg = homeInEpg && awayInEpg,
+                    pickedLastTime = ch.streamId == rememberedIds.firstOrNull()
                 )
             )
         }
 
-        val sortedAll = scored
-            .sortedWith(
-                compareByDescending<RankedStreamCandidate> { it.score }
-                    .thenBy { it.channel.number }
-            )
+        fun rememberedRank(c: RankedStreamCandidate): Int =
+            rememberedIds.indexOf(c.channel.streamId).let { if (it < 0) Int.MAX_VALUE else it }
+
+        val byScore = compareByDescending<RankedStreamCandidate> { it.score }.thenBy { it.channel.number }
+        // With no guide confirmation, the viewer's own picks come first, behind only a channel
+        // this fixture names as its broadcaster.
+        val sortedAll = scored.sortedWith(
+            if (scored.none { rememberedRank(it) != Int.MAX_VALUE }) byScore
+            else compareByDescending<RankedStreamCandidate> { it.channel.streamId in officialIds }
+                .thenBy { rememberedRank(it) }
+                .then(byScore)
+        )
 
         // When exact EPG confirmation exists (e.g. Israeli EPG specifically shows this game on "ספורט 5 פלוס"),
         // narrow down to ONLY those exact-confirmed streams (plus their FHD/HD/Backup variants) instead of showing all 8 sports channels!
@@ -143,6 +160,7 @@ object MatchStreamMatcher {
         val exactOnly = sortedAll.filter { it.isExactEpgMatch }.sortedWith(
             compareByDescending<RankedStreamCandidate> { if (preferIsraeliStreams) israeliRank(it) else -israeliRank(it) }
                 .thenByDescending { it.bothTeamsInEpg }
+                .thenBy { rememberedRank(it) }
                 .thenByDescending { it.score }
                 .thenBy { it.channel.number }
         )
