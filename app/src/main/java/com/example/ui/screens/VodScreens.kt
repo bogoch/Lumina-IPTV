@@ -10,6 +10,7 @@ import com.example.ui.components.formatRating
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,12 +55,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -458,10 +464,23 @@ fun DetailOverlayScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    // TV: the remote waits on the page itself while it loads, then moves to its main button.
+    val isTv = LocalIsTvMode.current
+    val pageFocus = remember { FocusRequester() }
+    val mainButtonFocus = remember { FocusRequester() }
+    val isReady = state !is DetailOverlayState.Loading && state != DetailOverlayState.None
+    LaunchedEffect(isTv, isReady) {
+        if (!isTv) return@LaunchedEffect
+        withFrameNanos { }
+        val onButton = isReady && runCatching { mainButtonFocus.requestFocus(FocusDirection.Enter) }.getOrDefault(false)
+        if (!onButton) runCatching { pageFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianCanvas)
+            .then(if (isTv) Modifier.focusRequester(pageFocus).focusable() else Modifier)
     ) {
         when (state) {
             DetailOverlayState.None -> Unit
@@ -485,7 +504,7 @@ fun DetailOverlayScreen(
                     description = state.message,
                     actionLabel = "חזרה",
                     onAction = onBack,
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier.align(Alignment.Center).focusRequester(mainButtonFocus)
                 )
             }
             is DetailOverlayState.Movie -> {
@@ -499,6 +518,7 @@ fun DetailOverlayScreen(
                     isFav = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in favoriteKeys,
                     isInWatchlist = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in watchlistKeys,
                     isWatched = state.vod.streamId in watchedMovieKeys,
+                    mainButtonFocus = mainButtonFocus,
                     onBack = onBack,
                     onPlay = { resumeMs -> onPlayMovie(state.vod, resumeMs) },
                     onToggleFav = { onToggleMovieFavorite(state.vod) },
@@ -514,6 +534,7 @@ fun DetailOverlayScreen(
                     watchedEpisodeKeys = watchedEpisodeKeys,
                     isFav = favoriteCompositeKey(MediaContentType.SERIES, state.series.seriesId) in favoriteKeys,
                     isInWatchlist = favoriteCompositeKey(MediaContentType.SERIES, state.series.seriesId) in watchlistKeys,
+                    mainButtonFocus = mainButtonFocus,
                     onBack = onBack,
                     onPlayEpisode = { ep -> onPlayEpisode(state.series, ep, state.details.seasons) },
                     onToggleFav = { onToggleSeriesFavorite(state.series) },
@@ -534,6 +555,7 @@ private fun MovieDetailContent(
     isFav: Boolean,
     isInWatchlist: Boolean,
     isWatched: Boolean,
+    mainButtonFocus: FocusRequester,
     onBack: () -> Unit,
     onPlay: (Long?) -> Unit,
     onToggleFav: () -> Unit,
@@ -575,6 +597,7 @@ private fun MovieDetailContent(
                     Box(
                         modifier = Modifier
                             .testTag("movie_detail_play_button")
+                            .focusRequester(mainButtonFocus)
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
                                 tvScale = 1.06f,
@@ -741,6 +764,7 @@ private fun SeriesDetailContent(
     watchedEpisodeKeys: Set<String>,
     isFav: Boolean,
     isInWatchlist: Boolean,
+    mainButtonFocus: FocusRequester,
     onBack: () -> Unit,
     onPlayEpisode: (SeriesEpisode) -> Unit,
     onToggleFav: () -> Unit,
@@ -788,6 +812,7 @@ private fun SeriesDetailContent(
                         Box(
                             modifier = Modifier
                                 .testTag("series_detail_play_button")
+                                .focusRequester(mainButtonFocus)
                                 .luminaInteractive(
                                     shape = RoundedCornerShape(14.dp),
                                     tvScale = 1.06f,

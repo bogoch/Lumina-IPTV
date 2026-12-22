@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +98,10 @@ import com.example.data.football.FootballFixture
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.DisplayModePreference
+import com.example.ui.components.rememberShellFocus
 import com.example.ui.components.skipDrawWhen
+import com.example.ui.components.FocusReturn
+import com.example.ui.components.LocalFocusReturn
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.luminaInteractive
@@ -405,7 +409,8 @@ fun LuminaAuthenticatedRoot(
     LaunchedEffect(isHardwareTv) {
         if (isHardwareTv) luminaViewModel.startCastReceiver()
     }
-    CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode) {
+    val focusReturn = remember { FocusReturn() }
+    CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode, LocalFocusReturn provides focusReturn) {
     ProvideTvFocusIndication(effectiveTvMode) {
         Box(
             modifier = Modifier
@@ -417,10 +422,23 @@ fun LuminaAuthenticatedRoot(
             // focus are kept for when the player closes) but is not drawn: drawing the home or
             // channel list under the video every frame costs a weak TV stick dearly.
             val playerCoversShell = activePlayback != null || multiViewChannels.size >= 2
+            // TV: neither can the remote reach it while the player or a details page is on top. Closing
+            // gives the focus back to the item it was on; after a player, Home and the live list
+            // choose their own (restoreFocusToken).
+            val detailsOpen = detailOverlay != DetailOverlayState.None
+            var playerWasOnTop by remember { mutableStateOf(false) }
+            SideEffect { if (playerCoversShell || detailsOpen) playerWasOnTop = playerCoversShell }
+            val shellFocus = rememberShellFocus(
+                isTv = effectiveTvMode,
+                covered = playerCoversShell || detailsOpen,
+                focusReturn = focusReturn,
+                returnFocus = { !playerWasOnTop || (currentTab != LuminaTab.HOME && currentTab != LuminaTab.LIVE) }
+            )
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .skipDrawWhen(playerCoversShell)
+                    .then(shellFocus)
             ) {
                 val useSideRail = effectiveTvMode || maxWidth >= 700.dp
 
