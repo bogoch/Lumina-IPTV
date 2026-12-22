@@ -1176,12 +1176,12 @@ class LuminaViewModel(
                     hasTriggeredAutoPlay = true
                     val autoPlayEnabled = prefsRepo.autoPlayLastChannel.first()
                     if (autoPlayEnabled && _activePlayback.value == null && _multiViewChannels.value.isEmpty()) {
-                        val lastId = prefsRepo.lastWatchedChannelId.first()
-                        val targetChannel = channels.firstOrNull { it.streamId == lastId }
-                            ?: watchHistory.value
-                                .firstOrNull { it.contentType == MediaContentType.LIVE.name }
-                                ?.let { hist -> channels.firstOrNull { it.streamId == hist.itemKey } }
-                            ?: channels.firstOrNull()
+                        val targetChannel = ContinueWatching.autoPlayChannel(
+                            channels = channels,
+                            lastChannelId = prefsRepo.lastWatchedChannelId.first(),
+                            lastPlaylistId = prefsRepo.lastWatchedPlaylistId.first(),
+                            history = watchHistory.value
+                        )
                         if (targetChannel != null) {
                             playLiveChannel(targetChannel)
                         }
@@ -2510,7 +2510,7 @@ class LuminaViewModel(
             isCatchup = false
         )
         _activePlayback.value = req
-        safeScope.launch { prefsRepo.setLastWatchedChannelId(channel.streamId) }
+        safeScope.launch { prefsRepo.setLastWatchedChannel(channel.playlistId, channel.streamId) }
         savePlaybackProgress(
             request = req,
             positionMs = 0L,
@@ -2863,7 +2863,7 @@ class LuminaViewModel(
     private fun startResumed(progress: WatchProgress) {
         val type = MediaContentType.fromRaw(progress.contentType)
         val matchedChannel = if (type == MediaContentType.LIVE) {
-            channelById(progress.itemKey)
+            channelById(progress.itemKey)?.takeIf { ContinueWatching.isOf(progress.playlistId, it.playlistId) }
         } else {
             null
         }

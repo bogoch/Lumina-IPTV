@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import com.example.data.cloud.WatchProgress
 import com.example.data.cloud.MediaContentType
+import com.example.data.local.CachedChannelEntity
 
 /**
  * Rules for the "continue watching" row: a movie or episode opened for a moment shouldn't stick
@@ -56,6 +57,28 @@ object ContinueWatching {
 
     /** Watch-history entries whose key starts with this are app signals, not something watched. */
     const val INTERNAL_KEY_PREFIX = "__"
+
+    /** Whether a saved provider id means [playlistId]. Blank (saved before it was kept) matches any. */
+    fun isOf(savedPlaylistId: String, playlistId: String): Boolean =
+        savedPlaylistId.isBlank() || savedPlaylistId == playlistId
+
+    /**
+     * The channel auto-play starts with: the last one watched on this device, else the newest in the
+     * history, else the first. The same id at another provider is another channel.
+     */
+    fun autoPlayChannel(
+        channels: List<CachedChannelEntity>,
+        lastChannelId: String,
+        lastPlaylistId: String,
+        history: List<WatchProgress>
+    ): CachedChannelEntity? {
+        val playlistId = channels.firstOrNull()?.playlistId ?: return null
+        val last = if (isOf(lastPlaylistId, playlistId)) channels.firstOrNull { it.streamId == lastChannelId } else null
+        return last
+            ?: history.firstOrNull { it.contentType == MediaContentType.LIVE.name && isOf(it.playlistId, playlistId) }
+                ?.let { seen -> channels.firstOrNull { it.streamId == seen.itemKey } }
+            ?: channels.first()
+    }
 
     /** The movie or episode a TV launcher card points at; the active provider's one comes first. */
     fun launcherItem(history: List<WatchProgress>, itemKey: String, activePlaylistId: String?): WatchProgress? {
