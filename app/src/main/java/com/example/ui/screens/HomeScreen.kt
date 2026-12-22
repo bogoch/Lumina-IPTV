@@ -393,20 +393,12 @@ fun HomeScreen(
                 ?: footballFixtures.firstOrNull { it.isUpcoming }
         }
         val firstLiveEpg = sportsHub.liveMatches.firstOrNull()
-        val subtitleText = when {
-            featuredFixture != null && featuredFixture.isLive -> {
-                val scorePart = if (antiSpoilerMode) "בשידור חי"
-                else "${Bidi.pair(featuredFixture.homeScore, featuredFixture.awayScore)} (${Bidi.ltr(featuredFixture.statusDetail)})"
-                val more = (liveFixtures.size - 1).takeIf { it > 0 }?.let { " • ${heCount(it, "עוד משחק חי", "משחקים חיים נוספים")}" } ?: ""
-                "חי עכשיו: ${Bidi.pair(featuredFixture.homeNameHe, featuredFixture.awayNameHe)} • $scorePart$more"
-            }
-            featuredFixture != null -> {
-                "המשחק הבא: ${Bidi.isolate(featuredFixture.homeNameHe)} נגד ${Bidi.isolate(featuredFixture.awayNameHe)} • ${featuredFixture.leagueNameHe}"
-            }
+        val (headline, detail) = when {
+            featuredFixture != null -> footballBannerLines(featuredFixture, liveFixtures.size, antiSpoilerMode)
             firstLiveEpg != null ->
-                "עכשיו בשידור: ${Bidi.isolate(firstLiveEpg.program.title)} • ${Bidi.isolate(firstLiveEpg.channel.name)}"
+                "עכשיו בשידור: ${Bidi.isolate(firstLiveEpg.program.title)} • ${Bidi.isolate(firstLiveEpg.channel.name)}" to null
             else ->
-                "${heCount(sportsHub.sportsChannels.size, "ערוץ ספורט אחד", "ערוצי ספורט")} • לוח משחקים, הרכבים וסטטיסטיקה בזמן אמת"
+                "${heCount(sportsHub.sportsChannels.size, "ערוץ ספורט אחד", "ערוצי ספורט")} • לוח משחקים, הרכבים וסטטיסטיקה בזמן אמת" to null
         }
 
         Column(
@@ -427,7 +419,8 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
+                // The narrow TV card gives the ball's width to the team names when it shows a match.
+                if (!isTv || detail == null) Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
@@ -450,12 +443,23 @@ fun HomeScreen(
                         color = PlatinumText
                     )
                     Text(
-                        text = subtitleText,
+                        text = headline,
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateMutedText,
-                        maxLines = 2,
+                        // A match keeps its teams and its score on a line each.
+                        maxLines = if (detail == null) 2 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (detail != null) {
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMutedText,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 if (sportsHub.sportsChannels.size >= 2) {
@@ -1216,4 +1220,22 @@ private fun NowForYouCard(
             color = SlateMutedText
         )
     }
+}
+
+/**
+ * The two lines of the home football card: the teams, then score · minute · other live games.
+ * The score comes first on its line, so a narrow card only ever cuts what follows it.
+ */
+internal fun footballBannerLines(fixture: FootballFixture, liveCount: Int, hideScore: Boolean): Pair<String, String> {
+    if (!fixture.isLive) {
+        val teams = "${Bidi.isolate(fixture.homeNameHe)} נגד ${Bidi.isolate(fixture.awayNameHe)}"
+        return teams to "המשחק הבא · ${Bidi.isolate(fixture.leagueNameHe)}"
+    }
+    val others = liveCount - 1
+    val detail = listOfNotNull(
+        if (hideScore) "בשידור חי" else Bidi.pair(fixture.homeScore, fixture.awayScore),
+        fixture.statusDetail.takeIf { !hideScore && it.isNotBlank() }?.let { Bidi.ltr(it) },
+        if (others > 0) "${Bidi.ltr("+$others")} חיים" else null
+    ).joinToString(" · ")
+    return Bidi.pair(fixture.homeNameHe, fixture.awayNameHe) to detail
 }
