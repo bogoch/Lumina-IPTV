@@ -78,10 +78,10 @@ class KeptGuideTest {
         tab = LuminaTab.HOME
         composeRule.waitForIdle()
         clockMs += 5 * hour
-        channels = channels.drop(1)
+        channels = channels.drop(2)
         tab = LuminaTab.LIVE
 
-        // Row 20 of the live ones, now without channel 0.
+        // Row 20 of the live ones, now without channel 0 (hidden, with its neighbour).
         waitForCell("42")
         composeRule.onNodeWithTag("epg_channel_cell_42").assertIsDisplayed()
         composeRule.onNodeWithTag("epg_channel_cell_43").assertDoesNotExist()
