@@ -63,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,7 +100,10 @@ import com.example.data.football.FootballFixture
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.DisplayModePreference
+import com.example.ui.components.rememberShellFocus
 import com.example.ui.components.skipDrawWhen
+import com.example.ui.components.FocusReturn
+import com.example.ui.components.LocalFocusReturn
 import com.example.ui.components.Bidi
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.ProvideTvFocusIndication
@@ -306,6 +310,8 @@ fun LuminaAuthenticatedRoot(
     var showHiddenChannels by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showFootballCenter by remember { mutableStateOf(false) }
+    // The hub tab picked by hand stays for the next openings, until the app closes.
+    var footballTab by remember { mutableStateOf<Int?>(null) }
     var showMyReminders by remember { mutableStateOf(false) }
     var scheduleDialogChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
     var quickActionsChannel by remember { mutableStateOf<CachedChannelEntity?>(null) }
@@ -428,7 +434,8 @@ fun LuminaAuthenticatedRoot(
     LaunchedEffect(isHardwareTv) {
         if (isHardwareTv) luminaViewModel.startCastReceiver()
     }
-    CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode) {
+    val focusReturn = remember { FocusReturn() }
+    CompositionLocalProvider(LocalIsTvMode provides effectiveTvMode, LocalFocusReturn provides focusReturn) {
     ProvideTvFocusIndication(effectiveTvMode) {
         Box(
             modifier = Modifier
@@ -440,10 +447,23 @@ fun LuminaAuthenticatedRoot(
             // focus are kept for when the player closes) but is not drawn: drawing the home or
             // channel list under the video every frame costs a weak TV stick dearly.
             val playerCoversShell = activePlayback != null || multiViewChannels.size >= 2
+            // TV: neither can the remote reach it while the player or a details page is on top. Closing
+            // gives the focus back to the item it was on. After a player, Home chooses its own
+            // (restoreFocusToken); the live list does too, a few frames later, when it has the channel.
+            val detailsOpen = detailOverlay != DetailOverlayState.None
+            var playerWasOnTop by remember { mutableStateOf(false) }
+            SideEffect { if (playerCoversShell || detailsOpen) playerWasOnTop = playerCoversShell }
+            val shellFocus = rememberShellFocus(
+                isTv = effectiveTvMode,
+                covered = playerCoversShell || detailsOpen,
+                focusReturn = focusReturn,
+                returnFocus = { !playerWasOnTop || currentTab != LuminaTab.HOME }
+            )
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .skipDrawWhen(playerCoversShell)
+                    .then(shellFocus)
             ) {
                 val useSideRail = effectiveTvMode || maxWidth >= 700.dp
 
@@ -496,7 +516,9 @@ fun LuminaAuthenticatedRoot(
                                     tabAlpha.animateTo(1f, tween(150, easing = EaseOutStrong))
                                 }
                             }
-                            Box(
+                            KeptTabBox(
+                                tab = currentTab,
+                                playlistId = activePlaylist?.id,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -775,6 +797,9 @@ fun LuminaAuthenticatedRoot(
                     onPlayMovie = luminaViewModel::playMovie,
                     onPlayEpisode = { series, ep, seasons ->
                         luminaViewModel.playSeriesEpisode(series, ep, seasons)
+                    },
+                    onPlayEpisodeFromStart = { series, ep, seasons ->
+                        luminaViewModel.playSeriesEpisode(series, ep, seasons, fromStart = true)
                     },
                     onToggleMovieFavorite = { vod ->
                         luminaViewModel.toggleFavorite(
@@ -1056,7 +1081,10 @@ fun LuminaAuthenticatedRoot(
                     onOpenSportsMultiView = luminaViewModel::openSportsMultiView,
                     onDismiss = { showFootballCenter = false },
                     fixtureBroadcasters = fixtureBroadcasters,
-                    notice = footballCenterNotice
+                    notice = footballCenterNotice,
+                    loadUpcoming = luminaViewModel::loadUpcomingFixtures,
+                    pickedTab = footballTab,
+                    onPickTab = { footballTab = it }
                 )
             }
 
@@ -1066,7 +1094,7 @@ fun LuminaAuthenticatedRoot(
                 MatchStreamPickerDialog(
                     resolution = streamPicker,
                     onSelectChannel = { ch ->
-                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker)
+                        luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker, pickedByHand = true)
                     },
                     onDismiss = luminaViewModel::dismissStreamPicker
                 )
@@ -1157,7 +1185,7 @@ fun LuminaAuthenticatedRoot(
                 ProviderSetupDialog(
                     initialProfile = editingProvider,
                     onDismiss = { showProviderDialog = false },
-                    onSubmit = { name, type, serverUrl, username, password, epgUrl, localUri, editingId ->
+                    onSubmit = { name, type, serverUrl, username, password, epgUrl, localUri, editingId, skipCheck, onResult ->
                         luminaViewModel.addOrUpdateProvider(
                             name = name,
                             type = type,
@@ -1167,9 +1195,8 @@ fun LuminaAuthenticatedRoot(
                             epgUrl = epgUrl,
                             localFileUri = localUri,
                             editingId = editingId,
-                            onComplete = { ok ->
-                                if (ok) showProviderDialog = false
-                            }
+                            skipCheck = skipCheck,
+                            onComplete = onResult
                         )
                     }
                 )

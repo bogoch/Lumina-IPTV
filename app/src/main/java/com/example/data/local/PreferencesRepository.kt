@@ -604,10 +604,12 @@ class PreferencesRepository(private val context: Context) {
 
     /** Forgets what this device kept about a deleted provider; the last step of its clean-up. */
     suspend fun clearProvider(playlistId: String) {
+        AudioDelayMemory.forgetPlaylist(context, playlistId)
         context.luminaDataStore.edit { prefs ->
             prefs.remove(intPreferencesKey("epg_applied_offset_$playlistId"))
             prefs.remove(stringPreferencesKey("server_tz_$playlistId"))
             prefs.remove(hiddenChannelsKey(playlistId))
+            prefs.remove(leagueChannelsKey(playlistId))
             if (prefs[stringPreferencesKey("last_watched_playlist_id")] == playlistId) {
                 prefs.remove(stringPreferencesKey("last_watched_playlist_id"))
                 prefs.remove(keyLastWatchedChannelId)
@@ -617,6 +619,22 @@ class PreferencesRepository(private val context: Context) {
                 prefs.remove(stringSetPreferencesKey("tonight_channels"))
             }
             prefs[keyUnfinishedCleanups] = (prefs[keyUnfinishedCleanups] ?: emptySet()) - playlistId
+        }
+    }
+
+    /** League slug to the channels picked by hand for its matches, see [LeagueChannelMemory]. */
+    fun leagueChannels(playlistId: String): Flow<Map<String, List<String>>> = context.luminaDataStore.data
+        .map { it[leagueChannelsKey(playlistId)].orEmpty() }
+        .distinctUntilChanged()
+        .map(LeagueChannelMemory::decode)
+
+    private fun leagueChannelsKey(playlistId: String) = stringPreferencesKey("league_channels_$playlistId")
+
+    suspend fun rememberLeagueChannel(playlistId: String, league: String, streamId: String) {
+        context.luminaDataStore.edit { prefs ->
+            val k = leagueChannelsKey(playlistId)
+            val memory = LeagueChannelMemory.decode(prefs[k].orEmpty())
+            prefs[k] = LeagueChannelMemory.encode(LeagueChannelMemory.remember(memory, league, streamId))
         }
     }
 

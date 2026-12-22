@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,8 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.ProviderSaveResult
+import kotlinx.coroutines.Job
 
 @Composable
 fun ProviderSetupDialog(
@@ -76,8 +79,11 @@ fun ProviderSetupDialog(
         password: String,
         epgUrl: String,
         localFileUri: Uri?,
-        editingId: String
-    ) -> Unit
+        editingId: String,
+        /** Save without trying the login first. */
+        skipCheck: Boolean,
+        onResult: (ProviderSaveResult) -> Unit
+    ) -> Job?
 ) {
     val context = LocalContext.current
 
@@ -93,6 +99,64 @@ fun ProviderSetupDialog(
     var pickedFileUri by remember { mutableStateOf<Uri?>(null) }
     var pickedFileLabel by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
+    // The login couldn't be checked (no network, server down): offer to save it as it is.
+    var canSaveAnyway by remember { mutableStateOf(false) }
+    // From the press until the answer: a second press must not add the provider twice.
+    var saving by remember { mutableStateOf(false) }
+    // Closing the dialog stops a login check that is still running, so nothing is saved after "cancel".
+    val submitJob = remember { arrayOfNulls<Job>(1) }
+    val isOpen = remember { booleanArrayOf(true) }
+    DisposableEffect(Unit) {
+        onDispose {
+            isOpen[0] = false
+            submitJob[0]?.cancel()
+        }
+    }
+
+    fun clearError() {
+        validationError = null
+        if (!saving) canSaveAnyway = false
+    }
+
+    fun submit(skipCheck: Boolean) {
+        if (saving) return
+        val trimmedName = name.trim()
+        val trimmedUrl = serverUrl.trim()
+        validationError = when {
+            trimmedName.isEmpty() -> "נא להזין שם לפרופיל הספק."
+            selectedType == PlaylistType.XTREAM &&
+                (trimmedUrl.isEmpty() || username.isBlank() || password.isBlank()) ->
+                "נא למלא כתובת שרת, שם משתמש וסיסמה."
+            selectedType == PlaylistType.M3U_URL && trimmedUrl.isEmpty() -> "נא להזין כתובת URL לרשימת ה-M3U."
+            selectedType == PlaylistType.M3U_LOCAL && pickedFileUri == null && initialProfile == null ->
+                "נא לבחור קובץ M3U מהמכשיר."
+            else -> null
+        }
+        // "Save anyway" stays while it saves: taking it away would drop the TV remote's focus.
+        canSaveAnyway = skipCheck && validationError == null
+        if (validationError != null) return
+        saving = true
+        submitJob[0] = onSubmit(
+            trimmedName,
+            selectedType,
+            trimmedUrl,
+            username.trim(),
+            password.trim(),
+            epgUrl.trim(),
+            pickedFileUri,
+            initialProfile?.id.orEmpty(),
+            skipCheck
+        ) { result ->
+            saving = false
+            when (result) {
+                ProviderSaveResult.Saved -> if (isOpen[0]) onDismiss()
+                is ProviderSaveResult.NotSaved -> {
+                    validationError = result.message
+                    canSaveAnyway = result.canSaveAnyway || skipCheck
+                }
+            }
+        }
+    }
 
     // Zero-permission Storage Access Framework picker for .m3u / .m3u8 files
     val m3uFilePicker = rememberLauncherForActivityResult(
@@ -127,6 +191,7 @@ fun ProviderSetupDialog(
                 .background(ObsidianSurface)
                 .border(1.dp, ObsidianGlassBorder, RoundedCornerShape(28.dp))
                 .padding(24.dp)
+                .testTag("provider_dialog_content")
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -160,19 +225,19 @@ fun ProviderSetupDialog(
                 LuminaFilterPill(
                     label = "Xtream Codes",
                     selected = selectedType == PlaylistType.XTREAM,
-                    onClick = { selectedType = PlaylistType.XTREAM; validationError = null },
+                    onClick = { selectedType = PlaylistType.XTREAM; clearError() },
                     testTag = "provider_tab_xtream"
                 )
                 LuminaFilterPill(
                     label = "קישור M3U",
                     selected = selectedType == PlaylistType.M3U_URL,
-                    onClick = { selectedType = PlaylistType.M3U_URL; validationError = null },
+                    onClick = { selectedType = PlaylistType.M3U_URL; clearError() },
                     testTag = "provider_tab_m3u_url"
                 )
                 LuminaFilterPill(
                     label = "קובץ M3U",
                     selected = selectedType == PlaylistType.M3U_LOCAL,
-                    onClick = { selectedType = PlaylistType.M3U_LOCAL; validationError = null },
+                    onClick = { selectedType = PlaylistType.M3U_LOCAL; clearError() },
                     testTag = "provider_tab_m3u_file"
                 )
             }
@@ -190,7 +255,7 @@ fun ProviderSetupDialog(
 
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it.take(80); validationError = null },
+                onValueChange = { name = it.take(80); clearError() },
                 label = { Text("שם הפרופיל (לדוגמה: IPTV סלון)") },
                 singleLine = true,
                 colors = fieldColors,
@@ -204,7 +269,7 @@ fun ProviderSetupDialog(
                 PlaylistType.XTREAM -> {
                     OutlinedTextField(
                         value = serverUrl,
-                        onValueChange = { serverUrl = it; validationError = null },
+                        onValueChange = { serverUrl = it; clearError() },
                         label = { Text("כתובת שרת (לדוגמה: http://line.server.tv:8080)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -217,7 +282,7 @@ fun ProviderSetupDialog(
 
                     OutlinedTextField(
                         value = username,
-                        onValueChange = { username = it; validationError = null },
+                        onValueChange = { username = it; clearError() },
                         label = { Text("שם משתמש") },
                         singleLine = true,
                         colors = fieldColors,
@@ -229,7 +294,7 @@ fun ProviderSetupDialog(
 
                     OutlinedTextField(
                         value = password,
-                        onValueChange = { password = it; validationError = null },
+                        onValueChange = { password = it; clearError() },
                         label = { Text("סיסמה") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -253,7 +318,7 @@ fun ProviderSetupDialog(
                 PlaylistType.M3U_URL -> {
                     OutlinedTextField(
                         value = serverUrl,
-                        onValueChange = { serverUrl = it; validationError = null },
+                        onValueChange = { serverUrl = it; clearError() },
                         label = { Text("קישור לרשימת M3U / M3U8") },
                         singleLine = true,
                         leadingIcon = {
@@ -326,8 +391,21 @@ fun ProviderSetupDialog(
                 Text(
                     text = validationError!!,
                     style = MaterialTheme.typography.bodySmall,
-                    color = LiveCrimsonText
+                    color = LiveCrimsonText,
+                    modifier = Modifier.testTag("provider_error")
                 )
+            }
+            if (canSaveAnyway) {
+                OutlinedButton(
+                    onClick = { submit(skipCheck = true) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("save_provider_anyway_button")
+                ) {
+                    Text("שמור בכל זאת, בלי בדיקה")
+                }
             }
 
             Row(
@@ -342,37 +420,8 @@ fun ProviderSetupDialog(
                     Text("ביטול")
                 }
                 Button(
-                    onClick = {
-                        val trimmedName = name.trim()
-                        val trimmedUrl = serverUrl.trim()
-                        when {
-                            trimmedName.isEmpty() -> {
-                                validationError = "נא להזין שם לפרופיל הספק."
-                            }
-                            selectedType == PlaylistType.XTREAM &&
-                                (trimmedUrl.isEmpty() || username.isBlank() || password.isBlank()) -> {
-                                validationError = "נא למלא כתובת שרת, שם משתמש וסיסמה."
-                            }
-                            selectedType == PlaylistType.M3U_URL && trimmedUrl.isEmpty() -> {
-                                validationError = "נא להזין כתובת URL לרשימת ה-M3U."
-                            }
-                            selectedType == PlaylistType.M3U_LOCAL && pickedFileUri == null && initialProfile == null -> {
-                                validationError = "נא לבחור קובץ M3U מהמכשיר."
-                            }
-                            else -> {
-                                onSubmit(
-                                    trimmedName,
-                                    selectedType,
-                                    trimmedUrl,
-                                    username.trim(),
-                                    password.trim(),
-                                    epgUrl.trim(),
-                                    pickedFileUri,
-                                    initialProfile?.id.orEmpty()
-                                )
-                            }
-                        }
-                    },
+                    // Stays focusable while saving: disabling it would drop the TV remote's focus.
+                    onClick = { submit(skipCheck = false) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -382,7 +431,7 @@ fun ProviderSetupDialog(
                         .testTag("save_provider_button")
                         .height(48.dp)
                 ) {
-                    Text("שמור וסנכרן", style = MaterialTheme.typography.labelLarge)
+                    Text(if (saving) "שומר..." else "שמור וסנכרן", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

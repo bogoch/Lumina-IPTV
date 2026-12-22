@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.cloud.FavoriteItem
 import com.example.data.cloud.RemoteCommands
 import com.example.data.cloud.WatchProgress
+import com.example.data.local.AudioDelayMemory
 import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.HiddenChannel
@@ -86,6 +87,10 @@ class ProviderCleanupTest {
         prefs.setServerTimezone("gone", "Asia/Jerusalem")
         prefs.setServerTimezone("kept", "Europe/Paris")
         prefs.setTonightChannels("gone", emptyList<MorningSummary.Channel>())
+        prefs.rememberLeagueChannel("gone", "isr.1", "1")
+        prefs.rememberLeagueChannel("kept", "isr.1", "2")
+        AudioDelayMemory.record(context, "gone|1", 200)
+        AudioDelayMemory.record(context, "kept|1", 300)
         StreamQualityMemory.attach(context)
         StreamQualityMemory.record(context, StreamQualityMemory.key("gone", "1"), MeasuredQuality(1920, 1080, 50))
         StreamQualityMemory.record(context, StreamQualityMemory.key("kept", "1"), MeasuredQuality(1920, 1080, 50))
@@ -106,6 +111,10 @@ class ProviderCleanupTest {
         assertEquals(listOf("m1"), cardsRemoved)
         assertTrue(prefs.hiddenChannels("gone").first().isEmpty())
         assertEquals(1, prefs.hiddenChannels("kept").first().size)
+        assertTrue(prefs.leagueChannels("gone").first().isEmpty())
+        assertEquals(mapOf("isr.1" to listOf("2")), prefs.leagueChannels("kept").first())
+        assertEquals(0, AudioDelayMemory.delayMs(context, "gone|1"))
+        assertEquals(300, AudioDelayMemory.delayMs(context, "kept|1"))
         assertEquals("", prefs.serverTimezone("gone"))
         assertEquals("Europe/Paris", prefs.serverTimezone("kept"))
         assertNull(prefs.tonightChannels())

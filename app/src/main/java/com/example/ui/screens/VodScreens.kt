@@ -10,6 +10,7 @@ import com.example.ui.components.formatRating
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,12 +56,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -96,6 +103,7 @@ import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.ContinueWatching
 import com.example.viewmodel.DetailOverlayState
+import com.example.viewmodel.SeriesResume
 import com.example.viewmodel.favoriteCompositeKey
 
 private enum class MovieSortOption(val label: String) {
@@ -129,11 +137,13 @@ fun MoviesScreen(
 
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
-    var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
-    var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var watchlistOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var unwatchedOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var sortOption by remember { mutableStateOf(MovieSortOption.RECENT) }
+    var pickedCategory by rememberSaveable(activePlaylist.id) { mutableStateOf<String?>(null) }
+    // A category the provider dropped (or that was hidden) since: show everything.
+    val selectedCategory = pickedCategory?.takeIf { it in categories }
+    var favoritesOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var watchlistOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var unwatchedOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var sortOption by rememberSaveable { mutableStateOf(MovieSortOption.RECENT) }
 
     val filtered = remember(
         movies,
@@ -225,7 +235,7 @@ fun MoviesScreen(
                         watchlistOnly = !watchlistOnly
                         if (watchlistOnly) {
                             favoritesOnly = false
-                            selectedCategory = null
+                            pickedCategory = null
                         }
                     },
                     testTag = "movies_filter_watchlist"
@@ -237,9 +247,9 @@ fun MoviesScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             favoritesSelected = favoritesOnly,
-            onSelectAll = { selectedCategory = null; favoritesOnly = false; watchlistOnly = false },
-            onSelectFavorites = { favoritesOnly = true; selectedCategory = null; watchlistOnly = false },
-            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; watchlistOnly = false }
+            onSelectAll = { pickedCategory = null; favoritesOnly = false; watchlistOnly = false },
+            onSelectFavorites = { favoritesOnly = true; pickedCategory = null; watchlistOnly = false },
+            onSelectCategory = { cat -> pickedCategory = cat; favoritesOnly = false; watchlistOnly = false }
         )
 
         if (filtered.isEmpty()) {
@@ -305,10 +315,12 @@ fun SeriesScreen(
 
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
-    var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
-    var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var watchlistOnly by remember(activePlaylist.id) { mutableStateOf(false) }
-    var sortOption by remember { mutableStateOf(SeriesSortOption.ALPHA) }
+    var pickedCategory by rememberSaveable(activePlaylist.id) { mutableStateOf<String?>(null) }
+    // A category the provider dropped (or that was hidden) since: show everything.
+    val selectedCategory = pickedCategory?.takeIf { it in categories }
+    var favoritesOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var watchlistOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
+    var sortOption by rememberSaveable { mutableStateOf(SeriesSortOption.ALPHA) }
 
     val filtered = remember(seriesList, selectedCategory, favoritesOnly, watchlistOnly, favoriteKeys, watchlistKeys, sortOption) {
         val base = seriesList.filter { s ->
@@ -379,7 +391,7 @@ fun SeriesScreen(
                         watchlistOnly = !watchlistOnly
                         if (watchlistOnly) {
                             favoritesOnly = false
-                            selectedCategory = null
+                            pickedCategory = null
                         }
                     },
                     testTag = "series_filter_watchlist"
@@ -391,9 +403,9 @@ fun SeriesScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             favoritesSelected = favoritesOnly,
-            onSelectAll = { selectedCategory = null; favoritesOnly = false; watchlistOnly = false },
-            onSelectFavorites = { favoritesOnly = true; selectedCategory = null; watchlistOnly = false },
-            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; watchlistOnly = false }
+            onSelectAll = { pickedCategory = null; favoritesOnly = false; watchlistOnly = false },
+            onSelectFavorites = { favoritesOnly = true; pickedCategory = null; watchlistOnly = false },
+            onSelectCategory = { cat -> pickedCategory = cat; favoritesOnly = false; watchlistOnly = false }
         )
 
         if (filtered.isEmpty()) {
@@ -449,6 +461,7 @@ fun DetailOverlayScreen(
     onBack: () -> Unit,
     onPlayMovie: (CachedVodEntity, Long?) -> Unit,
     onPlayEpisode: (CachedSeriesEntity, SeriesEpisode, Map<Int, List<SeriesEpisode>>) -> Unit,
+    onPlayEpisodeFromStart: (CachedSeriesEntity, SeriesEpisode, Map<Int, List<SeriesEpisode>>) -> Unit = onPlayEpisode,
     onToggleMovieFavorite: (CachedVodEntity) -> Unit,
     onToggleSeriesFavorite: (CachedSeriesEntity) -> Unit,
     onToggleMovieWatchlist: (CachedVodEntity) -> Unit = {},
@@ -458,10 +471,23 @@ fun DetailOverlayScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    // TV: the remote waits on the page itself while it loads, then moves to its main button.
+    val isTv = LocalIsTvMode.current
+    val pageFocus = remember { FocusRequester() }
+    val mainButtonFocus = remember { FocusRequester() }
+    val isReady = state !is DetailOverlayState.Loading && state != DetailOverlayState.None
+    LaunchedEffect(isTv, isReady) {
+        if (!isTv) return@LaunchedEffect
+        withFrameNanos { }
+        val onButton = isReady && runCatching { mainButtonFocus.requestFocus(FocusDirection.Enter) }.getOrDefault(false)
+        if (!onButton) runCatching { pageFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianCanvas)
+            .then(if (isTv) Modifier.focusRequester(pageFocus).focusable() else Modifier)
     ) {
         when (state) {
             DetailOverlayState.None -> Unit
@@ -485,7 +511,7 @@ fun DetailOverlayScreen(
                     description = state.message,
                     actionLabel = "חזרה",
                     onAction = onBack,
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier.align(Alignment.Center).focusRequester(mainButtonFocus)
                 )
             }
             is DetailOverlayState.Movie -> {
@@ -499,6 +525,7 @@ fun DetailOverlayScreen(
                     isFav = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in favoriteKeys,
                     isInWatchlist = favoriteCompositeKey(MediaContentType.MOVIE, state.vod.streamId) in watchlistKeys,
                     isWatched = state.vod.streamId in watchedMovieKeys,
+                    mainButtonFocus = mainButtonFocus,
                     onBack = onBack,
                     onPlay = { resumeMs -> onPlayMovie(state.vod, resumeMs) },
                     onToggleFav = { onToggleMovieFavorite(state.vod) },
@@ -514,8 +541,10 @@ fun DetailOverlayScreen(
                     watchedEpisodeKeys = watchedEpisodeKeys,
                     isFav = favoriteCompositeKey(MediaContentType.SERIES, state.series.seriesId) in favoriteKeys,
                     isInWatchlist = favoriteCompositeKey(MediaContentType.SERIES, state.series.seriesId) in watchlistKeys,
+                    mainButtonFocus = mainButtonFocus,
                     onBack = onBack,
                     onPlayEpisode = { ep -> onPlayEpisode(state.series, ep, state.details.seasons) },
+                    onPlayEpisodeFromStart = { ep -> onPlayEpisodeFromStart(state.series, ep, state.details.seasons) },
                     onToggleFav = { onToggleSeriesFavorite(state.series) },
                     onToggleWatchlist = { onToggleSeriesWatchlist(state.series) },
                     onToggleEpisodeWatched = { ep -> onToggleEpisodeWatched(state.series, ep) }
@@ -534,6 +563,7 @@ private fun MovieDetailContent(
     isFav: Boolean,
     isInWatchlist: Boolean,
     isWatched: Boolean,
+    mainButtonFocus: FocusRequester,
     onBack: () -> Unit,
     onPlay: (Long?) -> Unit,
     onToggleFav: () -> Unit,
@@ -575,6 +605,7 @@ private fun MovieDetailContent(
                     Box(
                         modifier = Modifier
                             .testTag("movie_detail_play_button")
+                            .focusRequester(mainButtonFocus)
                             .luminaInteractive(
                                 shape = RoundedCornerShape(14.dp),
                                 tvScale = 1.06f,
@@ -741,8 +772,10 @@ private fun SeriesDetailContent(
     watchedEpisodeKeys: Set<String>,
     isFav: Boolean,
     isInWatchlist: Boolean,
+    mainButtonFocus: FocusRequester,
     onBack: () -> Unit,
     onPlayEpisode: (SeriesEpisode) -> Unit,
+    onPlayEpisodeFromStart: (SeriesEpisode) -> Unit,
     onToggleFav: () -> Unit,
     onToggleWatchlist: () -> Unit,
     onToggleEpisodeWatched: (SeriesEpisode) -> Unit
@@ -750,8 +783,12 @@ private fun SeriesDetailContent(
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 40.dp else 20.dp
     val seasonNumbers = remember(details.seasons) { details.seasons.keys.toList() }
+    val mainPick = remember(details.seasons, watchHistory, watchedEpisodeKeys) {
+        SeriesResume.pick(series.playlistId, details.seasons, watchHistory, watchedEpisodeKeys)
+    }
+    // Chosen once, when the page opens: marking an episode as watched must not switch the list.
     var selectedSeason by remember(details.seriesId) {
-        mutableStateOf(seasonNumbers.firstOrNull() ?: 1)
+        mutableStateOf(mainPick?.season ?: seasonNumbers.firstOrNull() ?: 1)
     }
     val episodes = details.seasons[selectedSeason].orEmpty()
 
@@ -783,15 +820,18 @@ private fun SeriesDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val firstEp = episodes.firstOrNull()
-                    if (firstEp != null) {
+                    if (mainPick != null) {
                         Box(
                             modifier = Modifier
                                 .testTag("series_detail_play_button")
+                                .focusRequester(mainButtonFocus)
                                 .luminaInteractive(
                                     shape = RoundedCornerShape(14.dp),
                                     tvScale = 1.06f,
-                                    onClick = { onPlayEpisode(firstEp) }
+                                    onClick = {
+                                        if (mainPick.kind == SeriesResume.Kind.REWATCH) onPlayEpisodeFromStart(mainPick.episode)
+                                        else onPlayEpisode(mainPick.episode)
+                                    }
                                 )
                                 .background(MaterialTheme.colorScheme.primary)
                                 .padding(horizontal = 24.dp, vertical = 13.dp)
@@ -802,7 +842,7 @@ private fun SeriesDetailContent(
                             ) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                                 Text(
-                                    text = "נגן עונה $selectedSeason פרק ${firstEp.episodeNum}",
+                                    text = mainPick.label,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
@@ -875,6 +915,7 @@ private fun SeriesDetailContent(
         if (seasonNumbers.isNotEmpty()) {
             item(key = "season_tabs") {
                 LazyRow(
+                    state = rememberLazyListState((seasonNumbers.indexOf(selectedSeason) - 1).coerceAtLeast(0)),
                     contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
