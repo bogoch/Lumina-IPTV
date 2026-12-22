@@ -303,6 +303,11 @@ class AppScreensScreenshotTest {
     fun live_grid_tv() = capture("live_grid_tv") { Shell(true, LuminaTab.LIVE) { Live(grid = true) } }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun live_grid_tv_focused() = capture("live_grid_tv_focused", focusTag = "grid_card_0") {
+        Shell(true, LuminaTab.LIVE) { Live(grid = true) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun movies_tv() = capture("movies_tv") { Shell(true, LuminaTab.MOVIES) { Movies() } }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
@@ -371,6 +376,9 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun live_phone() = capture("live_phone") { Shell(false, LuminaTab.LIVE) { Live(grid = false) } }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun live_grid_phone() = capture("live_grid_phone") { Shell(false, LuminaTab.LIVE) { Live(grid = true) } }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun movies_phone() = capture("movies_phone") { Shell(false, LuminaTab.MOVIES) { Movies() } }
