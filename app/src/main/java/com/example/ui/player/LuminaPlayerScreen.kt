@@ -800,9 +800,14 @@ fun LuminaPlayerScreen(
     LaunchedEffect(sleepTimerRemainingSec != null) {
         while (sleepTimerRemainingSec != null) {
             delay(1000L)
-            val rem = sleepTimerRemainingSec ?: break
+            val counted = sleepTimerRemainingSec ?: break
+            // "Until the end of the programme" follows the clock, so it can't drift from its time.
+            val rem = sleepProgrammeStopAtMs
+                ?.let { SleepAtProgrammeEnd.secondsUntil(it, System.currentTimeMillis()) }
+                ?: counted
             if (rem <= 1) {
                 sleepTimerRemainingSec = null
+                sleepProgrammeStopAtMs = null
                 skipLivePause[0] = exoPlayer.playWhenReady
                 exoPlayer.pause()
                 latestOnSaveProgress(
