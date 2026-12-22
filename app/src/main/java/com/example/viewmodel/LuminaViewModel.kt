@@ -31,6 +31,7 @@ import com.example.data.football.QuotaUse
 import com.example.data.football.ReminderFixture
 import com.example.data.local.StreamQualityMemory
 import com.example.data.iptv.ReminderEvents
+import com.example.data.iptv.ProviderCheck
 import com.example.data.iptv.SyncErrorText
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchStreamMatcher
@@ -80,12 +81,12 @@ import com.example.data.iptv.M3uParser
 import com.example.data.iptv.M3uKeyMigration
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -168,6 +169,13 @@ data class LiveGoalAlert(
     val replayFromMs: Long = 0L,
     val timestampMs: Long = System.currentTimeMillis()
 )
+
+/** What happened to a provider sent from the add/edit dialog. */
+sealed interface ProviderSaveResult {
+    data object Saved : ProviderSaveResult
+    /** Nothing was saved. [canSaveAnyway]: the login couldn't be checked, but it wasn't refused either. */
+    data class NotSaved(val message: String, val canSaveAnyway: Boolean) : ProviderSaveResult
+}
 
 sealed interface DetailOverlayState {
     data object None : DetailOverlayState
@@ -2026,6 +2034,11 @@ class LuminaViewModel(
         }
     }
 
+    /**
+     * Saves the provider, makes it the active one and syncs it. A new Xtream login is tried first
+     * (unless [skipCheck]), so a typo doesn't replace a working provider. Cancelling the returned
+     * job stops the check; once saving has begun it runs to the end.
+     */
     fun addOrUpdateProvider(
         name: String,
         type: PlaylistType,
@@ -2035,9 +2048,22 @@ class LuminaViewModel(
         epgUrl: String,
         localFileUri: Uri? = null,
         editingId: String = "",
-        onComplete: (Boolean) -> Unit = {}
-    ) {
-        safeScope.launch {
+        skipCheck: Boolean = false,
+        onComplete: (ProviderSaveResult) -> Unit = {}
+    ): Job = safeScope.launch {
+        if (editingId.isBlank() && type == PlaylistType.XTREAM && !skipCheck) {
+            val check = ProviderCheck.xtream(catalogRepo.xtreamClient.okHttpClient, serverUrl, username, password)
+            val problem = when (check) {
+                ProviderCheck.Ok -> null
+                is ProviderCheck.Refused -> ProviderSaveResult.NotSaved(check.message, canSaveAnyway = false)
+                is ProviderCheck.Unverified -> ProviderSaveResult.NotSaved(check.message, canSaveAnyway = true)
+            }
+            if (problem != null) {
+                onComplete(problem)
+                return@launch
+            }
+        }
+        withContext(NonCancellable) {
             val profile = PlaylistProfile(
                 id = editingId,
                 userId = currentUserId,
@@ -2055,15 +2081,16 @@ class LuminaViewModel(
             )
             val saveRes = cloudRepo.savePlaylist(currentUserId, profile, playlists.value)
             if (saveRes.isFailure) {
-                _cloudError.value = saveRes.exceptionOrNull()?.localizedMessage
-                    ?: "שמירת הספק בענן נכשלה."
-                onComplete(false)
-                return@launch
+                val message = saveRes.exceptionOrNull()?.localizedMessage ?: "שמירת הספק בענן נכשלה."
+                _cloudError.value = message
+                val shown = message.takeIf { m -> m.any { it in '\u0590'..'\u05FF' } } ?: "שמירת הספק בענן נכשלה. נסה שוב."
+                onComplete(ProviderSaveResult.NotSaved(shown, canSaveAnyway = false))
+                return@withContext
             }
             val savedId = saveRes.getOrThrow()
             val savedProfile = profile.copy(id = savedId)
             lastAutoSyncedPlaylistId = savedId
-            onComplete(true)
+            onComplete(ProviderSaveResult.Saved)
             syncProvider(savedProfile, localFileUri)
         }
     }

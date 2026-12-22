@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,8 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import com.example.viewmodel.ProviderSaveResult
+import kotlinx.coroutines.Job
 
 @Composable
 fun ProviderSetupDialog(
@@ -76,8 +79,11 @@ fun ProviderSetupDialog(
         password: String,
         epgUrl: String,
         localFileUri: Uri?,
-        editingId: String
-    ) -> Unit
+        editingId: String,
+        /** Save without trying the login first. */
+        skipCheck: Boolean,
+        onResult: (ProviderSaveResult) -> Unit
+    ) -> Job?
 ) {
     val context = LocalContext.current
 
@@ -93,6 +99,53 @@ fun ProviderSetupDialog(
     var pickedFileUri by remember { mutableStateOf<Uri?>(null) }
     var pickedFileLabel by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
+    // The login couldn't be checked (no network, server down): offer to save it as it is.
+    var canSaveAnyway by remember { mutableStateOf(false) }
+    // Closing the dialog stops a login check that is still running, so nothing is saved after "cancel".
+    val submitJob = remember { arrayOfNulls<Job>(1) }
+    val isOpen = remember { booleanArrayOf(true) }
+    DisposableEffect(Unit) {
+        onDispose {
+            isOpen[0] = false
+            submitJob[0]?.cancel()
+        }
+    }
+
+    fun submit(skipCheck: Boolean) {
+        val trimmedName = name.trim()
+        val trimmedUrl = serverUrl.trim()
+        canSaveAnyway = false
+        validationError = when {
+            trimmedName.isEmpty() -> "נא להזין שם לפרופיל הספק."
+            selectedType == PlaylistType.XTREAM &&
+                (trimmedUrl.isEmpty() || username.isBlank() || password.isBlank()) ->
+                "נא למלא כתובת שרת, שם משתמש וסיסמה."
+            selectedType == PlaylistType.M3U_URL && trimmedUrl.isEmpty() -> "נא להזין כתובת URL לרשימת ה-M3U."
+            selectedType == PlaylistType.M3U_LOCAL && pickedFileUri == null && initialProfile == null ->
+                "נא לבחור קובץ M3U מהמכשיר."
+            else -> null
+        }
+        if (validationError != null) return
+        submitJob[0] = onSubmit(
+            trimmedName,
+            selectedType,
+            trimmedUrl,
+            username.trim(),
+            password.trim(),
+            epgUrl.trim(),
+            pickedFileUri,
+            initialProfile?.id.orEmpty(),
+            skipCheck
+        ) { result ->
+            when (result) {
+                ProviderSaveResult.Saved -> if (isOpen[0]) onDismiss()
+                is ProviderSaveResult.NotSaved -> {
+                    validationError = result.message
+                    canSaveAnyway = result.canSaveAnyway
+                }
+            }
+        }
+    }
 
     // Zero-permission Storage Access Framework picker for .m3u / .m3u8 files
     val m3uFilePicker = rememberLauncherForActivityResult(
@@ -326,8 +379,21 @@ fun ProviderSetupDialog(
                 Text(
                     text = validationError!!,
                     style = MaterialTheme.typography.bodySmall,
-                    color = LiveCrimsonText
+                    color = LiveCrimsonText,
+                    modifier = Modifier.testTag("provider_error")
                 )
+                if (canSaveAnyway) {
+                    OutlinedButton(
+                        onClick = { submit(skipCheck = true) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("save_provider_anyway_button")
+                    ) {
+                        Text("שמור בכל זאת, בלי בדיקה")
+                    }
+                }
             }
 
             Row(
@@ -342,37 +408,7 @@ fun ProviderSetupDialog(
                     Text("ביטול")
                 }
                 Button(
-                    onClick = {
-                        val trimmedName = name.trim()
-                        val trimmedUrl = serverUrl.trim()
-                        when {
-                            trimmedName.isEmpty() -> {
-                                validationError = "נא להזין שם לפרופיל הספק."
-                            }
-                            selectedType == PlaylistType.XTREAM &&
-                                (trimmedUrl.isEmpty() || username.isBlank() || password.isBlank()) -> {
-                                validationError = "נא למלא כתובת שרת, שם משתמש וסיסמה."
-                            }
-                            selectedType == PlaylistType.M3U_URL && trimmedUrl.isEmpty() -> {
-                                validationError = "נא להזין כתובת URL לרשימת ה-M3U."
-                            }
-                            selectedType == PlaylistType.M3U_LOCAL && pickedFileUri == null && initialProfile == null -> {
-                                validationError = "נא לבחור קובץ M3U מהמכשיר."
-                            }
-                            else -> {
-                                onSubmit(
-                                    trimmedName,
-                                    selectedType,
-                                    trimmedUrl,
-                                    username.trim(),
-                                    password.trim(),
-                                    epgUrl.trim(),
-                                    pickedFileUri,
-                                    initialProfile?.id.orEmpty()
-                                )
-                            }
-                        }
-                    },
+                    onClick = { submit(skipCheck = false) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary

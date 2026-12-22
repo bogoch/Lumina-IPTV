@@ -1112,7 +1112,7 @@ fun LuminaAuthenticatedRoot(
                 ProviderSetupDialog(
                     initialProfile = editingProvider,
                     onDismiss = { showProviderDialog = false },
-                    onSubmit = { name, type, serverUrl, username, password, epgUrl, localUri, editingId ->
+                    onSubmit = { name, type, serverUrl, username, password, epgUrl, localUri, editingId, skipCheck, onResult ->
                         luminaViewModel.addOrUpdateProvider(
                             name = name,
                             type = type,
@@ -1122,9 +1122,8 @@ fun LuminaAuthenticatedRoot(
                             epgUrl = epgUrl,
                             localFileUri = localUri,
                             editingId = editingId,
-                            onComplete = { ok ->
-                                if (ok) showProviderDialog = false
-                            }
+                            skipCheck = skipCheck,
+                            onComplete = onResult
                         )
                     }
                 )

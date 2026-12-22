@@ -1,8 +1,8 @@
 package com.example.data.iptv
 
 import java.io.FileNotFoundException
+import java.io.InterruptedIOException
 import java.net.ConnectException
-import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
@@ -14,7 +14,8 @@ object SyncErrorText {
         return when {
             chain.any { it is UnknownHostException || it is ConnectException } ->
                 "אין חיבור לשרת של הספק. בדוק את האינטרנט ונסה שוב."
-            chain.any { it is SocketTimeoutException } ->
+            // Includes SocketTimeoutException.
+            chain.any { it is InterruptedIOException } ->
                 "הספק לא עונה כרגע (תם הזמן). נסה שוב בעוד רגע."
             chain.any { it is SSLException } ->
                 "החיבור המאובטח לספק נכשל. נסה שוב, ואם זה חוזר בדוק את כתובת השרת."
