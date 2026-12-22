@@ -66,7 +66,7 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - ideas lens · lite · sonnet · 6 ideas, 117k · G1-G3 · lite · opus · building
 - 12:40 PR 54 merged (G1-G3) · lite · opus · build 251k then 263k after the fix, review 174k then 210k · release v4.1.163-b263
 - 12:55 night ended at the owner's request once the report was ready
-- 14:30 report rewritten at the owner's request, full template, whole night. X1 = the question before deleting a provider
+- 13:30 report rewritten at the owner's request, full template, whole night. X1 = the question before deleting a provider
 
 ## צריכה
 **איך נספר:** המספרים נלקחו מיומני הריצה, כולל השיחה הראשית. "חדשים" הם טוקנים שנכתבו או נקראו לראשונה, ו"חוזרים" הם קריאה חוזרת של אותו הקשר, שעולה הרבה פחות.
