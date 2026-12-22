@@ -347,6 +347,8 @@ fun LuminaPlayerScreen(
     val stallWatchdog = remember { LiveStallWatchdog() }
     val liveWindowRejoins = remember { LiveWindowRejoins() }
     var isReconnecting by remember { mutableStateOf(false) }
+    // What a press on play/pause would do now: while a channel loads, it pauses.
+    val showsPause = isPlaying || (playRequested && errorText == null && (isBuffering || isReconnecting))
     var currentPosMs by remember(request.streamUrl) { mutableLongStateOf(request.startPositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
@@ -526,7 +528,7 @@ fun LuminaPlayerScreen(
     }
 
     // Keep Foreground mediaPlayback service active during Background Audio-Only Mode on phone
-    LaunchedEffect(isAudioOnlyMode, request.title, nowNext.current?.title, isPlaying) {
+    LaunchedEffect(isAudioOnlyMode, request.title, nowNext.current?.title, showsPause) {
         if (isAudioOnlyMode && !isTv) {
             val subtitle = nowNext.current?.title?.takeIf { it.isNotBlank() }
                 ?: request.subtitle.ifBlank { "האזנה ברקע פעילה" }
@@ -534,7 +536,7 @@ fun LuminaPlayerScreen(
                 context = context,
                 title = request.title,
                 subtitle = subtitle,
-                isPlaying = isPlaying
+                isPlaying = showsPause
             )
         } else {
             BackgroundAudioService.stop(context)
@@ -1498,8 +1500,8 @@ fun LuminaPlayerScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "השהה" else "נגן",
+                                imageVector = if (showsPause) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (showsPause) "השהה" else "נגן",
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(32.dp)
                             )
