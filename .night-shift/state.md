@@ -3,7 +3,7 @@ profile: lite
 דף הדוח: https://claude.ai/artifact/FbhTFMqkgjixsrH36GPn7Z · slug 763828c0-6b76-40f4-bc15-9c2cdaa7fdd0 · תגובות באוסף feedback, לפי קוד המשימה
 ## עכשיו (12:55)
 רץ: המשמרת הסתיימה
-נכנסו: 87 · נכשלו: 0 · מחכים לך: 4
+נכנסו: 91 · נכשלו: 0 · מחכים לך: 0
 אחרון שנכנס: הפרק הבא, חיפושים אחרונים וקיצורי דרך (PR 54)
 בריאות: טסטים pass · build pass
 הבא בתור: אין
@@ -67,6 +67,7 @@ start 06:14 · end 14:00 · mode main · base ef49026 · baseline 255 tests
 - 12:40 PR 54 merged (G1-G3) · lite · opus · build 251k then 263k after the fix, review 174k then 210k · release v4.1.163-b263
 - 12:55 night ended at the owner's request once the report was ready
 - 13:30 report rewritten at the owner's request, full template, whole night. X1 = the question before deleting a provider
+- 13:58 after the night, owner approved: drafts 43, 45, 46, 48 merged together (PR 55), 4 cross-feature fixes, 764 tests, release v4.1.169-b269
 
 ## צריכה
 **איך נספר:** המספרים נלקחו מיומני הריצה, כולל השיחה הראשית. "חדשים" הם טוקנים שנכתבו או נקראו לראשונה, ו"חוזרים" הם קריאה חוזרת של אותו הקשר, שעולה הרבה פחות.
