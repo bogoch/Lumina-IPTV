@@ -425,8 +425,8 @@ fun LuminaAuthenticatedRoot(
             // channel list under the video every frame costs a weak TV stick dearly.
             val playerCoversShell = activePlayback != null || multiViewChannels.size >= 2
             // TV: neither can the remote reach it while the player or a details page is on top. Closing
-            // gives the focus back to the item it was on; after a player, Home and the live list
-            // choose their own (restoreFocusToken).
+            // gives the focus back to the item it was on. After a player, Home chooses its own
+            // (restoreFocusToken); the live list does too, a few frames later, when it has the channel.
             val detailsOpen = detailOverlay != DetailOverlayState.None
             var playerWasOnTop by remember { mutableStateOf(false) }
             SideEffect { if (playerCoversShell || detailsOpen) playerWasOnTop = playerCoversShell }
@@ -434,7 +434,7 @@ fun LuminaAuthenticatedRoot(
                 isTv = effectiveTvMode,
                 covered = playerCoversShell || detailsOpen,
                 focusReturn = focusReturn,
-                returnFocus = { !playerWasOnTop || (currentTab != LuminaTab.HOME && currentTab != LuminaTab.LIVE) }
+                returnFocus = { !playerWasOnTop || currentTab != LuminaTab.HOME }
             )
             BoxWithConstraints(
                 modifier = Modifier
