@@ -53,4 +53,21 @@ class CastHandoverTest {
         cast.isActive = false
         assertTrue(card)
     }
+
+    @Test
+    fun aSeekHereMovesTheChromecastOnce() {
+        val sent = mutableListOf<Long>()
+        cast.seekTo(700_000L) // not casting: only the player here
+        cast.start()
+        cast.sync({ 710_000L }, { sent += it })
+        assertEquals(710_000L, cast.currentPositionMs())
+        cast.seekTo(900_000L)
+        cast.seekTo(1_000_000L)
+        // The Chromecast hasn't moved yet: its old position doesn't undo the seek.
+        cast.sync({ 711_000L }, { sent += it })
+        assertEquals(1_000_000L, cast.currentPositionMs())
+        cast.sync({ 1_001_000L }, { sent += it })
+        assertEquals(1_001_000L, cast.currentPositionMs())
+        assertEquals(listOf(1_000_000L), sent)
+    }
 }

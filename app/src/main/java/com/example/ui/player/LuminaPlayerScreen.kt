@@ -802,7 +802,10 @@ fun LuminaPlayerScreen(
         while (true) {
             delay(1000L)
             if (cast.isActive) {
-                com.example.data.cast.Chromecast.positionMs(request.streamUrl)?.let { cast.positionMs = it }
+                cast.sync(
+                    remotePositionMs = { com.example.data.cast.Chromecast.positionMs(request.streamUrl) },
+                    remoteSeek = { com.example.data.cast.Chromecast.seekTo(request.streamUrl, it) }
+                )
                 currentPosMs = cast.positionMs
                 continue
             }
@@ -1008,9 +1011,9 @@ fun LuminaPlayerScreen(
 
     fun seekByRemote(forward: Boolean, repeatCount: Int) {
         val step = remoteSeekStepMs(repeatCount)
-        val maxPos = durationMs.coerceAtLeast(exoPlayer.currentPosition)
-        val target = (exoPlayer.currentPosition + if (forward) step else -step).coerceIn(0L, maxPos.coerceAtLeast(0L))
-        exoPlayer.seekTo(target)
+        val maxPos = durationMs.coerceAtLeast(cast.currentPositionMs())
+        val target = (cast.currentPositionMs() + if (forward) step else -step).coerceIn(0L, maxPos.coerceAtLeast(0L))
+        cast.seekTo(target)
         currentPosMs = target
         val stepSec = (step / 1000L).toInt() * if (forward) 1 else -1
         val previous = gestureHud as? GestureHudState.SeekDelta
@@ -1226,9 +1229,9 @@ fun LuminaPlayerScreen(
                         if (isLocked || isTv || showChannelDrawer || !isSeekable) return@detectTapGestures
                         val isLeftSide = offset.x < (size.width / 2f)
                         val deltaMs = if (isLeftSide) -10_000L else 10_000L
-                        val maxPos = durationMs.coerceAtLeast(exoPlayer.currentPosition)
-                        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, maxPos)
-                        exoPlayer.seekTo(target)
+                        val maxPos = durationMs.coerceAtLeast(cast.currentPositionMs())
+                        val target = (cast.currentPositionMs() + deltaMs).coerceIn(0L, maxPos)
+                        cast.seekTo(target)
                         currentPosMs = target
                         gestureHud = GestureHudState.SeekDelta(if (isLeftSide) -10 else 10)
                         gestureTick++
@@ -2123,7 +2126,7 @@ fun LuminaPlayerScreen(
                                 size = 56.dp,
                                 onClick = {
                                     interactionCounter++
-                                    exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                                    cast.seekTo((cast.currentPositionMs() - 10_000L).coerceAtLeast(0L))
                                 }
                             )
                         }
@@ -2181,9 +2184,9 @@ fun LuminaPlayerScreen(
                                 size = 56.dp,
                                 onClick = {
                                     interactionCounter++
-                                    val target = (exoPlayer.currentPosition + 10_000L)
-                                        .coerceAtMost(durationMs.coerceAtLeast(exoPlayer.currentPosition))
-                                    exoPlayer.seekTo(target)
+                                    val target = (cast.currentPositionMs() + 10_000L)
+                                        .coerceAtMost(durationMs.coerceAtLeast(cast.currentPositionMs()))
+                                    cast.seekTo(target)
                                 }
                             )
                         }
@@ -2504,7 +2507,7 @@ fun LuminaPlayerScreen(
                                     interactionCounter++
                                     val target = (frac * durationMs).toLong()
                                     currentPosMs = target
-                                    exoPlayer.seekTo(target)
+                                    cast.seekTo(target)
                                 },
                                 colors = SliderDefaults.colors(
                                     thumbColor = MaterialTheme.colorScheme.primary,

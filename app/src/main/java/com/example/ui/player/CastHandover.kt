@@ -18,6 +18,8 @@ internal class CastHandover(private val player: Player) {
     /** Where the Chromecast is, as last heard. */
     var positionMs = 0L
 
+    private var seekToSend: Long? = null
+
     /** Where the viewer is: on the Chromecast while it plays, otherwise here. */
     fun currentPositionMs(): Long = if (isActive) positionMs else player.currentPosition.coerceAtLeast(0L)
 
@@ -27,6 +29,27 @@ internal class CastHandover(private val player: Player) {
         player.pause()
         player.stop()
         isActive = true
+        seekToSend = null
+    }
+
+    /** Moves whoever is playing. The Chromecast gets it with the next [sync], not on every step of a drag. */
+    fun seekTo(targetMs: Long) {
+        player.seekTo(targetMs)
+        if (isActive) {
+            positionMs = targetMs
+            seekToSend = targetMs
+        }
+    }
+
+    /** Once a second while casting: passes on a seek made here, or else hears where the Chromecast is. */
+    fun sync(remotePositionMs: () -> Long?, remoteSeek: (Long) -> Unit) {
+        val target = seekToSend
+        if (target != null) {
+            seekToSend = null
+            remoteSeek(target)
+        } else {
+            remotePositionMs()?.let { positionMs = it }
+        }
     }
 }
 

@@ -10,6 +10,7 @@ import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaSeekOptions
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastOptions
 import com.google.android.gms.cast.framework.CastSession
@@ -153,6 +154,15 @@ object Chromecast {
             ?.approximateStreamPosition
             ?.takeIf { it > 0L }
     }.getOrNull()
+
+    /** Moves the Chromecast in [url]; nothing happens when it isn't playing it. Main thread. */
+    fun seekTo(url: String, positionMs: Long) {
+        runCatching {
+            castContext?.sessionManager?.currentCastSession?.remoteMediaClient
+                ?.takeIf { it.mediaInfo?.contentId == url }
+                ?.seek(MediaSeekOptions.Builder().setPosition(positionMs).build())
+        }
+    }
 
     fun stop() {
         pending = null
