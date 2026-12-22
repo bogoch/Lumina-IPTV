@@ -131,7 +131,9 @@ fun FootballCenterDialog(
     onPlayChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
     onOpenSportsMultiView: () -> Unit,
     onDismiss: () -> Unit,
-    fixtureBroadcasters: Map<String, String> = emptyMap()
+    fixtureBroadcasters: Map<String, String> = emptyMap(),
+    /** Why the hub opened by itself, e.g. a reminder's match without a channel. */
+    notice: String? = null
 ) {
     // 0 = All Fixtures, 1 = My Teams, 2 = Leagues & Teams Setup, 3 = Sports Channels
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -347,6 +349,19 @@ fun FootballCenterDialog(
                             }
                         }
                     }
+                }
+
+                if (notice != null) {
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PlatinumText,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CinemaGold.copy(alpha = 0.14f))
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .testTag("football_center_notice")
+                    )
                 }
 
                 // Body
