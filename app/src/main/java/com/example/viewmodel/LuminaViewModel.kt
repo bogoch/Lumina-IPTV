@@ -28,6 +28,7 @@ import com.example.data.football.HighlightlyUsage
 import com.example.data.cloud.HighlightlyKeySync
 import com.example.data.cloud.HighlightlyKeySyncAction
 import com.example.data.football.QuotaUse
+import com.example.data.football.ReminderFixture
 import com.example.data.local.StreamQualityMemory
 import com.example.data.iptv.ReminderEvents
 import com.example.data.iptv.SyncErrorText
@@ -216,6 +217,8 @@ class LuminaViewModel(
         private const val TAG = "LuminaViewModel"
         private const val STOP_TIMEOUT_MS = 5000L
         private const val CATALOG_WAIT_MS = 30_000L
+        private const val GUIDE_WAIT_MS = 5_000L
+        private const val REMINDER_FIXTURE_WAIT_MS = 8_000L
         private const val PROFILE_WAIT_MS = 5_000L
         private const val ZAP_SETTLE_MS = 400L
         private const val CLOUD_OUTAGE_MESSAGE = "אין חיבור לחשבון כרגע. מנסה שוב ברקע..."
@@ -1793,13 +1796,28 @@ class LuminaViewModel(
     private fun fixtureOf(record: ScheduledReminderRecord, fixtures: List<FootballFixture>): FootballFixture? =
         fixtures.firstOrNull { "fix_${it.eventId}" == record.streamId } ?: fixtures.firstOrNull { record.isFor(it) }
 
+    /** The football hub should open by itself, with this line at its top. Null when there is no such request. */
+    private val _footballHubNotice = MutableStateFlow<String?>(null)
+    val footballHubNotice: StateFlow<String?> = _footballHubNotice.asStateFlow()
+
+    fun consumeFootballHubNotice() {
+        _footballHubNotice.value = null
+    }
+
     fun openReminderTarget(record: ScheduledReminderRecord) {
+        safeScope.launch { openReminder(record) }
+    }
+
+    /** A match reminder's channel field holds the competition's name, so it is never looked up as a channel. */
+    private suspend fun openReminder(record: ScheduledReminderRecord) {
         if (record.isFootballFixture) {
-            val fx = fixtureOf(record, footballDays.today.value + footballDays.shown.value)
-            if (fx != null) {
-                onFixtureWatchClicked(fx)
-                return
+            val fixture = findReminderFixture(record) ?: ReminderFixture.fromRecord(record, System.currentTimeMillis())
+            if (fixture != null) {
+                startFixtureWatch(fixture, goalReplay = null) { openHubForReminder(record) }
+            } else {
+                openHubForReminder(record)
             }
+            return
         }
         val ch = liveChannels.value.firstOrNull { it.streamId == record.streamId }
             ?: liveChannels.value.firstOrNull { it.name.equals(record.channelName, ignoreCase = true) }
@@ -1811,10 +1829,37 @@ class LuminaViewModel(
     }
 
     /**
+     * The reminded match from the loaded lists, or else from its own day and league (free
+     * scoreboard sources only, Highlightly from cache only). Null when it isn't found in time.
+     */
+    private suspend fun findReminderFixture(record: ScheduledReminderRecord): FootballFixture? {
+        val loaded = footballDays.today.value + footballDays.shown.value + _matchCenterFixtures.value
+        fixtureOf(record, loaded)?.let { return it }
+        val leagues = ReminderFixture.leaguesFor(record, prefsRepo.followedLeagues.first())
+        val day = ReminderFixture.dayOffset(record.startTimeMs, System.currentTimeMillis())
+        if (_statusBanner.value == null) _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
+        // Its own job, so a hanging network call can't hold the press beyond the wait.
+        val search = safeScope.async {
+            runCatching {
+                // The day before too: ESPN lists a match that starts after midnight here under the previous day.
+                listOf(day, day - 1).firstNotNullOfOrNull { offset ->
+                    fixtureOf(record, footballApiClient.fetchScoreboards(leagues, offset, QuotaUse.CACHE_ONLY))
+                }
+            }.getOrNull()
+        }
+        return withTimeoutOrNull(REMINDER_FIXTURE_WAIT_MS) { search.await() }
+    }
+
+    private fun openHubForReminder(record: ScheduledReminderRecord) {
+        if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+        val day = ReminderFixture.dayOffset(record.startTimeMs, System.currentTimeMillis())
+        refreshFootballFixtures(if (day in -1..1) day else 0, userInitiated = true)
+        _footballHubNotice.value = "לא נמצא ערוץ שמשדר את ${com.example.ui.components.Bidi.isolate(record.programTitle)}. אפשר לחפש את המשחק ברשימה כאן."
+    }
+
+    /**
      * Opens what a reminder points at: from a notification tap (possibly a cold start, so wait for
-     * the catalog) or from the in-app "starting now" card. Fixture reminders ("fix_<eventId>")
-     * resolve to the broadcasting channel; today's fixtures are fetched if they aren't loaded yet
-     * (free scoreboard sources only, Highlightly from cache only).
+     * the catalog, and a little for the guide) or from the in-app "starting now" card.
      */
     fun openReminderFromNotification(reminder: ReminderEvents.Reminder) {
         safeScope.launch {
@@ -1828,20 +1873,9 @@ class LuminaViewModel(
                     programTitle = reminder.programTitle,
                     startTimeMs = reminder.startTimeMs
                 )
-            if (record.isFootballFixture) {
-                if (fixtureOf(record, footballDays.today.value + footballDays.shown.value) == null) {
-                    val leagues = prefsRepo.followedLeagues.first()
-                    val today = runCatching {
-                        footballApiClient.fetchScoreboards(leagues, 0, QuotaUse.CACHE_ONLY)
-                    }.getOrDefault(emptyList())
-                    val fx = fixtureOf(record, today)
-                    if (fx != null) {
-                        onFixtureWatchClicked(fx)
-                        return@launch
-                    }
-                }
-            }
-            openReminderTarget(record)
+            // The match's channel is found through the guide, which loads after the channels.
+            if (record.isFootballFixture) withTimeoutOrNull(GUIDE_WAIT_MS) { epgByChannelId.first { it.isNotEmpty() } }
+            openReminder(record)
         }
     }
 
@@ -3322,7 +3356,12 @@ class LuminaViewModel(
         startFixtureWatch(fixture, goalReplay = null)
     }
 
-    private fun startFixtureWatch(fixture: FootballFixture, goalReplay: PendingGoalReplay?) {
+    /** [onNoChannel]: what to do instead of the short message when no channel fits. */
+    private fun startFixtureWatch(
+        fixture: FootballFixture,
+        goalReplay: PendingGoalReplay?,
+        onNoChannel: (() -> Unit)? = null
+    ) {
         // Set before the lookup starts: playFixtureOnChannel (now or from the picker) reads it.
         pendingGoalReplay = goalReplay
         safeScope.launch {
@@ -3345,6 +3384,10 @@ class LuminaViewModel(
             searchingNotice.cancel()
             // Found (or not): take the notice down, the player or the picker opens now.
             if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+            if (onNoChannel != null && resolution?.candidates.isNullOrEmpty() && resolution?.directMatch == null) {
+                onNoChannel()
+                return@launch
+            }
             if (resolution == null) {
                 _statusBanner.value = "לא ניתן היה לאתר ערוץ שידור כרגע."
                 return@launch

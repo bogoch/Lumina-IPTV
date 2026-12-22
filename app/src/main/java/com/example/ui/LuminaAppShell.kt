@@ -302,6 +302,16 @@ fun LuminaAuthenticatedRoot(
     var pendingReminder by remember { mutableStateOf<Pair<CachedChannelEntity, CachedEpgEntity>?>(null) }
     var pendingFixtureReminder by remember { mutableStateOf<FootballFixture?>(null) }
 
+    // A reminder's match without a channel: the hub opens by itself and says why.
+    var footballCenterNotice by remember { mutableStateOf<String?>(null) }
+    val footballHubNotice by luminaViewModel.footballHubNotice.collectAsStateWithLifecycle()
+    LaunchedEffect(footballHubNotice) {
+        val notice = footballHubNotice ?: return@LaunchedEffect
+        footballCenterNotice = notice
+        showFootballCenter = true
+        luminaViewModel.consumeFootballHubNotice()
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -972,7 +982,10 @@ fun LuminaAuthenticatedRoot(
                     luminaViewModel.prefetchHubWatchTargets()
                 }
                 DisposableEffect(Unit) {
-                    onDispose { luminaViewModel.cancelHubWatchPrefetch() }
+                    onDispose {
+                        luminaViewModel.cancelHubWatchPrefetch()
+                        footballCenterNotice = null
+                    }
                 }
                 FootballCenterDialog(
                     sportsHub = sportsHub,
@@ -1004,7 +1017,8 @@ fun LuminaAuthenticatedRoot(
                     },
                     onOpenSportsMultiView = luminaViewModel::openSportsMultiView,
                     onDismiss = { showFootballCenter = false },
-                    fixtureBroadcasters = fixtureBroadcasters
+                    fixtureBroadcasters = fixtureBroadcasters,
+                    notice = footballCenterNotice
                 )
             }
 

@@ -258,14 +258,14 @@ class AppScreensScreenshotTest {
         onToggleAutoSyncWifiOnly = {}, onOpenCategoryManager = {}, onSignOut = {}, initialCategory = category
     )
 
-    @Composable private fun Football(isTv: Boolean) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
+    @Composable private fun Football(isTv: Boolean, notice: String? = null) = CompositionLocalProvider(LocalIsTvMode provides isTv) {
         FootballCenterDialog(
             sportsHub = sportsHub, fixtures = SampleFootball.fixtures, fixturesLoading = false, dayOffset = 0,
             followedLeagues = setOf("uefa.europa"), followedTeams = setOf("Juventus"), antiSpoilerMode = false,
             preferIsraeliStreams = true, scheduledReminderKeys = emptySet(), onSelectDayOffset = {}, onRefreshFixtures = {},
             onToggleLeague = {}, onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {},
             onWatchFixture = {}, onToggleFixtureReminder = {}, onPlayChannel = { _, _ -> }, onOpenSportsMultiView = {},
-            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1")
+            onDismiss = {}, fixtureBroadcasters = mapOf("1" to "ספורט 5", "2" to "ספורט 1"), notice = notice
         )
     }
 
@@ -327,6 +327,14 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun football_tv() = capture("football_tv") { Football(true) }
+
+    private val noChannelNotice = "לא נמצא ערוץ שמשדר את \u2068Arsenal - Chelsea\u2069. אפשר לחפש את המשחק ברשימה כאן."
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun football_notice_tv() = capture("football_notice_tv") { Football(true, noChannelNotice) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun football_notice_phone() = capture("football_notice_phone") { Football(false, noChannelNotice) }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun football_tv_focused() = capture("football_tv_focused", focusTag = "fixture_watch_2") { Football(true) }
