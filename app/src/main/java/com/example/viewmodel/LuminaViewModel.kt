@@ -1014,9 +1014,15 @@ class LuminaViewModel(
             delay(1200L)
             loadFootballDay(0, silent = true)
             // Open past midnight: yesterday's lists leave, and the new day's are loaded.
+            // The network may not be back yet (a TV waking up), so an empty answer is asked again.
+            var retries = 0
             while (isActive) {
                 delay(60_000L)
-                if (footballDays.dropOld()) refreshFootballFixtures()
+                if (footballDays.dropOld()) retries = 5 else if (todayFootballFixtures.value.isNotEmpty()) retries = 0
+                if (retries > 0) {
+                    retries--
+                    refreshFootballFixtures()
+                }
             }
         }
 
