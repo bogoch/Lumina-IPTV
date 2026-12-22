@@ -19,7 +19,6 @@ Android IPTV player for phone, tablet and Android TV. Hebrew (RTL) UI. Personal 
   - `ui/`: `screens/`, `player/`, `providers/`, `components/`, `auth/`, `LuminaAppShell.kt`
 - `firestore.rules` + `firestore.test.js`: Firestore security rules and their tests
 - `.github/workflows/build-apk.yml`: builds the `optimized` APK (R8 + resource shrinking, not debuggable, same key as debug) on every PR and on push to main, then launches it on an emulator as a startup smoke test; publishes a GitHub Release only on push to main (versionCode = 100 + run number; the app offers each Release as an update)
-- `.github/workflows/setup-signing-key.yml`: one-off, creates the permanent signing key
 
 ## Do not change
 - `applicationId = "com.aistudio.luminatv.xqpkzm"` and `namespace = "com.example"`: changing them breaks updates in place and Firebase.

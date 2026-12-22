@@ -79,7 +79,7 @@ jobs:
             tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
             echo "permanent=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning title=Temporary signing key::DEBUG_KEYSTORE_BASE64 is not set. This APK is signed with a throwaway key: Google Sign-In will fail and it will not publish a Release. Run the 'Create permanent signing key' workflow once."
+            echo "::warning title=Temporary signing key::DEBUG_KEYSTORE_BASE64 is not set. This APK is signed with a throwaway key: Google Sign-In will fail and it will not publish a Release. Put the backed-up key back in that secret."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
