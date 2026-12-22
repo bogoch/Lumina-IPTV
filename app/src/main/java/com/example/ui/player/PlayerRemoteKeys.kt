@@ -90,11 +90,13 @@ internal enum class OkRoute {
     KEY_MAP,
     RETRY,
     PLAY_NEXT_EPISODE,
+    /** A goal banner is up: a short press switches to its match on release. Holding is as in [PRESS_OR_HOLD]. */
+    WATCH_GOAL,
     /** The half-time offer is on screen. */
     ACCEPT_OFFER,
     /** Watching live: a short press shows the controls on release, holding goes to the previous channel. */
     PRESS_OR_HOLD,
-    /** Auto-repeat of a held OK: only counts for a press that started as [PRESS_OR_HOLD]. */
+    /** Auto-repeat of a held OK: only counts for a press that started as [PRESS_OR_HOLD] or [WATCH_GOAL]. */
     HELD
 }
 
@@ -103,16 +105,28 @@ internal fun resolveOkKey(
     state: PlayerKeyState,
     hasError: Boolean,
     nextEpisodeCard: Boolean,
+    /** A goal banner is up with nothing else on screen, long enough for OK to mean it. */
+    goalBanner: Boolean = false,
     halfTimeOffer: Boolean = false
 ): OkRoute = when {
     state.controlsVisible || state.drawerOpen -> OkRoute.KEY_MAP
     repeatCount > 0 -> OkRoute.HELD
     hasError -> OkRoute.RETRY
     nextEpisodeCard -> OkRoute.PLAY_NEXT_EPISODE
+    goalBanner && !state.hasPendingDigits -> OkRoute.WATCH_GOAL
     halfTimeOffer && !state.hasPendingDigits -> OkRoute.ACCEPT_OFFER
     state.isTrueLive && !state.hasPendingDigits -> OkRoute.PRESS_OR_HOLD
     else -> OkRoute.KEY_MAP
 }
+
+/** How long a goal banner stays. Longer on TV, where it is read from the couch and OK acts on it. */
+internal fun goalBannerDurationMs(isTv: Boolean): Long = if (isTv) 15_000L else 8_000L
+
+/**
+ * A goal banner takes OK only after this long, so a press meant for the player just as the banner
+ * appears keeps its usual meaning and doesn't switch channel.
+ */
+internal const val GOAL_BANNER_OK_DELAY_MS = 1_000L
 
 internal fun Key.isOkKey(): Boolean = this == Key.DirectionCenter || this == Key.Enter || this == Key.NumPadEnter
 

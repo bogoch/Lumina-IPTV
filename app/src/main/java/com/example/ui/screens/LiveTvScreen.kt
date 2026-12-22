@@ -84,6 +84,7 @@ import com.example.ui.components.SyncErrorCard
 import com.example.ui.components.SyncProgressBanner
 import com.example.data.iptv.SyncProgress
 import com.example.ui.components.luminaInteractive
+import com.example.ui.components.rememberFocusAfterHide
 import com.example.ui.components.sortChannelsByFavoriteOrder
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.LiveCrimson
@@ -136,7 +137,12 @@ fun LiveTvScreen(
     onRetrySync: () -> Unit = {},
     // TV: after the player closes, put the remote's focus back on the channel just watched.
     restoreFocusChannelId: String? = null,
-    restoreFocusToken: Int = 0
+    restoreFocusToken: Int = 0,
+    /** The channel hidden last from its menu: TV moves the focus to its neighbour. */
+    hiddenChannelId: String? = null,
+    /** The channels hidden one by one, to say so when nothing else is left in a list. */
+    hiddenChannels: List<CachedChannelEntity> = emptyList(),
+    onOpenHiddenChannels: () -> Unit = {}
 ) {
     if (activePlaylist == null) {
         EmptyProviderHero(onAddProviderClick = onAddProvider)
@@ -145,18 +151,21 @@ fun LiveTvScreen(
 
     val isTv = LocalIsTvMode.current
     val hPad = if (isTv) 32.dp else 16.dp
-    var selectedCategory by remember(activePlaylist.id) { mutableStateOf<String?>(null) }
-    var favoritesOnly by remember(activePlaylist.id) { mutableStateOf(false) }
+    var pickedCategory by rememberSaveable(activePlaylist.id) { mutableStateOf<String?>(null) }
+    // A category the provider dropped (or that was hidden) since: show everything.
+    val selectedCategory = pickedCategory?.takeIf { it in categories }
+    var favoritesOnly by rememberSaveable(activePlaylist.id) { mutableStateOf(false) }
     var isReorderingFavorites by remember(activePlaylist.id) { mutableStateOf(false) }
-    var showEpgGrid by remember { mutableStateOf(false) }
+    var showEpgGrid by rememberSaveable { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val restoreFocusRequester = remember { FocusRequester() }
     fun restoreTargetModifier(streamId: String): Modifier =
         if (isTv && streamId == restoreFocusChannelId) Modifier.focusRequester(restoreFocusRequester) else Modifier
-    // Acts once per player close (token change), not every time this screen or a view opens.
-    var handledRestoreToken by rememberSaveable { mutableIntStateOf(restoreFocusToken) }
+    // Acts once per player close (token change), not every time this screen or a view opens. Not
+    // saveable: coming back to this tab would then act on a player closed on another one.
+    var handledRestoreToken by remember { mutableIntStateOf(restoreFocusToken) }
 
     val activeViewMode = when {
         favoritesOnly && isReorderingFavorites -> LiveViewMode.LIST
@@ -165,17 +174,27 @@ fun LiveTvScreen(
         else -> LiveViewMode.LIST
     }
 
+    fun isInFilter(ch: CachedChannelEntity): Boolean = when {
+        favoritesOnly -> favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys
+        selectedCategory != null -> ch.categoryName == selectedCategory
+        else -> true
+    }
     val filteredChannels = remember(channels, selectedCategory, favoritesOnly, favoriteKeys, favoriteChannelOrder) {
-        val base = channels.filter { ch ->
-            when {
-                favoritesOnly -> favoriteCompositeKey(MediaContentType.LIVE, ch.streamId) in favoriteKeys
-                selectedCategory != null -> ch.categoryName == selectedCategory
-                else -> true
-            }
-        }
+        val base = channels.filter(::isInFilter)
         if (favoritesOnly) sortChannelsByFavoriteOrder(base, favoriteChannelOrder) else base
     }
 
+    val focusAfterHide = rememberFocusAfterHide(filteredChannels, hiddenChannelId, { it.streamId }) { idx ->
+        when (activeViewMode) {
+            LiveViewMode.LIST -> if (listState.layoutInfo.visibleItemsInfo.none { it.index == idx }) listState.scrollToItem(idx)
+            LiveViewMode.GRID -> if (gridState.layoutInfo.visibleItemsInfo.none { it.index == idx }) gridState.scrollToItem(idx)
+            LiveViewMode.EPG -> Unit // the neighbouring row is already on screen
+        }
+    }
+    val openQuickActions: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit = { ch, list ->
+        focusAfterHide.menuOpened(list, ch.streamId) { it.streamId }
+        onOpenChannelQuickActions(ch)
+    }
 
     LaunchedEffect(restoreFocusToken) {
         if (restoreFocusToken == handledRestoreToken) return@LaunchedEffect
@@ -290,9 +309,9 @@ fun LiveTvScreen(
             categories = categories,
             selectedCategory = selectedCategory,
             favoritesSelected = favoritesOnly,
-            onSelectAll = { selectedCategory = null; favoritesOnly = false; isReorderingFavorites = false },
-            onSelectFavorites = { favoritesOnly = true; selectedCategory = null },
-            onSelectCategory = { cat -> selectedCategory = cat; favoritesOnly = false; isReorderingFavorites = false }
+            onSelectAll = { pickedCategory = null; favoritesOnly = false; isReorderingFavorites = false },
+            onSelectFavorites = { favoritesOnly = true; pickedCategory = null },
+            onSelectCategory = { cat -> pickedCategory = cat; favoritesOnly = false; isReorderingFavorites = false }
         )
 
         if (favoritesOnly && filteredChannels.size >= 2) {
@@ -332,6 +351,17 @@ fun LiveTvScreen(
                         description = "הרשימה מהספק בדרך. זה לוקח עד דקה בפעם הראשונה."
                     )
                 }
+                hiddenChannels.any(::isInFilter) -> SimpleEmptyState(
+                    title = when {
+                        favoritesOnly -> "כל הערוצים המועדפים מוסתרים"
+                        selectedCategory != null -> "כל הערוצים בקטגוריה הזו מוסתרים"
+                        else -> "כל הערוצים מוסתרים"
+                    },
+                    description = "אפשר להחזיר אותם ברשימת הערוצים המוסתרים.",
+                    actionLabel = "ערוצים מוסתרים",
+                    onAction = onOpenHiddenChannels,
+                    actionModifier = focusAfterHide.emptyModifier
+                )
                 favoritesOnly -> SimpleEmptyState(
                     title = "אין עדיין ערוצים מועדפים",
                     description = "לחץ על סמל הלב ליד כל ערוץ כדי לשמור אותו לגישה מהירה בכל המכשירים.",
@@ -342,7 +372,7 @@ fun LiveTvScreen(
                     title = "אין ערוצים בקטגוריה הזו",
                     description = "ייתכן שהספק הזיז את הערוצים לקטגוריה אחרת.",
                     actionLabel = "הצג את כל הקטגוריות",
-                    onAction = { selectedCategory = null }
+                    onAction = { pickedCategory = null }
                 )
                 else -> {
                     if (lastSyncError != null) {
@@ -373,7 +403,8 @@ fun LiveTvScreen(
                     onPlayCatchup = onPlayCatchup,
                     onOpenArchive = onOpenArchive,
                     onOpenChannelSchedule = onOpenChannelSchedule,
-                    onLongClickChannel = onOpenChannelQuickActions,
+                    onLongClickChannel = openQuickActions,
+                    rowFocusModifier = focusAfterHide::modifierFor,
                     onToggleReminder = onToggleReminder,
                     horizontalPadding = hPad,
                     isTv = isTv
@@ -382,7 +413,7 @@ fun LiveTvScreen(
 
             LiveViewMode.GRID -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = if (isTv) 186.dp else 148.dp),
+                    columns = GridCells.Adaptive(minSize = if (isTv) 154.dp else 148.dp),
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
@@ -395,17 +426,31 @@ fun LiveTvScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(filteredChannels, key = { "grid_${it.uid}" }) { channel ->
-                        Box(restoreTargetModifier(channel.streamId)) {
-                        ChannelLogoGridCard(
-                            channel = channel,
-                            nowNext = findNowNext.forChannel(channel),
-                            isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys,
-                            onClick = { onPlayChannel(channel, filteredChannels) },
-                            onLongClick = { onOpenChannelQuickActions(channel) },
-                            onOpenSchedule = { onOpenChannelSchedule(channel) },
-                            onOpenArchive = { onOpenArchive(channel) },
-                            onToggleFavorite = { onToggleFavorite(channel) }
-                        )
+                        val nowNext = findNowNext.forChannel(channel)
+                        val isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys
+                        Box(restoreTargetModifier(channel.streamId).then(focusAfterHide.modifierFor(channel.streamId))) {
+                        if (isTv) {
+                            // One focus target per card: the schedule, archive and favourite
+                            // actions are in the long-press / Menu-key sheet.
+                            ChannelTvGridCard(
+                                channel = channel,
+                                nowNext = nowNext,
+                                isFavorite = isFavorite,
+                                onClick = { onPlayChannel(channel, filteredChannels) },
+                                onLongClick = { openQuickActions(channel, filteredChannels) }
+                            )
+                        } else {
+                            ChannelLogoGridCard(
+                                channel = channel,
+                                nowNext = nowNext,
+                                isFavorite = isFavorite,
+                                onClick = { onPlayChannel(channel, filteredChannels) },
+                                onLongClick = { openQuickActions(channel, filteredChannels) },
+                                onOpenSchedule = { onOpenChannelSchedule(channel) },
+                                onOpenArchive = { onOpenArchive(channel) },
+                                onToggleFavorite = { onToggleFavorite(channel) }
+                            )
+                        }
                         }
                     }
                 }
@@ -424,13 +469,13 @@ fun LiveTvScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(filteredChannels, key = { _, ch -> ch.uid }) { idx, channel ->
-                        Box(restoreTargetModifier(channel.streamId)) {
+                        Box(restoreTargetModifier(channel.streamId).then(focusAfterHide.modifierFor(channel.streamId))) {
                         ChannelCard(
                             channel = channel,
                             nowNext = findNowNext.forChannel(channel),
                             isFavorite = favoriteCompositeKey(MediaContentType.LIVE, channel.streamId) in favoriteKeys,
                             onClick = { onPlayChannel(channel, filteredChannels) },
-                            onLongClick = { onOpenChannelQuickActions(channel) },
+                            onLongClick = { openQuickActions(channel, filteredChannels) },
                             onOpenArchive = { onOpenArchive(channel) },
                             onOpenSchedule = { onOpenChannelSchedule(channel) },
                             onToggleFavorite = { onToggleFavorite(channel) },
@@ -631,6 +676,131 @@ private fun ChannelLogoGridCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * The TV grid card: short, so two rows fit under the header, and a single focus target (OK plays).
+ * The heart and archive marks are only marks here; their actions are in the long-press sheet.
+ */
+@Composable
+private fun ChannelTvGridCard(
+    channel: CachedChannelEntity,
+    nowNext: EpgNowNext,
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val curProg = nowNext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("grid_card_${channel.streamId}")
+            .luminaInteractive(
+                shape = RoundedCornerShape(14.dp),
+                tvScale = 1.05f,
+                unfocusedBorderColor = ObsidianGlassBorder,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .background(ObsidianSurface)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(72.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(ObsidianSurfaceElevated)
+        ) {
+            if (channel.logoUrl.isNotBlank()) {
+                AsyncImage(
+                    model = channel.logoUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.LiveTv,
+                    contentDescription = null,
+                    tint = ElectricSapphire,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .align(Alignment.Center)
+                )
+            }
+
+            com.example.ui.components.StreamQualityChip(
+                channel,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+            )
+
+            if (isFavorite) {
+                TvGridMark(Icons.Filled.Favorite, "במועדפים", CinemaGold, Modifier.align(Alignment.TopEnd))
+            }
+            if (channel.tvArchive) {
+                TvGridMark(Icons.Filled.History, "יש ארכיון", PlatinumText, Modifier.align(Alignment.TopStart))
+            }
+        }
+
+        Text(
+            text = channel.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = PlatinumText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Text(
+            text = curProg?.title ?: channel.categoryName,
+            style = MaterialTheme.typography.bodyMedium,
+            color = SlateMutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (curProg != null) {
+            LuminaProgressBar(
+                progress = { nowNext.progressFraction() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = LiveCrimson,
+                trackColor = ObsidianSurfaceElevated
+            )
+        } else {
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun TvGridMark(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    tint: androidx.compose.ui.graphics.Color,
+    modifier: Modifier
+) {
+    Box(
+        modifier = modifier
+            .padding(6.dp)
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(ObsidianSurface.copy(alpha = 0.85f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(16.dp))
     }
 }
 

@@ -57,12 +57,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,10 +89,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.data.iptv.MatchReminderManager
 import com.example.data.local.CachedChannelEntity
@@ -105,7 +115,10 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -131,37 +144,42 @@ fun EpgGridView(
     onPlayCatchup: (CachedChannelEntity, CachedEpgEntity) -> Unit,
     onOpenArchive: (CachedChannelEntity) -> Unit,
     onOpenChannelSchedule: (CachedChannelEntity) -> Unit = {},
-    onLongClickChannel: (CachedChannelEntity) -> Unit = {},
+    /** The channel, and the rows as shown here (its neighbours). */
+    onLongClickChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit = { _, _ -> },
+    rowFocusModifier: (String) -> Modifier = { Modifier },
     onToggleReminder: (CachedChannelEntity, CachedEpgEntity) -> Unit = { _, _ -> },
     horizontalPadding: Dp,
-    isTv: Boolean
+    isTv: Boolean,
+    clock: () -> Long = System::currentTimeMillis
 ) {
     val isTvGrid = isTv
-    val nowMs = remember { System.currentTimeMillis() }
-    var presentationMode by remember(isTv) {
+    // Ticks every minute. Don't read it directly in this function's body: that rebuilds the whole
+    // guide on each tick. Rows read it through derived values and drawing/placement lambdas.
+    val openedAtMs = remember { clock() }
+    val now = remember { mutableLongStateOf(openedAtMs) }
+    var presentationMode by rememberSaveable(isTv) {
         mutableStateOf(if (isTv) EpgPresentationMode.TIMELINE else EpgPresentationMode.CARDS)
     }
-    var liveBroadcastsOnly by remember { mutableStateOf(false) }
+    var liveBroadcastsOnly by rememberSaveable { mutableStateOf(false) }
 
-    val liveChannelsFiltered = remember(channels, epgMap, nowMs) {
-        channels.filter { ch ->
-            val progs = epgMap[ch.streamId]?.takeIf { it.isNotEmpty() }
-                ?: epgMap[ch.epgChannelId]?.takeIf { ch.epgChannelId.isNotBlank() && it.isNotEmpty() }
-                ?: emptyList()
-            channelHasLiveBroadcastNowOrSoon(ch, progs, nowMs)
+    var windowStartMs by remember { mutableLongStateOf(GuideClock.windowStartMs(openedAtMs, HOURS_BEFORE_NOW)) }
+    // Reads the guide of every channel, so it runs off the main thread, when the channels or the
+    // guide change and on each tick of the clock. Null until the first answer.
+    val liveChannelsFiltered by produceState<List<CachedChannelEntity>?>(null, channels, epgMap) {
+        snapshotFlow { now.longValue }.collectLatest { nowMs ->
+            value = withContext(Dispatchers.Default) { channelsLiveNowOrSoon(channels, epgMap, nowMs) }
         }
     }
-    val displayedChannels = if (liveBroadcastsOnly) liveChannelsFiltered else channels
+    val displayedChannels = if (liveBroadcastsOnly) liveChannelsFiltered.orEmpty() else channels
+    // Coming back to the tab with the filter on: no rows until its first answer. Showing every channel
+    // meanwhile would also lose the place in the list.
+    val isWaitingForFilter = liveBroadcastsOnly && liveChannelsFiltered == null
     val halfHourMs = 30L * 60_000L
-    val windowStartMs = remember(nowMs) {
-        val rawStart = nowMs - HOURS_BEFORE_NOW * 3_600_000L
-        (rawStart / halfHourMs) * halfHourMs
-    }
     val windowEndMs = windowStartMs + TOTAL_MINUTES * 60_000L
 
     val totalTimelineWidth = (TOTAL_MINUTES * DP_PER_MINUTE).dp
-    val nowOffsetMinutes = ((nowMs - windowStartMs) / 60_000f).coerceIn(0f, TOTAL_MINUTES.toFloat())
-    val nowOffsetDp = (nowOffsetMinutes * DP_PER_MINUTE).dp
+    fun nowOffsetDp(nowMs: Long = now.longValue, startMs: Long = windowStartMs): Dp =
+        (((nowMs - startMs) / 60_000f).coerceIn(0f, TOTAL_MINUTES.toFloat()) * DP_PER_MINUTE).dp
 
     val channelColWidth = if (isTv) 168.dp else 124.dp
     val rowHeight = if (isTv) 78.dp else 72.dp
@@ -174,10 +192,6 @@ fun EpgGridView(
     var viewportWidthPx by remember { mutableIntStateOf(0) }
     val maxScrollPx = (totalTimelineWidthPx - viewportWidthPx.toFloat()).coerceAtLeast(0f)
 
-    val nowScrollTargetPx = remember(nowOffsetDp, density) {
-        with(density) { (nowOffsetDp - 24.dp).coerceAtLeast(0.dp).toPx() }
-    }
-
     // Single source of truth for synchronized horizontal scrolling across ruler + every LazyColumn row
     val scrollOffset = remember { Animatable(0f) }
     var hasInitializedScroll by remember { mutableStateOf(false) }
@@ -187,7 +201,51 @@ fun EpgGridView(
         scrollOffset.updateBounds(lowerBound = 0f, upperBound = maxScrollPx)
         if (!hasInitializedScroll && viewportWidthPx > 0) {
             hasInitializedScroll = true
-            scrollOffset.snapTo(nowScrollTargetPx.coerceIn(0f, maxScrollPx))
+            val nowTargetPx = with(density) { (nowOffsetDp() - 24.dp).coerceAtLeast(0.dp).toPx() }
+            scrollOffset.snapTo(nowTargetPx.coerceIn(0f, maxScrollPx))
+        }
+    }
+
+    // The programme the remote is on, as channel uid to end time (null: not on a programme).
+    val focusedProgramme = remember { arrayOfNulls<Pair<String, Long>>(1) }
+    val gridHasFocus = remember { booleanArrayOf(false) }
+    // The focused programme left the window: its row's programme on now takes the focus.
+    var refocusChannelUid by remember { mutableStateOf<String?>(null) }
+    val refocusRequester = remember { FocusRequester() }
+    LaunchedEffect(refocusChannelUid) {
+        if (refocusChannelUid != null) {
+            withFrameNanos { }
+            runCatching { refocusRequester.requestFocus() }
+            refocusChannelUid = null
+        }
+    }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestMaxScrollPx by rememberUpdatedState(maxScrollPx)
+    val latestClock by rememberUpdatedState(clock)
+    LaunchedEffect(lifecycle, density) {
+        GuideClock.run(lifecycle, { latestClock() }) { nowMs ->
+            val newStart = GuideClock.windowStartMs(nowMs, HOURS_BEFORE_NOW)
+            if (newStart != windowStartMs) {
+                val target = with(density) {
+                    GuideClock.scrollAfterWindowMove(
+                        scrollPx = scrollOffset.value,
+                        shiftPx = ((newStart - windowStartMs) / 60_000f * DP_PER_MINUTE).dp.toPx(),
+                        oldNowPx = nowOffsetDp().toPx(),
+                        newNowPx = nowOffsetDp(nowMs, newStart).toPx(),
+                        viewportPx = viewportWidthPx.toFloat(),
+                        marginPx = 24.dp.toPx(),
+                        maxPx = latestMaxScrollPx
+                    )
+                }
+                // Scroll and window change in the same frame, so the picture doesn't jump.
+                scrollOffset.snapTo(target)
+                windowStartMs = newStart
+                focusedProgramme[0]?.let { (uid, endMs) ->
+                    if (gridHasFocus[0] && endMs <= newStart) refocusChannelUid = uid
+                }
+            }
+            now.longValue = nowMs
         }
     }
 
@@ -229,7 +287,8 @@ fun EpgGridView(
         scope.launch { scrollOffset.snapTo(next) }
     }
 
-    val eveningTargetMs = remember(nowMs, windowStartMs, windowEndMs) {
+    fun eveningTargetMs(): Long {
+        val nowMs = now.longValue
         val cal = Calendar.getInstance().apply {
             timeInMillis = nowMs
             set(Calendar.HOUR_OF_DAY, 20)
@@ -240,7 +299,7 @@ fun EpgGridView(
                 add(Calendar.DAY_OF_YEAR, 1)
             }
         }
-        cal.timeInMillis.coerceIn(windowStartMs, windowEndMs - 3_600_000L)
+        return cal.timeInMillis.coerceIn(windowStartMs, windowEndMs - 3_600_000L)
     }
 
     val midnightSlotIndices = remember(windowStartMs) {
@@ -286,8 +345,9 @@ fun EpgGridView(
                 )
             }
             item(key = "epg_filter_live_now") {
-                val liveLabel = if (liveChannelsFiltered.isNotEmpty()) {
-                    "שידורים ישירים · ${formatCount(liveChannelsFiltered.size)}"
+                val liveCount = liveChannelsFiltered?.size ?: 0
+                val liveLabel = if (liveCount > 0) {
+                    "שידורים ישירים · ${formatCount(liveCount)}"
                 } else {
                     "שידורים ישירים"
                 }
@@ -302,16 +362,18 @@ fun EpgGridView(
         }
 
         if (presentationMode == EpgPresentationMode.CARDS) {
+            if (isWaitingForFilter) return
             MobileEpgCardsList(
                 channels = displayedChannels,
                 epgMap = epgMap,
                 scheduledReminderKeys = scheduledReminderKeys,
-                nowMs = nowMs,
+                now = { now.longValue },
                 isLiveFilterActive = liveBroadcastsOnly,
                 isTv = isTv,
                 onPlayChannel = onPlayChannel,
                 onOpenChannelSchedule = onOpenChannelSchedule,
-                onLongClickChannel = onLongClickChannel,
+                onLongClickChannel = { onLongClickChannel(it, displayedChannels) },
+                rowFocusModifier = rowFocusModifier,
                 onToggleReminder = onToggleReminder
             )
             return
@@ -327,9 +389,9 @@ fun EpgGridView(
         ) {
             item(key = "jump_now") {
                 LuminaFilterPill(
-                    label = "עכשיו (${formatTimeHm(nowMs)})",
+                    label = "עכשיו (${formatTimeHm(now.longValue)})",
                     selected = true,
-                    onClick = { jumpToTimestamp(nowMs) },
+                    onClick = { jumpToTimestamp(now.longValue) },
                     testTag = "epg_quick_now"
                 )
             }
@@ -337,7 +399,7 @@ fun EpgGridView(
                 LuminaFilterPill(
                     label = "+3 שעות",
                     selected = false,
-                    onClick = { jumpToTimestamp(nowMs + 3L * 3_600_000L) },
+                    onClick = { jumpToTimestamp(now.longValue + 3L * 3_600_000L) },
                     testTag = "epg_quick_plus3"
                 )
             }
@@ -345,7 +407,7 @@ fun EpgGridView(
                 LuminaFilterPill(
                     label = "+6 שעות",
                     selected = false,
-                    onClick = { jumpToTimestamp(nowMs + 6L * 3_600_000L) },
+                    onClick = { jumpToTimestamp(now.longValue + 6L * 3_600_000L) },
                     testTag = "epg_quick_plus6"
                 )
             }
@@ -353,7 +415,7 @@ fun EpgGridView(
                 LuminaFilterPill(
                     label = "הערב 20:00",
                     selected = false,
-                    onClick = { jumpToTimestamp(eveningTargetMs) },
+                    onClick = { jumpToTimestamp(eveningTargetMs()) },
                     testTag = "epg_quick_evening"
                 )
             }
@@ -361,7 +423,7 @@ fun EpgGridView(
                 LuminaFilterPill(
                     label = "+12 שעות",
                     selected = false,
-                    onClick = { jumpToTimestamp(nowMs + 12L * 3_600_000L) },
+                    onClick = { jumpToTimestamp(now.longValue + 12L * 3_600_000L) },
                     testTag = "epg_quick_plus12"
                 )
             }
@@ -369,7 +431,7 @@ fun EpgGridView(
                 LuminaFilterPill(
                     label = "+18 שעות",
                     selected = false,
-                    onClick = { jumpToTimestamp(nowMs + 18L * 3_600_000L) },
+                    onClick = { jumpToTimestamp(now.longValue + 18L * 3_600_000L) },
                     testTag = "epg_quick_plus18"
                 )
             }
@@ -390,7 +452,7 @@ fun EpgGridView(
                 modifier = Modifier
                     .width(channelColWidth)
                     .fillMaxHeight()
-                    .luminaInteractive(shape = RoundedCornerShape(10.dp), tvScale = 1f, onClick = { jumpToTimestamp(nowMs) })
+                    .luminaInteractive(shape = RoundedCornerShape(10.dp), tvScale = 1f, onClick = { jumpToTimestamp(now.longValue) })
                     .padding(horizontal = 10.dp)
                     .testTag("epg_jump_to_now"),
                 contentAlignment = Alignment.CenterStart
@@ -444,6 +506,9 @@ fun EpgGridView(
                             val slotTimeMs = windowStartMs + slot * halfHourMs
                             val xDp = (slot * 30 * DP_PER_MINUTE).dp
                             val isMidnight = slot in midnightSlotIndices
+                            val midnightDay by remember(slotTimeMs) {
+                                derivedStateOf { formatDayShortHe(slotTimeMs, now.longValue) }
+                            }
                             Row(
                                 modifier = Modifier
                                     .absoluteOffset(x = xDp)
@@ -460,7 +525,7 @@ fun EpgGridView(
                                 Spacer(Modifier.width(5.dp))
                                 Text(
                                     text = if (isMidnight) {
-                                        "${formatDayShortHe(slotTimeMs, nowMs)} 00:00"
+                                        "$midnightDay 00:00"
                                     } else {
                                         formatTimeHm(slotTimeMs)
                                     },
@@ -476,7 +541,7 @@ fun EpgGridView(
                         // Glowing red "Now" marker on ruler
                         Box(
                             modifier = Modifier
-                                .absoluteOffset(x = nowOffsetDp)
+                                .absoluteOffset { IntOffset(nowOffsetDp().roundToPx(), 0) }
                                 .width(2.dp)
                                 .fillMaxHeight()
                                 .background(LiveCrimson)
@@ -486,9 +551,13 @@ fun EpgGridView(
             }
         }
 
+        if (isWaitingForFilter) return
+
         // Scrollable Channel Rows
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onFocusChanged { gridHasFocus[0] = it.hasFocus },
             contentPadding = PaddingValues(
                 top = 6.dp,
                 bottom = if (isTv) 48.dp else 96.dp
@@ -502,6 +571,10 @@ fun EpgGridView(
                         ?: emptyList()
                     raw.filter { it.endTimeMs > windowStartMs && it.startTimeMs < windowEndMs }
                         .sortedBy { it.startTimeMs }
+                }
+                // Changes only when a programme of this row starts or ends, not every minute.
+                val rowNowMs by remember(programs) {
+                    derivedStateOf { GuideClock.lastChangeMs(programs, now.longValue) }
                 }
 
                 Row(
@@ -518,11 +591,13 @@ fun EpgGridView(
                         modifier = Modifier
                             .width(channelColWidth)
                             .fillMaxHeight()
+                            .then(rowFocusModifier(channel.streamId))
                             .luminaInteractive(
                                 shape = RoundedCornerShape(10.dp),
                                 tvScale = 1.02f,
+                                onFocused = { focusedProgramme[0] = null },
                                 onClick = { onOpenChannelSchedule(channel) },
-                                onLongClick = { onLongClickChannel(channel) }
+                                onLongClick = { onLongClickChannel(channel, displayedChannels) }
                             )
                             .background(ObsidianSurfaceElevated.copy(alpha = 0.65f))
                             .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -639,14 +714,18 @@ fun EpgGridView(
                                 if (programs.isEmpty()) {
                                     Box(
                                         modifier = Modifier
-                                            .absoluteOffset(x = (nowOffsetDp - 12.dp).coerceAtLeast(0.dp))
+                                            .absoluteOffset { IntOffset((nowOffsetDp() - 12.dp).coerceAtLeast(0.dp).roundToPx(), 0) }
                                             .width(260.dp)
                                             .fillMaxHeight()
+                                            .then(if (channel.uid == refocusChannelUid) Modifier.focusRequester(refocusRequester) else Modifier)
                                             .padding(4.dp)
                                             .luminaInteractive(
                                                 shape = RoundedCornerShape(10.dp),
                                                 tvScale = 1f,
-                                                onFocused = { revealOnTimeline((nowOffsetDp - 12.dp).coerceAtLeast(0.dp), 260.dp) },
+                                                onFocused = {
+                                                    focusedProgramme[0] = null
+                                                    revealOnTimeline((nowOffsetDp() - 12.dp).coerceAtLeast(0.dp), 260.dp)
+                                                },
                                                 onClick = { onPlayChannel(channel) }
                                             )
                                             .background(ObsidianSurfaceElevated.copy(alpha = 0.5f))
@@ -664,7 +743,12 @@ fun EpgGridView(
                                         }
                                     }
                                 } else {
-                                    programs.forEachIndexed { index, prog ->
+                                    val refocusProgramme = if (channel.uid == refocusChannelUid) {
+                                        programs.firstOrNull { it.endTimeMs > rowNowMs } ?: programs.last()
+                                    } else null
+                                    // key: a programme that leaves the window must not hand its box
+                                    // (and the remote's focus) to the next one.
+                                    programs.forEachIndexed { index, prog -> key(prog.startTimeMs) {
                                         val clampedStart = prog.startTimeMs.coerceAtLeast(windowStartMs)
                                         val clampedEnd = prog.endTimeMs.coerceAtMost(windowEndMs)
                                         val startMin = (clampedStart - windowStartMs) / 60_000f
@@ -681,9 +765,9 @@ fun EpgGridView(
                                         val blockW = (durMin * DP_PER_MINUTE).dp
                                         val showMetaRow = blockW >= 72.dp
 
-                                        val isNow = prog.startTimeMs <= nowMs && prog.endTimeMs > nowMs
-                                        val isPast = prog.endTimeMs <= nowMs
-                                        val isFuture = prog.startTimeMs > nowMs
+                                        val isNow = prog.startTimeMs <= rowNowMs && prog.endTimeMs > rowNowMs
+                                        val isPast = prog.endTimeMs <= rowNowMs
+                                        val isFuture = prog.startTimeMs > rowNowMs
                                         val isCatchupAvailable = isPast && channel.tvArchive
                                         val remKey = MatchReminderManager.reminderKey(channel.streamId, prog.startTimeMs)
                                         val isReminded = isFuture && remKey in scheduledReminderKeys
@@ -695,11 +779,15 @@ fun EpgGridView(
                                                 .absoluteOffset(x = offsetX)
                                                 .width(blockW)
                                                 .fillMaxHeight()
+                                                .then(if (prog === refocusProgramme) Modifier.focusRequester(refocusRequester) else Modifier)
                                                 .padding(horizontal = 2.dp, vertical = 4.dp)
                                                 .luminaInteractive(
                                                     shape = RoundedCornerShape(10.dp),
                                                     tvScale = 1f,
-                                                    onFocused = { revealOnTimeline(offsetX, blockW) },
+                                                    onFocused = {
+                                                        focusedProgramme[0] = channel.uid to prog.endTimeMs
+                                                        revealOnTimeline(offsetX, blockW)
+                                                    },
                                                     onClick = {
                                                         when {
                                                             isCatchupAvailable -> onPlayCatchup(channel, prog)
@@ -820,13 +908,13 @@ fun EpgGridView(
                                                 }
                                             }
                                         }
-                                    }
+                                    } }
                                 }
 
                                 // Glowing Red "Now" Line across every channel row
                                 Box(
                                     modifier = Modifier
-                                        .absoluteOffset(x = nowOffsetDp)
+                                        .absoluteOffset { IntOffset(nowOffsetDp().roundToPx(), 0) }
                                         .width(2.dp)
                                         .fillMaxHeight()
                                         .background(LiveCrimson)

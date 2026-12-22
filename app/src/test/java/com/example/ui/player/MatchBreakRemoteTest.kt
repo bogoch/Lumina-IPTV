@@ -30,11 +30,13 @@ import com.example.data.local.AspectRatioMode
 import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.ReminderCardHost
+import com.example.screenshots.SampleFootball
 import com.example.ui.theme.LuminaTheme
 import com.example.viewmodel.BreakTarget
 import com.example.viewmodel.BreakUi
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.HalfTimeOffer
+import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -55,6 +57,7 @@ class MatchBreakRemoteTest {
     private val ui = mutableStateOf<BreakUi?>(null)
     private val offer = mutableStateOf<HalfTimeOffer?>(null)
     private val previous = mutableStateOf<CachedChannelEntity?>(null)
+    private val goal = mutableStateOf<LiveGoalAlert?>(null)
     private val log = mutableListOf<String>()
 
     private fun returning() = BreakUi(BreakTarget("p", "5", "ספורט 5"), null, true, 7, 10, false)
@@ -74,6 +77,7 @@ class MatchBreakRemoteTest {
             onToggleFavorite = {}, onSelectChannel = { _, _ -> }, onZapChannel = { log += "zap $it" },
             onPlayNextEpisode = {}, onOpenMultiView = {}, onSaveProgress = { _, _, _ -> }, onClose = { log += "close" },
             breakUi = ui, previousChannel = previous.value, onSwitchPreviousChannel = { log += "previous" }, onStartBreak = { log += "start $it" }, halfTimeOffer = offer.value,
+            activeGoalAlert = goal.value, onDismissGoalAlert = { goal.value = null }, onWatchGoal = { log += "goal" },
             onAcceptHalfTimeOffer = { log += "accept"; offer.value = null },
             onDismissHalfTimeOffer = { log += "dismiss"; offer.value = null }
         )
@@ -210,6 +214,36 @@ class MatchBreakRemoteTest {
         ui.change(BreakUi(BreakTarget("p", "7", "ערוץ 7"), null, false, 100, 120, atHome = false))
         rule.onAllNodesWithTag("player_previous_channel_recall").assertCountEquals(0)
         rule.onAllNodesWithTag("player_break_pill").assertCountEquals(1)
+    }
+
+    @Test
+    fun aGoalTakesTheOffersPlaceAndOkGoesToTheGoal() {
+        show { Player() }
+        hideControls()
+        offer.change(HalfTimeOffer("m", "5", "א", "ב"))
+        rule.mainClock.advanceTimeBy(1_500)
+        goal.change(LiveGoalAlert(SampleFootball.main, "Juventus", "0 - 5", timestampMs = 7L))
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.onAllNodesWithTag("half_time_offer").assertCountEquals(0)
+        press(listOf(Key.DirectionCenter))
+        assertEquals(listOf("goal"), log)
+        rule.onAllNodesWithTag("half_time_offer").assertCountEquals(1)
+        rule.mainClock.advanceTimeBy(1_500)
+        press(listOf(Key.DirectionCenter))
+        assertEquals(listOf("goal", "accept"), log)
+    }
+
+    @Test
+    fun aGoalWaitsForTheReturnCard() {
+        show { Player() }
+        hideControls()
+        ui.change(returning())
+        goal.change(LiveGoalAlert(SampleFootball.main, "Juventus", "0 - 5", timestampMs = 7L))
+        rule.mainClock.advanceTimeBy(16_000)
+        rule.onAllNodesWithTag("player_live_goal_banner").assertCountEquals(0)
+        press(listOf(Key.DirectionCenter))
+        assertEquals(listOf("return"), log)
+        rule.onAllNodesWithTag("player_live_goal_banner").assertCountEquals(1)
     }
 
     @Test

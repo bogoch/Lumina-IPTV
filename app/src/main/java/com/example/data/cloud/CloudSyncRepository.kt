@@ -2,6 +2,7 @@ package com.example.data.cloud
 
 import android.content.Context
 import com.example.R
+import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 class CloudSyncRepository(
@@ -31,6 +33,10 @@ class CloudSyncRepository(
             context.applicationContext.getString(R.string.firestore_database_id)
         )
     )
+
+    private companion object {
+        const val WRITE_WAIT_MS = 10_000L
+    }
 
     private fun requireUserId(expectedUid: String? = null): String {
         val uid = auth.currentUser?.uid
@@ -246,6 +252,14 @@ class CloudSyncRepository(
         }
     }
 
+    /**
+     * Waits for the server, but not for ever: with no connection Firestore keeps the write on the
+     * device (the app sees it at once) and sends it later, and the wait would never end.
+     */
+    private suspend fun Task<Void>.awaitOrQueue() {
+        withTimeoutOrNull(WRITE_WAIT_MS) { await() }
+    }
+
     suspend fun savePlaylist(
         userId: String,
         profile: PlaylistProfile,
@@ -266,22 +280,6 @@ class CloudSyncRepository(
             val collection = userDoc(uid).collection("playlists")
             val docRef = collection.document(docId)
 
-            // Deactivate previously active playlists when adding/activating a new one
-            if (profile.active) {
-                existingPlaylists
-                    .filter { it.id != docId && it.active }
-                    .forEach { other ->
-                        runCatching {
-                            collection.document(other.id).update(
-                                mapOf(
-                                    "active" to false,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            ).await()
-                        }
-                    }
-            }
-
             if (profile.id.isNotBlank()) {
                 val updateMap = mutableMapOf<String, Any>(
                     "name" to trimmedName,
@@ -293,9 +291,33 @@ class CloudSyncRepository(
                     "active" to profile.active,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                docRef.update(updateMap).await()
+                docRef.update(updateMap).awaitOrQueue()
             } else {
-                docRef.set(profile.toCreateMap(uid)).await()
+                docRef.set(profile.toCreateMap(uid)).awaitOrQueue()
+            }
+
+            // Only now, with the new one written, switch off the one that was active: if the write
+            // fails, the provider that works stays active.
+            if (profile.active) {
+                existingPlaylists
+                    .filter { it.id != docId && it.active }
+                    .map { other ->
+                        collection.document(other.id).update(
+                            mapOf(
+                                "active" to false,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    .forEach { update ->
+                        try {
+                            update.awaitOrQueue()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Best effort: the new one is newer, so it is the one the app picks.
+                        }
+                    }
             }
             Result.success(docId)
         } catch (e: CancellationException) {

@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.football.FootballDirectory
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -400,8 +401,16 @@ class PreferencesRepository(private val context: Context) {
         context.luminaDataStore.edit { it[keyAutoPlayLastChannel] = enabled }
     }
 
-    suspend fun setLastWatchedChannelId(streamId: String) {
-        context.luminaDataStore.edit { it[keyLastWatchedChannelId] = streamId }
+    /** The provider of [lastWatchedChannelId]; blank when it was saved by an older version. */
+    val lastWatchedPlaylistId: Flow<String> = context.luminaDataStore.data.map { prefs ->
+        prefs[stringPreferencesKey("last_watched_playlist_id")] ?: ""
+    }
+
+    suspend fun setLastWatchedChannel(playlistId: String, streamId: String) {
+        context.luminaDataStore.edit {
+            it[keyLastWatchedChannelId] = streamId
+            it[stringPreferencesKey("last_watched_playlist_id")] = playlistId
+        }
     }
 
     suspend fun setSubtitleSize(size: SubtitleSizePref) {
@@ -532,6 +541,51 @@ class PreferencesRepository(private val context: Context) {
                 start > nowMs - 2 * 24 * 3_600_000L
             }
             prefs[k] = (kept + keys).toSet()
+        }
+    }
+
+    /**
+     * Channels hidden in a provider's lists. On this device only: the synced category fields have no
+     * room for it, and older app versions would show such entries as category names.
+     */
+    fun hiddenChannels(playlistId: String): Flow<List<HiddenChannel>> = context.luminaDataStore.data
+        .map { it[hiddenChannelsKey(playlistId)] ?: emptySet() }
+        .distinctUntilChanged()
+        .map { raw -> raw.mapNotNull(HiddenChannel::decode).sortedBy { it.name.lowercase() } }
+
+    private fun hiddenChannelsKey(playlistId: String) = stringSetPreferencesKey("hidden_channels_$playlistId")
+
+    suspend fun hideChannel(playlistId: String, channel: HiddenChannel) {
+        context.luminaDataStore.edit { prefs ->
+            val k = hiddenChannelsKey(playlistId)
+            val others = (prefs[k] ?: emptySet()).filterNot { HiddenChannel.decode(it)?.streamId == channel.streamId }
+            prefs[k] = (others + channel.encode()).toSet()
+        }
+    }
+
+    /** Shows [streamId] again, or every hidden channel of the provider when it is null. */
+    suspend fun unhideChannel(playlistId: String, streamId: String?) {
+        context.luminaDataStore.edit { prefs ->
+            val k = hiddenChannelsKey(playlistId)
+            val left = if (streamId == null) emptyList()
+            else (prefs[k] ?: emptySet()).filterNot { HiddenChannel.decode(it)?.streamId == streamId }
+            if (left.isEmpty()) prefs.remove(k) else prefs[k] = left.toSet()
+        }
+    }
+
+    /** League slug to the channels picked by hand for its matches, see [LeagueChannelMemory]. */
+    fun leagueChannels(playlistId: String): Flow<Map<String, List<String>>> = context.luminaDataStore.data
+        .map { it[leagueChannelsKey(playlistId)].orEmpty() }
+        .distinctUntilChanged()
+        .map(LeagueChannelMemory::decode)
+
+    private fun leagueChannelsKey(playlistId: String) = stringPreferencesKey("league_channels_$playlistId")
+
+    suspend fun rememberLeagueChannel(playlistId: String, league: String, streamId: String) {
+        context.luminaDataStore.edit { prefs ->
+            val k = leagueChannelsKey(playlistId)
+            val memory = LeagueChannelMemory.decode(prefs[k].orEmpty())
+            prefs[k] = LeagueChannelMemory.encode(LeagueChannelMemory.remember(memory, league, streamId))
         }
     }
 
