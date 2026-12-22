@@ -704,10 +704,7 @@ fun LuminaPlayerScreen(
         if (isReconnecting && reconnectAttempts >= 1) {
             delay((reconnectAttempts * 1500L).coerceAtMost(15_000L))
             if (isReconnecting) {
-                // Rejoin at the live edge, not where the stream broke off.
-                exoPlayer.seekToDefaultPosition()
-                exoPlayer.prepare()
-                exoPlayer.playWhenReady = true
+                exoPlayer.rejoinLive()
             }
         }
     }
@@ -720,7 +717,8 @@ fun LuminaPlayerScreen(
         readySinceMs = 0L
         attemptsSinceReady = 0
         // A zap or a source picked by hand: earlier failover attempts no longer apply.
-        if (request.itemKey != autoFailoverTarget) failoverTried.clear()
+        val isAutoFailover = request.itemKey == autoFailoverTarget
+        if (!isAutoFailover) failoverTried.clear()
         autoFailoverTarget = null
         isBuffering = true
         playbackEnded = false
@@ -732,7 +730,7 @@ fun LuminaPlayerScreen(
         if (isSeekable && request.startPositionMs > 5_000L) {
             exoPlayer.seekTo(request.startPositionMs)
         }
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = StreamErrorPolicy.playAfterLoad(isAutoFailover, exoPlayer.playWhenReady)
         if (!isLocked) {
             showControls = true
             interactionCounter++

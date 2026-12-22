@@ -532,9 +532,7 @@ private fun MultiViewPane(
                     retryJob?.cancel()
                     retryJob = scope.launch {
                         kotlinx.coroutines.delay((retries * 1_500L).coerceAtMost(15_000L))
-                        player.seekToDefaultPosition()
-                        player.prepare()
-                        player.playWhenReady = true
+                        player.rejoinLive()
                     }
                 } else {
                     isBuffering = false
