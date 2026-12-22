@@ -3221,6 +3221,22 @@ class LuminaViewModel(
         return relevant
     }
 
+    private val upcomingDays = com.example.data.football.UpcomingDaysCache()
+
+    /**
+     * Today's matches and those of the coming days, for "my teams" on an empty day. Highlightly is
+     * read from cache only. Nothing here reaches the shown day, goal alerts or reminders. Runs in
+     * the caller's scope, so closing the hub stops it.
+     */
+    suspend fun loadUpcomingFixtures(): List<FootballFixture> {
+        val leagues = prefsRepo.followedLeagues.first()
+        val ahead = upcomingDays.load(leagues) { offset ->
+            footballApiClient.fetchScoreboardDay(leagues, offset, QuotaUse.CACHE_ONLY).fixtures
+        }
+        // Today's are already held; fetching them again would restamp what goal alerts read.
+        return footballDays.today.value + ahead
+    }
+
     /** Selects the football hub's day tab and loads its matches. */
     fun refreshFootballFixtures(
         dayOffset: Int = footballDays.selectedDay.value,

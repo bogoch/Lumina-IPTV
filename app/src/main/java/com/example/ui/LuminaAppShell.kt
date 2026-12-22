@@ -1082,6 +1082,7 @@ fun LuminaAuthenticatedRoot(
                     onDismiss = { showFootballCenter = false },
                     fixtureBroadcasters = fixtureBroadcasters,
                     notice = footballCenterNotice,
+                    loadUpcoming = luminaViewModel::loadUpcomingFixtures,
                     pickedTab = footballTab,
                     onPickTab = { footballTab = it }
                 )

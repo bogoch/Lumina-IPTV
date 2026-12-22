@@ -90,6 +90,7 @@ import com.example.data.iptv.MatchReminderManager
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
 import com.example.data.football.MatchStreamResolution
+import com.example.data.football.UpcomingFollowed
 import com.example.data.football.RankedStreamCandidate
 import com.example.data.iptv.SportsHubData
 import com.example.data.local.CachedChannelEntity
@@ -141,7 +142,8 @@ fun FootballCenterDialog(
     notice: String? = null,
     /** The tab the user picked last time since the app started; null = the hub chooses. */
     pickedTab: Int? = null,
-    onPickTab: (Int) -> Unit = {}
+    onPickTab: (Int) -> Unit = {},
+    loadUpcoming: suspend () -> List<FootballFixture> = { emptyList() }
 ) {
     // 0 = All Fixtures, 1 = My Teams, 2 = Leagues & Teams Setup, 3 = Sports Channels
     var revealedScoreIds by remember { mutableStateOf(emptySet<String>()) }
@@ -159,10 +161,22 @@ fun FootballCenterDialog(
     val selectedTab = picked ?: openingTab
 
     val leagues = remember(fixtures) { fixtures.groupBy { it.leagueNameHe } }
-    val focusFixtureId = remember(leagues, myTeamFixtures, followedTeams, selectedTab) {
+    // "My teams" with nothing on the shown day: look ahead, only while that tab is open. Leaving
+    // the tab or closing the hub cancels the load.
+    var upcomingLoaded by remember { mutableStateOf<List<FootballFixture>?>(null) }
+    val lookAhead = selectedTab == FootballHubOpening.TAB_MY_TEAMS && followedTeams.isNotEmpty() &&
+        myTeamFixtures.isEmpty() && !(fixturesLoading && fixtures.isEmpty())
+    LaunchedEffect(lookAhead, followedLeagues) {
+        if (lookAhead) upcomingLoaded = loadUpcoming()
+    }
+    val upcoming = remember(upcomingLoaded, followedTeams) {
+        upcomingLoaded?.let { UpcomingFollowed.nextPerTeam(it, followedTeams, System.currentTimeMillis()) }
+    }
+    val myTeamRows = if (myTeamFixtures.isEmpty()) upcoming.orEmpty() else myTeamFixtures
+    val focusFixtureId = remember(leagues, myTeamRows, followedTeams, selectedTab) {
         when (selectedTab) {
             FootballHubOpening.TAB_FIXTURES -> FootballHubOpening.firstFocus(leagues.values.flatten(), followedTeams)
-            FootballHubOpening.TAB_MY_TEAMS -> FootballHubOpening.firstFocus(myTeamFixtures, followedTeams)
+            FootballHubOpening.TAB_MY_TEAMS -> FootballHubOpening.firstFocus(myTeamRows, followedTeams)
             else -> null
         }
     }
@@ -170,7 +184,8 @@ fun FootballCenterDialog(
     val initialFocus = rememberTvInitialFocus(selectedTab to focusFixtureId) {
         val id = focusFixtureId ?: return@rememberTvInitialFocus
         val row = if (selectedTab == FootballHubOpening.TAB_FIXTURES) FootballHubOpening.rowInLeagues(leagues.values, id)
-        else myTeamFixtures.indexOfFirst { it.eventId == id }
+        // Upcoming matches have a title row above them.
+        else myTeamRows.indexOfFirst { it.eventId == id } + if (myTeamFixtures.isEmpty()) 1 else 0
         // One row above it stays in view: its league title, or the match before.
         listState.scrollToItem((row - 1).coerceAtLeast(0))
     }
@@ -522,11 +537,36 @@ fun FootballCenterDialog(
                                     }
                                 }
                             } else if (myTeamFixtures.isEmpty()) {
-                                item {
-                                    FootballEmptyHint(
-                                        title = "לאף אחת מהקבוצות שלך אין משחק ביום זה",
-                                        subtitle = "בדוק את לשונית \"מחר\" או \"אתמול\", או צפה בכל משחקי המחזור בלשונית \"משחקים\"."
-                                    )
+                                if (upcoming != null && upcoming.isEmpty()) {
+                                    item {
+                                        FootballEmptyHint(
+                                            title = "אין משחק בששת הימים הקרובים",
+                                            subtitle = "אפשר לראות את כל המשחקים בלשונית \"משחקים\"."
+                                        )
+                                    }
+                                } else {
+                                    item(key = "next_title") {
+                                        Text(
+                                            text = if (upcoming == null) "מחפש את המשחקים הקרובים של הקבוצות שלך…"
+                                            else "אין להן משחק ביום זה. המשחקים הבאים:",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SlateMutedText,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    items(upcoming.orEmpty(), key = { "next_${it.eventId}" }) { fx ->
+                                        FixtureMatchCard(
+                                            modifier = fixtureFocus(fx.eventId),
+                                            fixture = fx,
+                                            followedTeams = followedTeams,
+                                            hideScore = false,
+                                            isReminded = MatchReminderManager.reminderKey("fix_${fx.eventId}", fx.kickoffMs) in scheduledReminderKeys,
+                                            day = UpcomingFollowed.dayLabel(fx.kickoffMs, System.currentTimeMillis()),
+                                            onRevealScore = {},
+                                            onWatch = { onWatchFixture(fx) },
+                                            onToggleReminder = { onToggleFixtureReminder(fx) }
+                                        )
+                                    }
                                 }
                             } else {
                                 items(myTeamFixtures, key = { "my_${it.eventId}" }) { fx ->
@@ -724,6 +764,8 @@ private fun FixtureMatchCard(
     hideScore: Boolean,
     isReminded: Boolean,
     broadcasterLabel: String? = null,
+    /** For a match that is not on the shown day. */
+    day: String? = null,
     onRevealScore: () -> Unit,
     onWatch: () -> Unit,
     onToggleReminder: () -> Unit,
@@ -754,7 +796,7 @@ private fun FixtureMatchCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        FixtureStatus(fixture, channel = if (isTv) null else broadcasterLabel, modifier = Modifier.width(if (isTv) 64.dp else 60.dp))
+        FixtureStatus(fixture, channel = if (isTv) null else broadcasterLabel, day = day, modifier = Modifier.width(if (isTv) 64.dp else 60.dp))
 
         Box(
             Modifier
@@ -862,7 +904,7 @@ private fun FixtureMatchCard(
 }
 
 @Composable
-private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, modifier: Modifier = Modifier) {
+private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, day: String? = null, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -894,6 +936,14 @@ private fun FixtureStatus(fixture: FootballFixture, channel: String? = null, mod
                 )
             }
             else -> {
+                if (day != null) {
+                    Text(
+                        text = day,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMutedText,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 Text(
                     text = if (fixture.kickoffMs > 0L) ltr(formatKickoff(fixture.kickoffMs)) else "בהמשך",
                     style = NumberStyle,
