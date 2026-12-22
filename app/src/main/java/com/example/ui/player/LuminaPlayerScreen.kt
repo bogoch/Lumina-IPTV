@@ -41,6 +41,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -112,6 +113,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -130,6 +132,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -162,8 +165,10 @@ import com.example.data.football.FootballFixture
 import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.FootballMatchDetails
 import com.example.data.iptv.XtreamClient
+import com.example.data.local.HoldOkHint
 import com.example.data.local.MeasuredQuality
 import com.example.data.local.StreamQualityMemory
+import com.example.data.local.AudioDelayMemory
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.BufferProfile
 import com.example.data.iptv.MemoryBudget
@@ -171,10 +176,12 @@ import com.example.data.local.CachedChannelEntity
 import com.example.data.local.CachedEpgEntity
 import com.example.data.local.PreferredLanguagePref
 import com.example.data.local.SubtitleStylePrefs
+import com.example.ui.components.DpadPressState
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.LocalAutoPipSetter
 import com.example.ui.components.LocalIsInPipMode
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.components.forChannel
 import com.example.ui.components.formatTimeHm
 import com.example.ui.components.formatTimeRangeHm
 import com.example.ui.components.luminaInteractive
@@ -194,6 +201,7 @@ import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
@@ -202,10 +210,11 @@ fun LuminaPlayerScreen(
     request: PlaybackRequest,
     contextChannels: List<CachedChannelEntity>,
     allLiveChannels: List<CachedChannelEntity>,
+    /** Hidden from the lists, but one of them can be playing (a reminder, "send to TV"). */
+    hiddenChannels: List<CachedChannelEntity> = emptyList(),
     favoriteKeys: Set<String>,
     aspectRatioMode: AspectRatioMode,
     isFavorite: Boolean,
-    nowNext: EpgNowNext,
     findNowNext: (String) -> EpgNowNext,
     onChangeAspectRatio: (AspectRatioMode) -> Unit,
     onToggleFavorite: () -> Unit,
@@ -276,6 +285,7 @@ fun LuminaPlayerScreen(
     val setAutoPip = LocalAutoPipSetter.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val isTrueLive = request.contentType == MediaContentType.LIVE && !request.isCatchup
+    val nowNext = rememberNowNext(request, findNowNext)
     // Read by the long-lived player listener: one holder, reset when the stream changes.
     val livePausedAt = remember { mutableLongStateOf(0L) }
     // Set right before a pause the viewer didn't ask for (cast, sleep timer, external player),
@@ -335,7 +345,7 @@ fun LuminaPlayerScreen(
     var readySinceMs by remember { mutableLongStateOf(0L) }
     // Sources already tried by automatic failover since playback was last healthy.
     val failoverTried = remember { mutableSetOf<String>() }
-    var failoverNotice by remember { mutableStateOf<String?>(null) }
+    var playerNotice by remember { mutableStateOf<String?>(null) }
     // Technical code of the last error, shown small under the plain Hebrew reason.
     var errorCodeText by remember { mutableStateOf("") }
     // Errors since the stream last became ready (any kind).
@@ -357,6 +367,8 @@ fun LuminaPlayerScreen(
     var gestureHud by remember { mutableStateOf<GestureHudState>(GestureHudState.None) }
     var gestureTick by remember { mutableLongStateOf(0L) }
     var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
+    // Set when the timer was chosen as "until the end of the programme".
+    var sleepProgrammeStopAtMs by remember { mutableStateOf<Long?>(null) }
     var nextEpisodeDismissed by remember(request.streamUrl) { mutableStateOf(false) }
     var nextEpisodeCountdown by remember(request.streamUrl) { mutableIntStateOf(10) }
 
@@ -504,6 +516,18 @@ fun LuminaPlayerScreen(
             }
             .build()
     }
+    val cast = remember(exoPlayer) { CastHandover(exoPlayer) }
+    // A stopped player has no length: while casting, the one it had counts.
+    fun currentDurationMs(): Long = if (cast.isActive) durationMs else exoPlayer.duration.coerceAtLeast(0L)
+
+    // Each live channel keeps its own audio sync offset. A film or a series starts at 0; the next
+    // episode of the same series keeps what was set.
+    val audioDelayKey = AudioDelayMemory.key(
+        request.playlistId, request.contentType, request.itemKey, request.isCatchup
+    )
+    LaunchedEffect(audioDelayKey ?: request.seriesId.ifBlank { request.itemKey }) {
+        audioDelayMs = audioDelayKey?.let { AudioDelayMemory.delayMs(context, it) } ?: 0
+    }
 
     // Apply real-time audio sync delay
     LaunchedEffect(audioDelayMs) {
@@ -560,10 +584,9 @@ fun LuminaPlayerScreen(
     }
 
     // TV Numeric Channel Keypad auto-tune timer (1.3s after last digit)
-    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels) {
+    val matchedDigitChannel = remember(channelDigitBuffer, allLiveChannels, hiddenChannels) {
         val num = channelDigitBuffer.toIntOrNull() ?: return@remember null
-        allLiveChannels.firstOrNull { it.number == num }
-            ?: allLiveChannels.getOrNull(num - 1)
+        channelForDigits(num, allLiveChannels, hiddenChannels)
     }
 
     LaunchedEffect(channelDigitBuffer) {
@@ -577,10 +600,10 @@ fun LuminaPlayerScreen(
         }
     }
 
-    // Auto-dismiss live goal alert banner after 8s
+    // Auto-dismiss live goal alert banner
     LaunchedEffect(activeGoalAlert?.timestampMs) {
         if (activeGoalAlert != null) {
-            delay(8000L)
+            delay(goalBannerDurationMs(isTv))
             onDismissGoalAlert()
         }
     }
@@ -623,7 +646,7 @@ fun LuminaPlayerScreen(
         if (backup != null) {
             failoverTried.add(backup.streamId)
             autoFailoverTarget = backup.streamId
-            failoverNotice = "המקור לא עובד. עברתי אל ${Bidi.isolate(backup.name)}"
+            playerNotice = "המקור לא עובד. עברתי אל ${Bidi.isolate(backup.name)}"
             isReconnecting = false
             isBuffering = true
             errorText = null
@@ -664,6 +687,13 @@ fun LuminaPlayerScreen(
             // from that moment through the provider's archive instead of jumping to live.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 playRequested = playWhenReady
+                if (playWhenReady && cast.isActive) {
+                    // Play here takes the stream back from the Chromecast.
+                    cast.isActive = false
+                    com.example.data.cast.Chromecast.stop()
+                    exoPlayer.resumeAfterCast(latestIsTrueLive, cast.positionMs)
+                    return
+                }
                 if (!latestCanTimeshift) return
                 val now = System.currentTimeMillis()
                 if (!playWhenReady) {
@@ -729,8 +759,8 @@ fun LuminaPlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            val pos = cast.currentPositionMs()
+            val dur = currentDurationMs()
             latestOnSaveProgress(latestRequest, pos, dur)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -789,6 +819,7 @@ fun LuminaPlayerScreen(
 
     // Load media whenever streamUrl or exoPlayer changes (including fast channel zapping & Next Episode!)
     LaunchedEffect(exoPlayer, request.streamUrl) {
+        cast.isActive = false
         errorText = null
         isReconnecting = false
         reconnectAttempts = 0
@@ -842,6 +873,14 @@ fun LuminaPlayerScreen(
         var tick = 0
         while (true) {
             delay(1000L)
+            if (cast.isActive) {
+                cast.sync(
+                    remotePositionMs = { com.example.data.cast.Chromecast.positionMs(request.streamUrl) },
+                    remoteSeek = { com.example.data.cast.Chromecast.seekTo(request.streamUrl, it) }
+                )
+                currentPosMs = cast.positionMs
+                continue
+            }
             currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             tick++
@@ -855,15 +894,20 @@ fun LuminaPlayerScreen(
     LaunchedEffect(sleepTimerRemainingSec != null) {
         while (sleepTimerRemainingSec != null) {
             delay(1000L)
-            val rem = sleepTimerRemainingSec ?: break
+            val counted = sleepTimerRemainingSec ?: break
+            // "Until the end of the programme" follows the clock, so it can't drift from its time.
+            val rem = sleepProgrammeStopAtMs
+                ?.let { SleepAtProgrammeEnd.secondsUntil(it, System.currentTimeMillis()) }
+                ?: counted
             if (rem <= 1) {
                 sleepTimerRemainingSec = null
+                sleepProgrammeStopAtMs = null
                 skipLivePause[0] = exoPlayer.playWhenReady
                 exoPlayer.pause()
                 latestOnSaveProgress(
                     latestRequest,
-                    exoPlayer.currentPosition.coerceAtLeast(0L),
-                    exoPlayer.duration.coerceAtLeast(0L)
+                    cast.currentPositionMs(),
+                    currentDurationMs()
                 )
                 latestOnClose()
                 break
@@ -876,12 +920,12 @@ fun LuminaPlayerScreen(
     // Next-Episode countdown trigger & auto-advance
     // derivedStateOf: the position ticks every second, and reading it here directly would
     // recompose the whole player screen each second. Now only a change of the result does.
-    val showNextEpisodeCard by remember(request) {
+    val showNextEpisodeCard by remember(request, cast) {
         derivedStateOf {
             request.nextEpisode != null &&
                 !nextEpisodeDismissed &&
                 !isLocked &&
-                (playbackEnded || (durationMs > 60_000L && (durationMs - currentPosMs) in 1L..25_000L))
+                isNextEpisodeDue(cast.isActive, playbackEnded, currentPosMs, durationMs)
         }
     }
 
@@ -962,6 +1006,32 @@ fun LuminaPlayerScreen(
         if (!showControls) hudInteractive = false
     }
 
+    // TV: with nothing else on screen, OK switches to the match of the goal banner.
+    val isGoalBannerVisible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode
+    val isGoalBannerAlone = isTv && isGoalBannerVisible && !isHudVisible && !isDrawerOpen && !isLocked &&
+        errorText == null && !showNextEpisodeCard
+    var goalBannerTakesOk by remember { mutableStateOf(false) }
+    LaunchedEffect(isGoalBannerAlone, activeGoalAlert?.timestampMs) {
+        goalBannerTakesOk = false
+        if (isGoalBannerAlone) {
+            delay(GOAL_BANNER_OK_DELAY_MS)
+            goalBannerTakesOk = true
+        }
+    }
+
+    // TV: the first few times the controls are up, they say that holding OK goes back a channel.
+    var showHoldOkHint by remember { mutableStateOf(false) }
+    val canHintHoldOk = isTv && isTrueLive && isHudVisible && nowNext.next != null &&
+        previousChannel != null && previousChannel.streamId != request.itemKey
+    LaunchedEffect(canHintHoldOk) {
+        if (!canHintHoldOk) return@LaunchedEffect
+        showHoldOkHint = HoldOkHint.isNeeded(context)
+        if (showHoldOkHint) {
+            delay(HoldOkHint.READ_MS)
+            HoldOkHint.recordShown(context)
+        }
+    }
+
     LaunchedEffect(isTv, hudHoldsFocus, isDrawerOpen, isLocked, isInPipMode) {
         if (hudHoldsFocus && isTv) {
             withFrameNanos { }
@@ -982,6 +1052,26 @@ fun LuminaPlayerScreen(
         }
     }
 
+    fun stopForCast() {
+        if (isSeekable) onSaveProgress(request, cast.currentPositionMs(), currentDurationMs())
+        skipLivePause[0] = exoPlayer.playWhenReady
+        cast.start()
+        livePausedAt.longValue = 0L
+        isReconnecting = false
+        errorText = null
+        playerNotice = "משודר ב־Chromecast. ניגון יחזיר לטלפון"
+    }
+
+    // The device couldn't be reached: go on here.
+    LaunchedEffect(exoPlayer) {
+        com.example.data.cast.Chromecast.startFailures.drop(1).collect {
+            if (cast.isActive) {
+                exoPlayer.play()
+                playerNotice = "אין חיבור ל־Chromecast. ממשיך כאן"
+            }
+        }
+    }
+
     fun retryPlayback() {
         errorText = null
         reconnectAttempts = 0
@@ -993,9 +1083,9 @@ fun LuminaPlayerScreen(
 
     fun seekByRemote(forward: Boolean, repeatCount: Int) {
         val step = remoteSeekStepMs(repeatCount)
-        val maxPos = durationMs.coerceAtLeast(exoPlayer.currentPosition)
-        val target = (exoPlayer.currentPosition + if (forward) step else -step).coerceIn(0L, maxPos.coerceAtLeast(0L))
-        exoPlayer.seekTo(target)
+        val maxPos = durationMs.coerceAtLeast(cast.currentPositionMs())
+        val target = (cast.currentPositionMs() + if (forward) step else -step).coerceIn(0L, maxPos.coerceAtLeast(0L))
+        cast.seekTo(target)
         currentPosMs = target
         val stepSec = (step / 1000L).toInt() * if (forward) 1 else -1
         val previous = gestureHud as? GestureHudState.SeekDelta
@@ -1022,8 +1112,8 @@ fun LuminaPlayerScreen(
             showControls && isTv -> showControls = false
             else -> {
                 BackgroundAudioService.stop(context)
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                val pos = cast.currentPositionMs()
+                val dur = currentDurationMs()
                 onSaveProgress(request, pos, dur)
                 onClose()
             }
@@ -1031,6 +1121,34 @@ fun LuminaPlayerScreen(
     }
 
     BackHandler(onBack = ::handleBackAction)
+
+    val okPress = remember { DpadPressState() }
+    // The goal banner that was up when OK went down (null = the press is for the player).
+    val okPressGoal = remember { arrayOfNulls<LiveGoalAlert>(1) }
+
+    fun showControlsActive() {
+        hudFocusTarget = HudFocusTarget.PLAY_PAUSE
+        hudInteractive = true
+        showControls = true
+    }
+
+    fun recallPreviousChannel() {
+        if (previousChannel != null && previousChannel.streamId != request.itemKey) {
+            onSwitchPreviousChannel()
+        } else {
+            playerNotice = "אין עדיין ערוץ קודם לחזור אליו"
+        }
+    }
+
+    fun onOkShortPress() {
+        val goal = okPressGoal[0]
+        if (goal != null) {
+            onDismissGoalAlert()
+            onWatchGoal(goal)
+        } else {
+            showControlsActive()
+        }
+    }
 
     val resizeMode = when (aspectRatioMode) {
         AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -1045,6 +1163,12 @@ fun LuminaPlayerScreen(
             .focusRequester(rootFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyUp && keyEvent.key.isOkKey()) {
+                    val startedHere = okPress.isDown
+                    if (isLocked || isDrawerOpen) okPress.reset()
+                    else okPress.handle(keyEvent, ::onOkShortPress, ::recallPreviousChannel)
+                    return@onPreviewKeyEvent startedHere
+                }
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (isLocked) {
                     showUnlockButton = true
@@ -1073,26 +1197,45 @@ fun LuminaPlayerScreen(
                     }
                     return@onPreviewKeyEvent true
                 }
-                // A playback error is on screen and the controls are not: OK retries.
-                if (keyEvent.key.isOkKey() && errorText != null && !hudHoldsFocus && !isDrawerOpen) {
-                    retryPlayback()
-                    return@onPreviewKeyEvent true
-                }
-                // The "next episode" card is up and the controls are not: OK plays it now.
-                if (keyEvent.key.isOkKey() && showNextEpisodeCard && !hudHoldsFocus && !isDrawerOpen) {
-                    onPlayNextEpisode()
-                    return@onPreviewKeyEvent true
-                }
-                val action = resolvePlayerKey(
-                    keyEvent.key,
-                    PlayerKeyState(
-                        isTrueLive = isTrueLive,
-                        controlsVisible = hudHoldsFocus,
-                        drawerOpen = isDrawerOpen,
-                        hasPendingDigits = channelDigitBuffer.isNotEmpty(),
-                        isRtl = isRtl
-                    )
+                val keyState = PlayerKeyState(
+                    isTrueLive = isTrueLive,
+                    controlsVisible = hudHoldsFocus,
+                    drawerOpen = isDrawerOpen,
+                    hasPendingDigits = channelDigitBuffer.isNotEmpty(),
+                    isRtl = isRtl
                 )
+                if (keyEvent.key.isOkKey()) {
+                    val repeatCount = keyEvent.nativeKeyEvent.repeatCount
+                    if (repeatCount == 0) {
+                        okPress.reset()
+                        okPressGoal[0] = null
+                    }
+                    val goalBanner = goalBannerTakesOk && isGoalBannerAlone
+                    when (resolveOkKey(repeatCount, keyState, errorText != null, showNextEpisodeCard, goalBanner)) {
+                        // A playback error is on screen and the controls are not: OK retries.
+                        OkRoute.RETRY -> {
+                            retryPlayback()
+                            return@onPreviewKeyEvent true
+                        }
+                        // The "next episode" card is up and the controls are not: OK plays it now.
+                        OkRoute.PLAY_NEXT_EPISODE -> {
+                            onPlayNextEpisode()
+                            return@onPreviewKeyEvent true
+                        }
+                        OkRoute.WATCH_GOAL -> {
+                            okPressGoal[0] = activeGoalAlert
+                            okPress.handle(keyEvent, ::onOkShortPress, null)
+                            return@onPreviewKeyEvent true
+                        }
+                        OkRoute.PRESS_OR_HOLD, OkRoute.HELD -> {
+                            // Holding OK is "previous channel" only on live TV.
+                            okPress.handle(keyEvent, ::onOkShortPress, if (isTrueLive) ::recallPreviousChannel else null)
+                            return@onPreviewKeyEvent true
+                        }
+                        OkRoute.KEY_MAP -> Unit
+                    }
+                }
+                val action = resolvePlayerKey(keyEvent.key, keyState)
                 when (action) {
                     PlayerRemoteAction.PASS -> false
                     PlayerRemoteAction.ZAP_NEXT -> {
@@ -1108,9 +1251,7 @@ fun LuminaPlayerScreen(
                         true
                     }
                     PlayerRemoteAction.SHOW_CONTROLS -> {
-                        hudFocusTarget = HudFocusTarget.PLAY_PAUSE
-                        hudInteractive = true
-                        showControls = true
+                        showControlsActive()
                         true
                     }
                     PlayerRemoteAction.SEEK_BACK, PlayerRemoteAction.SEEK_FORWARD -> {
@@ -1160,9 +1301,9 @@ fun LuminaPlayerScreen(
                         if (isLocked || isTv || showChannelDrawer || !isSeekable) return@detectTapGestures
                         val isLeftSide = offset.x < (size.width / 2f)
                         val deltaMs = if (isLeftSide) -10_000L else 10_000L
-                        val maxPos = durationMs.coerceAtLeast(exoPlayer.currentPosition)
-                        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, maxPos)
-                        exoPlayer.seekTo(target)
+                        val maxPos = durationMs.coerceAtLeast(cast.currentPositionMs())
+                        val target = (cast.currentPositionMs() + deltaMs).coerceIn(0L, maxPos)
+                        cast.seekTo(target)
                         currentPosMs = target
                         gestureHud = GestureHudState.SeekDelta(if (isLeftSide) -10 else 10)
                         gestureTick++
@@ -1336,67 +1477,60 @@ fun LuminaPlayerScreen(
 
         // Zapping: the channel being zapped to shows at once; it starts when the presses stop.
         if (zapPreview != null && !isInPipMode) {
-            Surface(
-                color = ObsidianSurface.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.7f)),
+            // One lookup in this channel's own programmes; nothing is fetched per press.
+            val zapNowNext by remember(zapPreview, findNowNext) {
+                derivedStateOf { findNowNext.forChannel(zapPreview) }
+            }
+            ZapBanner(
+                channel = zapPreview,
+                nowNext = zapNowNext,
                 modifier = Modifier
                     .align(Alignment.TopStart)
+                    // Above the controls, which can still be on from the channel before.
+                    .zIndex(1f)
                     .safeDrawingPadding()
                     .padding(24.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (zapPreview.number > 0) {
-                        Text(
-                            text = zapPreview.number.toString(),
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = CinemaGold
-                        )
-                    }
-                    Text(
-                        text = zapPreview.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = PlatinumText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            )
         }
 
-        // Automatic switch to a backup source: say so for a few seconds.
-        LaunchedEffect(failoverNotice) {
-            if (failoverNotice != null) {
+        // Short messages (automatic switch to a backup source, no previous channel): a few seconds.
+        LaunchedEffect(playerNotice) {
+            if (playerNotice != null) {
                 delay(5_000L)
-                failoverNotice = null
+                playerNotice = null
             }
         }
-        AnimatedVisibility(
-            visible = failoverNotice != null && !isInPipMode,
-            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
-            exit = fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .safeDrawingPadding()
-                .padding(top = 24.dp)
-        ) {
-            Surface(
-                color = ObsidianSurface.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(50),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaGold.copy(alpha = 0.65f))
-            ) {
-                Text(
-                    text = failoverNotice.orEmpty(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = PlatinumText,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                )
+        PlayerNotice(
+            text = playerNotice,
+            visible = playerNotice != null && !isInPipMode,
+            borderColor = CinemaGold.copy(alpha = 0.65f)
+        )
+
+        // A new programme started on this channel: a quiet line for 4 seconds, only over a clean picture.
+        val isPictureClean = !showControls && !isDrawerOpen && !showCastPicker && !isAudioOnlyMode && !isInPipMode &&
+            zapPreview == null && errorText == null && !isReconnecting && playerNotice == null &&
+            (activeGoalAlert == null || antiSpoilerMode)
+        val programmeStarts = remember { ProgrammeStartTracker() }
+        var startedProgramme by remember(request.itemKey) { mutableStateOf<String?>(null) }
+        LaunchedEffect(request.itemKey, nowNext.current) {
+            val started = programmeStarts.onGuide(
+                "${request.playlistId}|${request.itemKey}",
+                nowNext.current.takeIf { isTrueLive },
+                System.currentTimeMillis()
+            ) ?: return@LaunchedEffect
+            if (isPictureClean) startedProgramme = started
+        }
+        LaunchedEffect(startedProgramme) {
+            if (startedProgramme != null) {
+                delay(4_000L)
+                startedProgramme = null
             }
         }
+        PlayerNotice(
+            text = startedProgramme?.let { "התחיל: ${Bidi.isolate(it)}" },
+            visible = startedProgramme != null && isPictureClean,
+            borderColor = ObsidianGlassBorder
+        )
 
         // Audio-Only Background Listening Overlay (Phone)
         if (isAudioOnlyMode && !isInPipMode) {
@@ -1592,7 +1726,7 @@ fun LuminaPlayerScreen(
 
         // Smart Live Goal Alert Banner (only for OTHER parallel matches; active match is auto-silenced!)
         AnimatedVisibility(
-            visible = activeGoalAlert != null && !isInPipMode && !antiSpoilerMode,
+            visible = isGoalBannerVisible,
             enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
             exit = fadeOut(tween(150)),
             modifier = Modifier
@@ -1676,12 +1810,30 @@ fun LuminaPlayerScreen(
                                         }
                                     )
                             ) {
-                                Text(
-                                    text = "עבור למשחק",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = PlatinumText,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "עבור למשחק",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PlatinumText
+                                    )
+                                    // TV: the remote's OK does this while nothing else is on screen.
+                                    if (isGoalBannerAlone) {
+                                        Text(
+                                            text = "OK",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ObsidianCanvas,
+                                            modifier = Modifier
+                                                .testTag("goal_banner_ok_hint")
+                                                .graphicsLayer { alpha = if (goalBannerTakesOk) 1f else 0.4f }
+                                                .background(PlatinumText, RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
                             Surface(
                                 color = ElectricSapphire.copy(alpha = 0.22f),
@@ -1871,7 +2023,9 @@ fun LuminaPlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.TopCenter),
+                        .align(Alignment.TopCenter)
+                        // The zap banner takes this place while zapping (keeps the buttons' focus).
+                        .graphicsLayer { alpha = if (zapPreview != null) 0f else 1f },
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -1883,8 +2037,8 @@ fun LuminaPlayerScreen(
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "חזרה",
                             onClick = {
-                                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                                val pos = cast.currentPositionMs()
+                                val dur = currentDurationMs()
                                 onSaveProgress(request, pos, dur)
                                 onClose()
                             },
@@ -2019,7 +2173,10 @@ fun LuminaPlayerScreen(
                 // CENTER PLAYBACK CONTROLS (Always LTR so Previous/Rewind is left and Next/Forward is right)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            // They stay while one of them does the zapping (touch, or focus on TV).
+                            .graphicsLayer { alpha = if (zapPreview != null && !hudHoldsFocus) 0f else 1f },
                         horizontalArrangement = Arrangement.spacedBy(24.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2041,7 +2198,7 @@ fun LuminaPlayerScreen(
                                 size = 56.dp,
                                 onClick = {
                                     interactionCounter++
-                                    exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                                    cast.seekTo((cast.currentPositionMs() - 10_000L).coerceAtLeast(0L))
                                 }
                             )
                         }
@@ -2099,9 +2256,9 @@ fun LuminaPlayerScreen(
                                 size = 56.dp,
                                 onClick = {
                                     interactionCounter++
-                                    val target = (exoPlayer.currentPosition + 10_000L)
-                                        .coerceAtMost(durationMs.coerceAtLeast(exoPlayer.currentPosition))
-                                    exoPlayer.seekTo(target)
+                                    val target = (cast.currentPositionMs() + 10_000L)
+                                        .coerceAtMost(durationMs.coerceAtLeast(cast.currentPositionMs()))
+                                    cast.seekTo(target)
                                 }
                             )
                         }
@@ -2112,7 +2269,9 @@ fun LuminaPlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.BottomCenter),
+                        .align(Alignment.BottomCenter)
+                        // Still about the channel being left: hidden while zapping.
+                        .graphicsLayer { alpha = if (zapPreview != null) 0f else 1f },
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (request.isCatchup && request.itemKey.startsWith("catchup_")) {
@@ -2327,16 +2486,28 @@ fun LuminaPlayerScreen(
                                     )
                                 }
                                 if (nextProg != null) {
-                                    Text(
-                                        text = "הבא בתור (${Bidi.ltr(formatTimeHm(nextProg.startTimeMs))}): ${Bidi.isolate(nextProg.title)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateMutedText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        Text(
+                                            text = "הבא בתור (${Bidi.ltr(formatTimeHm(nextProg.startTimeMs))}): ${Bidi.isolate(nextProg.title)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateMutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (canHintHoldOk && showHoldOkHint) {
+                                            Text(
+                                                text = "לחיצה ארוכה על אישור: לערוץ הקודם",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateMutedText,
+                                                maxLines = 1,
+                                                modifier = Modifier.testTag("player_hold_ok_hint")
+                                            )
+                                        }
+                                    }
                                 } else if (isTv) {
                                     Text(
-                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • אישור כאן ללוח שידורים מלא",
+                                        text = "שלט: למעלה ולמטה מחליפים ערוץ • שמאלה לרשימת הערוצים • לחיצה ארוכה על אישור לערוץ הקודם • אישור כאן ללוח שידורים מלא",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateMutedText
                                     )
@@ -2408,7 +2579,7 @@ fun LuminaPlayerScreen(
                                     interactionCounter++
                                     val target = (frac * durationMs).toLong()
                                     currentPosMs = target
-                                    exoPlayer.seekTo(target)
+                                    cast.seekTo(target)
                                 },
                                 colors = SliderDefaults.colors(
                                     thumbColor = MaterialTheme.colorScheme.primary,
@@ -2536,8 +2707,9 @@ fun LuminaPlayerScreen(
 
         // IN-PLAYER FULL 24H CHANNEL SCHEDULE OVERLAY (playback keeps running seamlessly!)
         if (showScheduleDialog && isTrueLive && !isInPipMode) {
-            val activeChannel = remember(allLiveChannels, request.itemKey) {
+            val activeChannel = remember(allLiveChannels, hiddenChannels, request.itemKey) {
                 allLiveChannels.firstOrNull { it.streamId == request.itemKey }
+                    ?: hiddenChannels.firstOrNull { it.streamId == request.itemKey }
             }
             if (activeChannel == null) {
                 // Nothing to show for this stream: don't leave an invisible menu holding the remote.
@@ -2570,9 +2742,9 @@ fun LuminaPlayerScreen(
                         subtitle = request.subtitle,
                         posterUrl = request.posterUrl,
                         isLive = isTrueLive,
-                        positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        positionMs = cast.currentPositionMs()
                     ),
-                    onCastStarted = { skipLivePause[0] = exoPlayer.playWhenReady; exoPlayer.pause() },
+                    onCastStarted = ::stopForCast,
                     onDismiss = { showCastPicker = false }
                 )
             }
@@ -2604,7 +2776,7 @@ fun LuminaPlayerScreen(
                 onToggleAudioOnlyMode = { isAudioOnlyMode = !isAudioOnlyMode },
                 onCycleAspectRatio = { onChangeAspectRatio(aspectRatioMode.next()) },
                 onStartOver = onStartOverCurrentProgram,
-                onSendToTv = { onSendToTv(exoPlayer.currentPosition.coerceAtLeast(0L)) },
+                onSendToTv = { onSendToTv(cast.currentPositionMs()) },
                 onCast = if (castAvailable) ({
                     if (com.example.data.cast.CastLinks.isCastable(request.streamUrl)) showCastPicker = true
                     else android.widget.Toast.makeText(
@@ -2657,7 +2829,16 @@ fun LuminaPlayerScreen(
             SleepTimerDialog(
                 remainingSeconds = sleepTimerRemainingSec,
                 onSelectMinutes = { mins ->
+                    sleepProgrammeStopAtMs = null
                     sleepTimerRemainingSec = mins?.let { it * 60 }
+                },
+                programmeStopAtMs = if (isTrueLive) {
+                    remember(nowNext.current) { SleepAtProgrammeEnd.stopAtMs(nowNext.current, System.currentTimeMillis()) }
+                } else null,
+                chosenStopAtMs = sleepProgrammeStopAtMs,
+                onSelectProgrammeEnd = { stopAt ->
+                    sleepProgrammeStopAtMs = stopAt
+                    sleepTimerRemainingSec = SleepAtProgrammeEnd.secondsUntil(stopAt, System.currentTimeMillis())
                 },
                 onDismiss = { showSleepTimerDialog = false }
             )
@@ -2667,7 +2848,10 @@ fun LuminaPlayerScreen(
         if (showAudioSyncDialog) {
             AudioSyncDialog(
                 audioDelayMs = audioDelayMs,
-                onChangeAudioDelayMs = { audioDelayMs = it },
+                onChangeAudioDelayMs = { delay ->
+                    audioDelayMs = delay
+                    audioDelayKey?.let { AudioDelayMemory.record(context, it, delay) }
+                },
                 onDismiss = { showAudioSyncDialog = false }
             )
         }
@@ -2677,6 +2861,37 @@ fun LuminaPlayerScreen(
             TracksSelectionDialog(
                 player = exoPlayer,
                 onDismiss = { showTracksDialog = false }
+            )
+        }
+    }
+}
+
+/** A short message at the top of the picture. Keeps its text while fading out. */
+@Composable
+private fun BoxScope.PlayerNotice(text: String?, visible: Boolean, borderColor: Color) {
+    var shownText by remember { mutableStateOf("") }
+    if (text != null) shownText = text
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+        exit = fadeOut(tween(150)),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .safeDrawingPadding()
+            .padding(top = 24.dp, start = 24.dp, end = 24.dp)
+    ) {
+        Surface(
+            color = ObsidianSurface.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(50),
+            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
+        ) {
+            Text(
+                text = shownText,
+                style = MaterialTheme.typography.labelLarge,
+                color = PlatinumText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
             )
         }
     }

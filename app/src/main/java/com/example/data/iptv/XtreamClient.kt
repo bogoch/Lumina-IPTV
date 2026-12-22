@@ -150,7 +150,7 @@ class XtreamClient(
     ): HttpUrl {
         val base = normalizeServerUrl(serverUrl)
         val parsed = "$base/player_api.php".toHttpUrlOrNull()
-            ?: throw IOException("כתובת שרת Xtream אינה תקינה.")
+            ?: throw ProviderRefusedException("כתובת שרת Xtream אינה תקינה.")
         val urlBuilder = parsed.newBuilder()
             .addQueryParameter("username", username.trim())
             .addQueryParameter("password", password.trim())
@@ -192,7 +192,7 @@ class XtreamClient(
             ?: throw IOException("פרטי התחברות שגויים או שרת Xtream לא תקין.")
         val authFlag = userInfo.optString("auth", "0")
         if (authFlag == "0" || authFlag.equals("false", ignoreCase = true)) {
-            throw IOException("שם המשתמש או הסיסמה שגויים.")
+            throw ProviderRefusedException("שם המשתמש או הסיסמה שגויים.")
         }
         val status = userInfo.optString("status", "Active")
         val expRaw = userInfo.optString("exp_date", "")

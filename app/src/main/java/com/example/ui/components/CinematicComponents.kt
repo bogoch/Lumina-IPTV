@@ -1375,7 +1375,8 @@ fun SimpleEmptyState(
     description: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    actionModifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
@@ -1403,7 +1404,8 @@ fun SimpleEmptyState(
         if (actionLabel != null && onAction != null) {
             OutlinedButton(
                 onClick = onAction,
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(14.dp),
+                modifier = actionModifier
             ) {
                 Text(actionLabel)
             }

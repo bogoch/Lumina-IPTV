@@ -33,6 +33,41 @@ class PlayerRemoteKeysTest {
     }
 
     @Test
+    fun okOnLive_waitsForReleaseSoAHoldCanGoToThePreviousChannel() {
+        assertEquals(OkRoute.PRESS_OR_HOLD, resolveOkKey(0, state(), hasError = false, nextEpisodeCard = false))
+        // Digits waiting for OK, films, a focused button and a drawer keep OK as it was.
+        assertEquals(OkRoute.KEY_MAP, resolveOkKey(0, state(digits = true), hasError = false, nextEpisodeCard = false))
+        assertEquals(OkRoute.KEY_MAP, resolveOkKey(0, state(live = false), hasError = false, nextEpisodeCard = false))
+        for (repeat in listOf(0, 1, 5)) {
+            assertEquals(OkRoute.KEY_MAP, resolveOkKey(repeat, state(controls = true), hasError = true, nextEpisodeCard = true))
+            assertEquals(OkRoute.KEY_MAP, resolveOkKey(repeat, state(drawer = true), hasError = true, nextEpisodeCard = true))
+        }
+    }
+
+    @Test
+    fun okWithAnErrorOrTheNextEpisodeCard_actsOnceOnPress() {
+        assertEquals(OkRoute.RETRY, resolveOkKey(0, state(), hasError = true, nextEpisodeCard = false))
+        assertEquals(OkRoute.RETRY, resolveOkKey(0, state(live = false), hasError = true, nextEpisodeCard = true))
+        assertEquals(OkRoute.PLAY_NEXT_EPISODE, resolveOkKey(0, state(live = false), hasError = false, nextEpisodeCard = true))
+        assertEquals(OkRoute.HELD, resolveOkKey(1, state(), hasError = true, nextEpisodeCard = false))
+        assertEquals(OkRoute.HELD, resolveOkKey(1, state(live = false), hasError = false, nextEpisodeCard = true))
+    }
+
+    @Test
+    fun okOnAGoalBanner_switchesToTheMatchUnlessSomethingElseOwnsOk() {
+        fun route(repeat: Int = 0, state: PlayerKeyState = state(), error: Boolean = false, card: Boolean = false) =
+            resolveOkKey(repeat, state, hasError = error, nextEpisodeCard = card, goalBanner = true)
+        assertEquals(OkRoute.WATCH_GOAL, route())
+        assertEquals(OkRoute.WATCH_GOAL, route(state = state(live = false)))
+        assertEquals(OkRoute.HELD, route(repeat = 1))
+        assertEquals(OkRoute.KEY_MAP, route(state = state(controls = true)))
+        assertEquals(OkRoute.KEY_MAP, route(state = state(drawer = true)))
+        assertEquals(OkRoute.KEY_MAP, route(state = state(digits = true)))
+        assertEquals(OkRoute.RETRY, route(error = true))
+        assertEquals(OkRoute.PLAY_NEXT_EPISODE, route(card = true))
+    }
+
+    @Test
     fun leftToRightLayout_drawerKeyFlips() {
         val s = state(rtl = false)
         assertEquals(PlayerRemoteAction.OPEN_CHANNEL_DRAWER, resolvePlayerKey(Key.DirectionRight, s))

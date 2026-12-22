@@ -55,10 +55,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -94,6 +98,7 @@ import com.example.data.local.CachedChannelEntity
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.luminaInteractive
+import com.example.ui.components.rememberTvInitialFocus
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianGlassBorder
@@ -261,9 +266,14 @@ fun MultiViewPlayerScreen(
         }
     }
 
+    // TV: the remote starts on the first pane. The screens behind stay composed, and focus left on
+    // them would stay there.
+    val initialFocus = rememberTvInitialFocus(Unit)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .then(initialFocus.container)
             .background(Color.Black)
             .safeDrawingPadding()
             .padding(8.dp),
@@ -352,6 +362,7 @@ fun MultiViewPlayerScreen(
         // Responsive 2-Pane Split View OR 4-Pane 2x2 Grid
         BoxWithConstraints(
             modifier = Modifier
+                .focusRequester(initialFocus.requester)
                 .weight(1f)
                 .fillMaxWidth()
         ) {
@@ -681,8 +692,21 @@ private fun MultiViewPane(
     }
 }
 
+internal fun filterChannelsForPicker(channels: List<CachedChannelEntity>, query: String): List<CachedChannelEntity> {
+    val q = query.trim()
+    if (q.isEmpty()) return channels
+    val expanded = com.example.data.iptv.IsraeliChannelDictionary.expandSearchTerms(q)
+    if (expanded.isEmpty()) {
+        val lower = q.lowercase()
+        return channels.filter { it.name.lowercase().contains(lower) || it.categoryName.lowercase().contains(lower) }
+    }
+    return channels.filter {
+        com.example.data.iptv.IsraeliChannelDictionary.matchesSearch(it.name, it.name, it.categoryName, expanded)
+    }
+}
+
 @Composable
-private fun MultiViewChannelPickerDialog(
+internal fun MultiViewChannelPickerDialog(
     title: String,
     channels: List<CachedChannelEntity>,
     currentStreamId: String,
@@ -690,20 +714,10 @@ private fun MultiViewChannelPickerDialog(
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val filtered = remember(channels, query) {
-        val q = query.trim()
-        if (q.isEmpty()) channels
-        else {
-            val expanded = com.example.data.iptv.IsraeliChannelDictionary.expandSearchTerms(q)
-            if (expanded.isEmpty()) {
-                val lower = q.lowercase()
-                channels.filter { it.name.lowercase().contains(lower) || it.categoryName.lowercase().contains(lower) }
-            } else {
-                channels.filter {
-                    com.example.data.iptv.IsraeliChannelDictionary.matchesSearch(it.name, it.name, it.categoryName, expanded)
-                }
-            }
-        }
+    // Off the main thread: thousands of channels on every typed letter. The list on screen stays
+    // until the next one is ready.
+    val filtered by produceState(channels, channels, query) {
+        value = withContext(Dispatchers.Default) { filterChannelsForPicker(channels, query) }
     }
 
     Dialog(
@@ -747,7 +761,7 @@ private fun MultiViewChannelPickerDialog(
                     focusedTextColor = PlatinumText,
                     unfocusedTextColor = PlatinumText
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("multiview_picker_search")
             )
 
             LazyColumn(

@@ -97,6 +97,7 @@ import com.example.data.local.SubtitleColorPref
 import com.example.data.local.SubtitleSizePref
 import com.example.data.local.SubtitleStylePrefs
 import com.example.ui.components.LocalIsTvMode
+import com.example.ui.providers.DeleteProviderDialog
 import com.example.ui.components.LuminaFilterPill
 import com.example.ui.components.SyncProgressBanner
 import com.example.ui.components.luminaInteractive
@@ -192,6 +193,8 @@ fun SettingsScreen(
     preferredSubtitleLang: PreferredLanguagePref = PreferredLanguagePref.AUTO,
     onChangePreferredAudioLang: (PreferredLanguagePref) -> Unit = {},
     onChangePreferredSubtitleLang: (PreferredLanguagePref) -> Unit = {},
+    hiddenChannelsCount: Int = 0,
+    onOpenHiddenChannels: () -> Unit = {},
     initialCategory: SettingsCategory = SettingsCategory.PROVIDERS
 ) {
     val isTv = LocalIsTvMode.current
@@ -203,6 +206,18 @@ fun SettingsScreen(
     val show: (SettingsCategory) -> Boolean = { settingsSectionVisible(it, isTv, selected) }
     val listState = rememberLazyListState()
     LaunchedEffect(selected) { listState.scrollToItem(0) }
+
+    var confirmDelete by remember { mutableStateOf<PlaylistProfile?>(null) }
+    confirmDelete?.let { pl ->
+        DeleteProviderDialog(
+            providerName = pl.name,
+            onConfirm = {
+                confirmDelete = null
+                onDeleteProvider(pl)
+            },
+            onDismiss = { confirmDelete = null }
+        )
+    }
 
     Row(modifier = Modifier.fillMaxSize()) {
         if (isTv) {
@@ -592,6 +607,18 @@ fun SettingsScreen(
                                 Text(
                                     text = "נהל קטגוריות ($pinnedCategoriesCount מוצמדות • $hiddenCategoriesCount מוסתרות)"
                                 )
+                            }
+                            OutlinedButton(
+                                onClick = onOpenHiddenChannels,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_hidden_channels_button")
+                            ) {
+                                Icon(Icons.Filled.VisibilityOff, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("ערוצים מוסתרים ($hiddenChannelsCount)")
                             }
                         }
                     }
@@ -1319,7 +1346,7 @@ fun SettingsScreen(
                             Icon(Icons.Filled.Edit, contentDescription = "ערוך ספק", tint = SlateMutedText)
                         }
                         IconButton(
-                            onClick = { onDeleteProvider(pl) },
+                            onClick = { confirmDelete = pl },
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = "מחק ספק", tint = LiveCrimson)

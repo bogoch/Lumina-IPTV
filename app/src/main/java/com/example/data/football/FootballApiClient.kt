@@ -361,7 +361,12 @@ class FootballApiClient(
      * One day's matches. [fixtures] is what the screens show. [fresh] is only what this call read
      * from a source just now (not from a cache), including postponed and cancelled matches.
      */
-    data class ScoreboardDay(val fixtures: List<FootballFixture>, val fresh: List<FootballFixture>)
+    data class ScoreboardDay(
+        val fixtures: List<FootballFixture>,
+        val fresh: List<FootballFixture>,
+        /** Some league could not be read, so a missing match proves nothing. */
+        val failed: Boolean = false
+    )
 
     /**
      * Today's matches, and in the first hours after midnight also the ones from yesterday that are
@@ -392,7 +397,8 @@ class FootballApiClient(
             )
             ScoreboardDay(
                 fixtures = (late.fixtures.stillPlaying() + day.fixtures).distinctBy { it.eventId }.sortedBy { !it.isLive },
-                fresh = (late.fresh.stillPlaying() + day.fresh).distinctBy { it.eventId }
+                fresh = (late.fresh.stillPlaying() + day.fresh).distinctBy { it.eventId },
+                failed = day.failed || late.failed
             )
         }
     }
@@ -413,11 +419,12 @@ class FootballApiClient(
         }.time
         val dateStr = synchronized(dateParamFormat) { dateParamFormat.format(targetDate) }
 
+        val failed = java.util.concurrent.atomic.AtomicBoolean()
         val all = coroutineScope {
             targetSlugs.map { slug ->
                 async {
-                    runCatching { fetchLeagueScoreboard(slug, dateStr, quota) }
-                        .getOrDefault(emptyList())
+                    runCatching { fetchLeagueScoreboard(slug, dateStr, quota) { failed.set(true) } }
+                        .getOrElse { failed.set(true); emptyList() }
                 }
             }.awaitAll()
                 .flatten()
@@ -437,11 +444,18 @@ class FootballApiClient(
             fixtures = all.filterNot {
                 it.calledOff && (it.eventId.startsWith(Highlightly.ID_PREFIX) || it.eventId.startsWith(TheSportsDb.ID_PREFIX))
             },
-            fresh = all.filter { (dataAsOfMs(it.eventId) ?: 0L) >= startedAtMs }
+            fresh = all.filter { (dataAsOfMs(it.eventId) ?: 0L) >= startedAtMs },
+            failed = failed.get()
         )
     }
 
-    private suspend fun fetchLeagueScoreboard(leagueSlug: String, dateStr: String, quota: QuotaUse): List<FootballFixture> {
+    /** [onFailed]: nothing came back, and a source answered with an error instead of "no matches". */
+    private suspend fun fetchLeagueScoreboard(
+        leagueSlug: String,
+        dateStr: String,
+        quota: QuotaUse,
+        onFailed: () -> Unit
+    ): List<FootballFixture> {
         if (leagueSlug in Highlightly.leagueIds && dateStr.length == 8) {
             val day = "${dateStr.substring(0, 4)}-${dateStr.substring(4, 6)}-${dateStr.substring(6, 8)}"
             val hl = runCatching {
@@ -454,33 +468,40 @@ class FootballApiClient(
             }
         }
         val espn = fetchEspnScoreboard(leagueSlug, dateStr)
-        if (espn.isNotEmpty()) {
+        if (!espn.isNullOrEmpty()) {
             stampDataTime(espn, System.currentTimeMillis())
             return espn
         }
         // ESPN stopped updating some leagues (the Israeli Premier League is stuck on 2024-25),
         // so those come from TheSportsDB's free API instead.
-        val tsdbLeagueId = TheSportsDb.leagueIds[leagueSlug] ?: return espn
-        val tsdb = runCatching { fetchTheSportsDbDay(leagueSlug, tsdbLeagueId, dateStr) }.getOrDefault(emptyList())
+        val tsdbLeagueId = TheSportsDb.leagueIds[leagueSlug]
+        if (tsdbLeagueId == null) {
+            if (espn == null) onFailed()
+            return emptyList()
+        }
+        val answer = runCatching { fetchTheSportsDbDay(leagueSlug, tsdbLeagueId, dateStr) }.getOrNull()
+        val tsdb = answer.orEmpty()
+        if (tsdb.isEmpty() && (espn == null || answer == null)) onFailed()
         stampDataTime(tsdb, System.currentTimeMillis())
         return tsdb
     }
 
-    private fun fetchTheSportsDbDay(leagueSlug: String, tsdbLeagueId: String, dateStr: String): List<FootballFixture> {
+    /** Null when the server answered with an error. */
+    private fun fetchTheSportsDbDay(leagueSlug: String, tsdbLeagueId: String, dateStr: String): List<FootballFixture>? {
         // dateStr is yyyyMMdd; TheSportsDB wants yyyy-MM-dd.
         if (dateStr.length != 8) return emptyList()
         val day = "${dateStr.substring(0, 4)}-${dateStr.substring(4, 6)}-${dateStr.substring(6, 8)}"
         val url = "https://www.thesportsdb.com/api/v1/json/${TheSportsDb.FREE_KEY}/eventsday.php?d=$day&s=Soccer&l=$tsdbLeagueId"
         val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
         okHttpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
+            if (!resp.isSuccessful) return null
             val body = resp.body?.stringLimited().orEmpty()
-            if (body.isBlank()) return emptyList()
+            if (body.isBlank()) return null
             return TheSportsDb.parseEventsDay(body, leagueSlug, FootballDirectory.leagueNameHe(leagueSlug), tsdbLeagueId, includeCalledOff = true)
         }
     }
 
-    private fun fetchEspnScoreboard(leagueSlug: String, dateStr: String): List<FootballFixture> {
+    private fun fetchEspnScoreboard(leagueSlug: String, dateStr: String): List<FootballFixture>? {
         val url = "https://site.api.espn.com/apis/site/v2/sports/soccer/$leagueSlug/scoreboard?dates=$dateStr"
         val req = Request.Builder()
             .url(url)
@@ -488,9 +509,9 @@ class FootballApiClient(
             .get()
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
+            if (!resp.isSuccessful) return null
             val body = resp.body?.stringLimited().orEmpty()
-            if (body.isBlank()) return emptyList()
+            if (body.isBlank()) return null
             val root = JSONObject(body)
             val events = root.optJSONArray("events") ?: return emptyList()
             val leagueHe = FootballDirectory.leagueNameHe(leagueSlug)
