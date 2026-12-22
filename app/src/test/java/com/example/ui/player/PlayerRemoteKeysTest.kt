@@ -68,6 +68,15 @@ class PlayerRemoteKeysTest {
     }
 
     @Test
+    fun okOnTheHalfTimeOffer_acceptsItUnlessAGoalBannerIsUp() {
+        fun route(goal: Boolean, repeat: Int = 0) =
+            resolveOkKey(repeat, state(), hasError = false, nextEpisodeCard = false, goalBanner = goal, halfTimeOffer = true)
+        assertEquals(OkRoute.ACCEPT_OFFER, route(goal = false))
+        assertEquals(OkRoute.HELD, route(goal = false, repeat = 1))
+        assertEquals(OkRoute.WATCH_GOAL, route(goal = true))
+    }
+
+    @Test
     fun leftToRightLayout_drawerKeyFlips() {
         val s = state(rtl = false)
         assertEquals(PlayerRemoteAction.OPEN_CHANNEL_DRAWER, resolvePlayerKey(Key.DirectionRight, s))

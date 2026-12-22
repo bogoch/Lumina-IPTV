@@ -63,6 +63,17 @@ object AudioDelayMemory {
         }
     }
 
+    /** Drops the offsets of a provider that was deleted. */
+    suspend fun forgetPlaylist(context: Context, playlistId: String) = withContext(io) {
+        val old = load(context)
+        val gone = old.keys.filter { it.startsWith("$playlistId|") }
+        if (gone.isEmpty()) return@withContext
+        entries = old - gone.toSet()
+        val editor = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        gone.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
     /** [entries] with the change made; past [MAX_ENTRIES] the ones set longest ago go. */
     internal fun updated(entries: Map<String, Entry>, key: String, delayMs: Int, nowMs: Long): Map<String, Entry> {
         if (delayMs <= 0) return entries - key

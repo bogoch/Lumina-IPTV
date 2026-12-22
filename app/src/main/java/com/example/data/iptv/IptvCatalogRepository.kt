@@ -118,6 +118,10 @@ class IptvCatalogRepository(
         dao.clearVodAndSeries(playlistId)
     }
 
+    /** For each of these channel ids, the cached providers that have it. */
+    suspend fun channelOwners(streamIds: List<String>): Map<String, Set<String>> =
+        dao.channelOwners(streamIds).groupBy({ it.streamId }, { it.playlistId }).mapValues { it.value.toSet() }
+
     suspend fun deleteLocalCache(playlistId: String) {
         dao.deleteAllForPlaylist(playlistId)
     }

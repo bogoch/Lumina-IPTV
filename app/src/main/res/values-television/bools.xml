@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TV launchers have no widgets: NextMatchWidget checks this when it runs and does nothing. -->
+<resources>
+    <bool name="next_match_widget_enabled">false</bool>
+</resources>

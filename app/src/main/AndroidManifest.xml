@@ -83,6 +83,23 @@
             </intent-filter>
         </receiver>
 
+        <!-- Phone home-screen widget. A TV launcher has no widgets; the class does nothing there.
+             (A @bool here would not help: it is read at install time without the TV configuration.) -->
+        <receiver
+            android:name=".widget.NextMatchWidget"
+            android:enabled="true"
+            android:exported="false"
+            android:label="@string/widget_next_match_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/next_match_widget" />
+        </receiver>
+
         <service
             android:name=".ui.player.BackgroundAudioService"
             android:exported="false"

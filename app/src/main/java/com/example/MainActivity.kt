@@ -111,6 +111,16 @@ class MainActivity : ComponentActivity() {
             intent?.action = Intent.ACTION_MAIN
             return
         }
+        // A tap on the home-screen widget.
+        if (com.example.widget.FootballLaunch.handle(
+                intent, MatchReminderReceiver.launchToken(this), MatchReminderReceiver.EXTRA_LAUNCH_TOKEN
+            )
+        ) {
+            // Signed out: just the sign-in screen, like the icon shortcuts.
+            if (Firebase.auth.currentUser == null) com.example.widget.FootballLaunch.consume()
+            intent?.action = Intent.ACTION_MAIN
+            return
+        }
         val reminder = MatchReminderReceiver.reminderFromLaunchIntent(
             intent,
             MatchReminderReceiver.launchToken(this)

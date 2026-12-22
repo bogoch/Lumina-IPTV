@@ -10,6 +10,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,6 +97,29 @@ class LiveRetryPauseTest {
         player.playWhenReady = true
         player.togglePlay(hasError = true)
         assertTrue(player.playWhenReady)
+    }
+
+    @Test
+    fun onlyTheAudiblePlayerOnAPhoneFollowsAudioFocus() {
+        assertTrue(handlesAudioFocus(isTv = false, isAudible = true))
+        assertFalse(handlesAudioFocus(isTv = false, isAudible = false))
+        assertFalse(handlesAudioFocus(isTv = true, isAudible = true))
+    }
+
+    @Test
+    fun aRetryWaitsWhileACallHoldsTheSound() = kotlinx.coroutines.test.runTest {
+        var reason = Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+        val silenced = object : androidx.media3.common.ForwardingPlayer(player) {
+            override fun getPlaybackSuppressionReason(): Int = reason
+        }
+        var waited = false
+        val job = launch { silenced.awaitNotSilenced(); waited = true }
+        advanceTimeBy(60_000L)
+        assertFalse(waited)
+        reason = Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        advanceTimeBy(1_000L)
+        assertTrue(waited)
+        job.join()
     }
 
     @Test

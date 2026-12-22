@@ -151,6 +151,8 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     bufferProfile: BufferProfile = BufferProfile.BALANCED,
     autoReconnect: Boolean = true,
+    matchRefreshRate: Boolean = false,
+    onToggleMatchRefreshRate: (Boolean) -> Unit = {},
     autoPlayLastChannel: Boolean = false,
     subtitleStyle: SubtitleStylePrefs = SubtitleStylePrefs(),
     epgTimeOffsetMinutes: Int = 0,
@@ -815,6 +817,42 @@ fun SettingsScreen(
                                 colors = luminaSwitchColors(),
                                 modifier = Modifier.testTag("toggle_auto_reconnect")
                             )
+                        }
+
+                        // TV: refresh rate matching toggle
+                        if (isTv) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .luminaInteractive(shape = RoundedCornerShape(14.dp), tvScale = 1f, onClick = { onToggleMatchRefreshRate(!matchRefreshRate) })
+                                    .background(ObsidianSurfaceElevated)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LiveTv,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "התאמת קצב הרענון של המסך לשידור",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = PlatinumText
+                                    )
+                                    Text(
+                                        text = "תנועה חלקה יותר בספורט ובסרטים. המסך מחשיך לשנייה כשהקצב מתחלף",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateMutedText
+                                    )
+                                }
+                                Switch(
+                                    checked = matchRefreshRate,
+                                    onCheckedChange = null, // the whole row toggles (one focus stop on TV, bigger tap target)
+                                    modifier = Modifier.testTag("toggle_match_refresh_rate")
+                                )
+                            }
                         }
 
                         // Auto-Play Last Channel toggle
