@@ -182,7 +182,8 @@ fun FootballCenterDialog(
     fun selectTab(tab: Int) {
         initialFocus.userMoved = true
         picked = tab
-        onPickTab(tab)
+        // Setup (2) is a visit, not the tab to open on next time.
+        if (tab != 2) onPickTab(tab)
     }
     fun selectDay(day: Int) {
         initialFocus.userMoved = true
