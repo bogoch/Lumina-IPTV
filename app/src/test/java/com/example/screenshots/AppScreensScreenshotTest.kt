@@ -765,6 +765,18 @@ class AppScreensScreenshotTest {
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun recap_phone() = capture("recap_phone") { RecapControls(false) }
 
+    /** Every control stays whole on the narrowest phones, with enlarged text too. */
+    @Test @Config(qualifiers = "w320dp-h640dp-port-xxhdpi", fontScale = 1.3f)
+    fun recap_phone_narrow() {
+        capture("recap_phone_narrow") { RecapControls(false) }
+        val root = composeRule.onNodeWithTag("recap_root").fetchSemanticsNode().boundsInRoot
+        val minPx = 40 * 3
+        for (tag in listOf("recap_previous", "recap_back", "recap_pause", "recap_forward", "recap_next", "recap_mark", "recap_not_seen", "recap_skip_all")) {
+            val b = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("$tag $b in $root", b.left >= root.left && b.right <= root.right && b.bottom <= root.bottom && b.width >= minPx && b.height >= minPx)
+        }
+    }
+
     @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
     fun recap_phone_land() = capture("recap_phone_land") { RecapControls(false) }
 

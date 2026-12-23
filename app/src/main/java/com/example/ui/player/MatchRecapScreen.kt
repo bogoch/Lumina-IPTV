@@ -23,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -43,8 +45,6 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -467,6 +468,7 @@ internal fun RecapOverlay(
     Box(
         Modifier
             .fillMaxSize()
+            .testTag("recap_root")
             .then(initialFocus.container)
             .onPreviewKeyEvent { event ->
                 // The timeline runs left to right, like in the main player, also in Hebrew.
@@ -563,35 +565,67 @@ internal fun RecapOverlay(
             if (!isLoading) {
                 Text(minuteLabel(clip.minute), style = MaterialTheme.typography.headlineMedium, color = PlatinumText)
             }
+            // Everything that moves through the match in one place, back on the left and on on the
+            // right like the remote's arrows. The words stay: a bare "next" icon was not found.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 12.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RecapIconButton(Icons.Filled.SkipPrevious, "הרגע הקודם", Modifier.testTag("recap_previous"), onClick = onPrevious)
-                    RecapIconButton(Icons.Filled.Replay10, "10 שניות אחורה", Modifier.testTag("recap_back")) { touched++; onSeek(-SEEK_STEP_MS) }
-                    RecapIconButton(
-                        if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (isPaused) "המשך" else "השהה",
-                        Modifier.focusRequester(initialFocus.requester).testTag("recap_pause"), isPrimary = true
-                    ) { touched++; onTogglePause() }
-                    RecapIconButton(Icons.Filled.Forward10, "10 שניות קדימה", Modifier.testTag("recap_forward")) { touched++; onSeek(SEEK_STEP_MS) }
-                    RecapIconButton(Icons.Filled.SkipNext, "הרגע הבא", Modifier.testTag("recap_next"), onClick = onNext)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val isWide = maxWidth >= 560.dp
+                    val seeking: @Composable () -> Unit = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RecapIconButton(Icons.Filled.Replay10, "10 שניות אחורה", Modifier.testTag("recap_back")) { touched++; onSeek(-SEEK_STEP_MS) }
+                            RecapIconButton(
+                                if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (isPaused) "המשך" else "השהה",
+                                Modifier.focusRequester(initialFocus.requester).testTag("recap_pause"), isLarge = true
+                            ) { touched++; onTogglePause() }
+                            RecapIconButton(Icons.Filled.Forward10, "10 שניות קדימה", Modifier.testTag("recap_forward")) { touched++; onSeek(SEEK_STEP_MS) }
+                        }
+                    }
+                    val previous: @Composable (Modifier) -> Unit = {
+                        RecapButton("הרגע הקודם", modifier = it.testTag("recap_previous"), onClick = onPrevious)
+                    }
+                    val next: @Composable (Modifier) -> Unit = {
+                        RecapButton("הרגע הבא", modifier = it.testTag("recap_next"), isPrimary = true, onClick = onNext)
+                    }
+                    if (isWide) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            previous(Modifier.width(170.dp))
+                            seeking()
+                            next(Modifier.width(170.dp))
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            seeking()
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                previous(Modifier.weight(1f))
+                                next(Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Optional: the clips are long enough without it. Again on a measured channel corrects it.
-                if (canMark) {
-                    RecapButton("זה קרה עכשיו", modifier = Modifier.testTag("recap_mark"), onClick = onMark)
-                }
-                RecapButton("לא ראיתי את זה", modifier = Modifier.testTag("recap_not_seen"), onClick = onNotSeen)
+                if (canMark) RecapButton("זה קרה עכשיו", modifier = Modifier.testTag("recap_mark"), isQuiet = true, onClick = onMark)
+                RecapButton("לא ראיתי את זה", modifier = Modifier.testTag("recap_not_seen"), isQuiet = true, onClick = onNotSeen)
                 if (recap.ending != RecapEnding.Card) {
                     RecapButton(
                         if (recap.ending == RecapEnding.Live) "דלג לשידור החי" else "דלג להמשך המשחק",
-                        modifier = Modifier.testTag("recap_skip_all"), onClick = onSkipAll
+                        modifier = Modifier.testTag("recap_skip_all"), isQuiet = true, onClick = onSkipAll
                     )
                 }
             }
@@ -638,35 +672,44 @@ private fun RecapIconButton(
     icon: ImageVector,
     description: String,
     modifier: Modifier = Modifier,
-    isPrimary: Boolean = false,
+    isLarge: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
         modifier
-            .size(if (isPrimary) 60.dp else 52.dp)
-            .luminaInteractive(shape = CircleShape, unfocusedBorderColor = if (isPrimary) Color.Transparent else ObsidianGlassBorder, onClick = onClick)
-            .background(if (isPrimary) ElectricSapphireBright else ObsidianSurfaceElevated.copy(alpha = 0.9f)),
+            .size(if (isLarge) 60.dp else 52.dp)
+            .luminaInteractive(shape = CircleShape, unfocusedBorderColor = ObsidianGlassBorder, onClick = onClick)
+            .background(ObsidianSurfaceElevated.copy(alpha = 0.9f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             icon, contentDescription = description,
-            tint = if (isPrimary) MaterialTheme.colorScheme.onPrimary else PlatinumText,
-            modifier = Modifier.size(if (isPrimary) 34.dp else 28.dp)
+            tint = PlatinumText,
+            modifier = Modifier.size(if (isLarge) 34.dp else 28.dp)
         )
     }
 }
 
 @Composable
-private fun RecapButton(label: String, modifier: Modifier = Modifier, isPrimary: Boolean = false, onClick: () -> Unit) {
+private fun RecapButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    isPrimary: Boolean = false,
+    /** Smaller, for what is needed once in a while. */
+    isQuiet: Boolean = false,
+    onClick: () -> Unit
+) {
     val shape = RoundedCornerShape(14.dp)
     Text(
         text = label,
-        style = MaterialTheme.typography.titleMedium,
+        style = if (isQuiet) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
         color = if (isPrimary) MaterialTheme.colorScheme.onPrimary else PlatinumText,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
         modifier = modifier
             .luminaInteractive(shape = shape, unfocusedBorderColor = if (isPrimary) Color.Transparent else ObsidianGlassBorder, onClick = onClick)
-            .background(if (isPrimary) ElectricSapphireBright else ObsidianSurfaceElevated.copy(alpha = 0.9f))
-            .padding(horizontal = 18.dp, vertical = 13.dp)
+            .background(if (isPrimary) ElectricSapphireBright else ObsidianSurfaceElevated.copy(alpha = if (isQuiet) 0.6f else 0.9f))
+            .padding(horizontal = if (isQuiet) 14.dp else 12.dp, vertical = if (isQuiet) 11.dp else 15.dp)
     )
 }
 
