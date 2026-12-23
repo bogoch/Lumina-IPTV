@@ -759,6 +759,43 @@ class AppScreensScreenshotTest {
         org.junit.Assert.assertEquals(1, pauses)
     }
 
+    /** The remote's arrows go where the buttons are: right is onward, left is back, also in Hebrew. */
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    @kotlin.OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    fun recap_arrows_tv() {
+        val pressed = mutableListOf<String>()
+        fun press(key: androidx.compose.ui.input.key.Key) {
+            composeRule.onNodeWithTag("recap_root").performKeyInput { pressKey(key) }
+            composeRule.mainClock.advanceTimeBy(200)
+        }
+        // Each arrow, then OK: the button that answers is the one the remote is on.
+        fun go(key: androidx.compose.ui.input.key.Key, to: String) {
+            press(key)
+            press(androidx.compose.ui.input.key.Key.DirectionCenter)
+            org.junit.Assert.assertEquals(to, pressed.last())
+        }
+        val right = androidx.compose.ui.input.key.Key.DirectionRight
+        val left = androidx.compose.ui.input.key.Key.DirectionLeft
+        val recap = recap(com.example.viewmodel.RecapEnding.Live)
+        capture("recap_arrows_tv", beforeCapture = {
+            press(androidx.compose.ui.input.key.Key.DirectionCenter)
+            org.junit.Assert.assertEquals(listOf("pause"), pressed)
+            go(right, "+10"); go(right, "next")
+            go(left, "+10"); go(left, "pause"); go(left, "-10"); go(left, "previous")
+            go(right, "-10"); go(right, "pause")
+            go(androidx.compose.ui.input.key.Key.DirectionDown, "notSeen")
+            go(right, "mark"); go(left, "notSeen"); go(left, "skip"); go(right, "notSeen")
+            go(androidx.compose.ui.input.key.Key.DirectionUp, "pause")
+        }) {
+            com.example.ui.player.RecapOverlay(
+                recap, recap.clips[2], false,
+                onNext = { pressed += "next" }, onPrevious = { pressed += "previous" },
+                onSeek = { pressed += if (it < 0) "-10" else "+10" }, onTogglePause = { pressed += "pause" },
+                onMark = { pressed += "mark" }, onNotSeen = { pressed += "notSeen" }, onSkipAll = { pressed += "skip" }
+            )
+        }
+    }
+
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun recap_loading_tv() = capture("recap_loading_tv") { RecapControls(true, isLoading = true) }
 
