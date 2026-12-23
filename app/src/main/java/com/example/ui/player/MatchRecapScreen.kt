@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,8 +100,10 @@ import com.example.viewmodel.RecapClipResult
 import com.example.viewmodel.RecapEnding
 import com.example.viewmodel.RecapPlayback
 import com.example.viewmodel.RecapReport
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val LOAD_TIMEOUT_MS = 25_000L
@@ -112,6 +115,8 @@ private const val RETRY_PAUSE_MS = 1_500L
 private const val MIN_SKIP_MS = 3_000L
 private const val CONTROLS_VISIBLE_MS = 5_000L
 private val okKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
+private val screenKeys = okKeys + setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+private const val NOTE_MS = 4_000L
 /** After the viewer marked the moment, its replays and joy are enough. */
 private const val AFTER_MARK_MS = 12_000L
 
@@ -126,7 +131,8 @@ fun MatchRecapScreen(
     clipUrl: (RecapClip) -> String,
     /** The moment of the clip is on screen now, at this position; false when that can't be right. */
     onMark: (RecapClip, Long) -> Boolean,
-    onFinish: (List<RecapClipResult>) -> Unit,
+    /** With true when the viewer skipped the rest. May add clips to [recap] instead of ending it. */
+    onFinish: (List<RecapClipResult>, Boolean) -> Unit,
     onSilenced: (Boolean) -> Unit = {},
     onClose: () -> Unit
 ) {
@@ -169,12 +175,31 @@ fun MatchRecapScreen(
     KeepScreenOnFullscreen()
     BackHandler(onBack = onClose)
 
+    var note by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var noteJob by remember { mutableStateOf<Job?>(null) }
+    fun showNote(text: String) {
+        noteJob?.cancel()
+        noteJob = scope.launch { note = text; delay(NOTE_MS); note = null }
+    }
+
     fun advance() {
         widened = false
         if (index + 1 < latestClips.size) index++ else isDone = true
     }
 
-    LaunchedEffect(index, attempt) {
+    var isPaused by remember { mutableStateOf(false) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { isPaused = !playWhenReady }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    // isDone too: "next" on the last clip must also stop a load that is still running.
+    LaunchedEffect(index, attempt, isDone) {
+        if (isDone) return@LaunchedEffect
         val clip = latestClips.getOrNull(index)?.let {
             if (widened) MatchRecap.widened(it, System.currentTimeMillis()) else it
         } ?: run { isDone = true; return@LaunchedEffect }
@@ -200,7 +225,15 @@ fun MatchRecapScreen(
         // Frees the provider's connection, for the live channel too.
         player.stop()
         player.clearMediaItems()
-        if (recap.ending != RecapEnding.Card) latestFinish(results.values.toList())
+        isLoading = true
+        if (recap.ending != RecapEnding.Card) latestFinish(results.values.toList(), false)
+    }
+    // Something happened in the live match while its earlier moments were shown.
+    LaunchedEffect(recap.clips.size) {
+        if (isDone && index + 1 < recap.clips.size) {
+            index++
+            isDone = false
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).testTag("match_recap")) {
@@ -234,19 +267,30 @@ fun MatchRecapScreen(
                 recap = recap,
                 clip = current,
                 isLoading = isLoading,
+                note = note,
                 onNext = ::advance,
                 onMark = {
                     val at = player.currentPosition
                     if (!isLoading && onMark(current, at)) {
                         results[index]?.let { results = results + (index to it.copy(marked = true)) }
                         endPositionMs = minOf(endPositionMs, at + AFTER_MARK_MS)
+                        showNote("סומן. הקטעים הבאים יתאימו לערוץ הזה.")
+                    } else if (!isLoading) {
+                        showNote("לא סומן: מוקדם מדי. לחץ כשרואים את השער.")
                     }
                 },
                 onNotSeen = {
                     widened = true
                     attempt++
                 },
-                onSkipAll = { onFinish(results.values.toList()) }
+                isPaused = isPaused && !isLoading,
+                onTogglePause = { player.togglePlay(hasError = false) },
+                onSkipAll = {
+                    // Frees the provider's connection before the next player asks for one.
+                    player.stop()
+                    player.clearMediaItems()
+                    onFinish(results.values.toList(), true)
+                }
             )
         }
     }
@@ -264,7 +308,8 @@ private suspend fun Player.loadClip(url: String, clip: RecapClip): Boolean {
         prepare()
         if (awaitReady()) {
             // An archive that can't be seeked starts at the whole minute: a longer build-up, no gap.
-            if (clip.skipMs < MIN_SKIP_MS || !isCurrentMediaItemSeekable) return true
+            // The same when jumping failed the first time (a provider that refuses part requests).
+            if (attempt > 0 || clip.skipMs < MIN_SKIP_MS || !isCurrentMediaItemSeekable) return true
             seekTo(clip.skipMs)
             if (awaitReady()) return true
         }
@@ -329,6 +374,9 @@ internal fun RecapOverlay(
     recap: RecapPlayback,
     clip: RecapClip,
     isLoading: Boolean,
+    isPaused: Boolean = false,
+    note: String? = null,
+    onTogglePause: () -> Unit = {},
     onNext: () -> Unit,
     onMark: () -> Unit,
     onNotSeen: () -> Unit,
@@ -337,13 +385,14 @@ internal fun RecapOverlay(
     val isTv = LocalIsTvMode.current
     val initialFocus = rememberTvInitialFocus(Unit)
     val edge = if (isTv) 40.dp else 16.dp
+    val canMark = clip.canMeasure
     // The controls leave the picture after a few seconds. They stay composed, so the remote's
     // focus stays where it was.
     var touched by remember { mutableIntStateOf(0) }
     var isShown by remember { mutableStateOf(true) }
-    LaunchedEffect(clip.eventAtMs, isLoading, touched) {
+    LaunchedEffect(clip.eventAtMs, isLoading, isPaused, touched) {
         isShown = true
-        if (!isLoading) {
+        if (!isLoading && !isPaused) {
             delay(CONTROLS_VISIBLE_MS)
             isShown = false
         }
@@ -359,7 +408,8 @@ internal fun RecapOverlay(
                 when {
                     event.key == Key.Back -> false
                     event.type == KeyEventType.KeyUp && swallowed == event.key -> { swallowed = null; true }
-                    event.type != KeyEventType.KeyDown -> false
+                    // Pause and volume keys go on to the system.
+                    event.type != KeyEventType.KeyDown || event.key !in screenKeys -> false
                     swallowed == event.key -> true
                     isShown -> { touched++; false }
                     else -> {
@@ -367,7 +417,9 @@ internal fun RecapOverlay(
                         isShown = true
                         touched++
                         // One press at the right moment, without looking for the button.
-                        if (!recap.measured && event.key in okKeys) onMark()
+                        if (event.key in okKeys) {
+                            if (isPaused) onTogglePause() else if (canMark && !recap.measured) onMark()
+                        }
                         true
                     }
                 }
@@ -386,7 +438,7 @@ internal fun RecapOverlay(
         }
         if (!isShown) {
             Text(
-                if (isTv && !recap.measured) "${minuteLabel(clip.minute)}, רואים את השער? לחץ OK" else minuteLabel(clip.minute),
+                if (note != null) note else if (isTv && canMark && !recap.measured) "${minuteLabel(clip.minute)}, רואים את השער? לחץ OK" else minuteLabel(clip.minute),
                 style = MaterialTheme.typography.titleMedium,
                 color = PlatinumText,
                 modifier = Modifier
@@ -445,7 +497,8 @@ internal fun RecapOverlay(
                     "הרגע הבא", isPrimary = true,
                     modifier = Modifier.focusRequester(initialFocus.requester).testTag("recap_next"), onClick = onNext
                 )
-                RecapButton("זה קרה עכשיו", modifier = Modifier.testTag("recap_mark"), onClick = onMark)
+                RecapButton(if (isPaused) "המשך" else "השהה", modifier = Modifier.testTag("recap_pause"), onClick = onTogglePause)
+                if (canMark) RecapButton("זה קרה עכשיו", modifier = Modifier.testTag("recap_mark"), onClick = onMark)
                 RecapButton("לא ראיתי את זה", modifier = Modifier.testTag("recap_not_seen"), onClick = onNotSeen)
                 if (recap.ending != RecapEnding.Card) {
                     RecapButton(
@@ -454,9 +507,9 @@ internal fun RecapOverlay(
                     )
                 }
             }
-            if (!recap.measured) {
+            if (note != null || (canMark && !recap.measured)) {
                 Text(
-                    "כשרואים את השער, לחיצה על \"זה קרה עכשיו\" מכוונת את הקטעים הבאים בערוץ הזה.",
+                    note ?: "כשרואים את השער, לחיצה על \"זה קרה עכשיו\" מכוונת את הקטעים הבאים בערוץ הזה.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMutedText
                 )
@@ -469,7 +522,7 @@ internal fun RecapOverlay(
 /** From kickoff (right) to now (left): only the moments already shown. */
 @Composable
 private fun RecapTimeline(recap: RecapPlayback, clip: RecapClip) {
-    val span = (recap.untilMs - recap.kickoffAtMs).coerceAtLeast(1L).toFloat()
+    val span = (recap.timelineEndMs - recap.kickoffAtMs).coerceAtLeast(1L).toFloat()
     fun at(ms: Long) = ((ms - recap.kickoffAtMs) / span).coerceIn(0f, 1f)
     val shown = recap.clips.map { it.eventAtMs }.filter { it < clip.eventAtMs }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

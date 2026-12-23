@@ -711,7 +711,7 @@ class AppScreensScreenshotTest {
         }
         val until = kickoff + 84 * 60_000L
         return com.example.viewmodel.RecapPlayback(
-            fixture = SampleFootball.main, channel = channels[1], playlistId = "p1", serverTimeZone = null, moments = moments,
+            id = 1L, timelineEndMs = until, fixture = SampleFootball.main, channel = channels[1], playlistId = "p1", serverTimeZone = null, moments = moments,
             untilMs = until, kickoffAtMs = kickoff,
             clips = com.example.data.football.MatchRecap.clips(moments, until, until, null), ending = ending, measured = measured
         )
@@ -721,7 +721,7 @@ class AppScreensScreenshotTest {
         val recap = recap(com.example.viewmodel.RecapEnding.Live)
         CompositionLocalProvider(LocalIsTvMode provides isTv) {
             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF1D5A33))) {
-                com.example.ui.player.RecapOverlay(recap, recap.clips[2], isLoading, {}, {}, {}, {})
+                com.example.ui.player.RecapOverlay(recap, recap.clips[2], isLoading, onNext = {}, onMark = {}, onNotSeen = {}, onSkipAll = {})
             }
         }
     }
@@ -740,7 +740,7 @@ class AppScreensScreenshotTest {
             composeRule.mainClock.advanceTimeBy(6000)
         }) {
             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF1D5A33))) {
-                com.example.ui.player.RecapOverlay(recap, recap.clips[2], false, { nexts++ }, { marks++ }, {}, {})
+                com.example.ui.player.RecapOverlay(recap, recap.clips[2], false, onNext = { nexts++ }, onMark = { marks++ }, onNotSeen = {}, onSkipAll = {})
             }
         }
         fun pressOk() {
@@ -777,7 +777,7 @@ class AppScreensScreenshotTest {
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun recap_screen_tv() = capture("recap_screen_tv") {
         com.example.ui.player.MatchRecapScreen(
-            recap(com.example.viewmodel.RecapEnding.Card), clipUrl = { "" }, onMark = { _, _ -> true }, onFinish = {}, onClose = {}
+            recap(com.example.viewmodel.RecapEnding.Card), clipUrl = { "" }, onMark = { _, _ -> true }, onFinish = { _, _ -> }, onClose = {}
         )
     }
 

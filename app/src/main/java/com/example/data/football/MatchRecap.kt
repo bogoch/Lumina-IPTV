@@ -22,8 +22,13 @@ data class RecapClip(
     val eventAtMs: Long,
     val archiveStartMs: Long,
     val startMs: Long,
-    val endMs: Long
+    val endMs: Long,
+    /** The last moment in the clip; later than [eventAtMs] when several were joined. */
+    val lastEventAtMs: Long = eventAtMs
 ) {
+    /** One moment only: a press on it tells the channel's delay. With two, which one was meant is unknown. */
+    val canMeasure: Boolean get() = lastEventAtMs - eventAtMs <= 5_000L
+
     /** Where the viewing starts inside the loaded stream, when the stream can be seeked. */
     val skipMs: Long get() = startMs - archiveStartMs
     val endPositionMs: Long get() = endMs - archiveStartMs
@@ -57,7 +62,8 @@ object MatchRecap {
     /** From seeing the goal to pressing the button. */
     private const val REACTION_MS = 1_500L
 
-    private val DELAY_RANGE_MS = -30_000L..240_000L
+    /** A broadcast can't run ahead of the pitch; a little below zero is the source's clock. */
+    private val DELAY_RANGE_MS = -5_000L..240_000L
 
     fun parse(root: JSONObject, kickoffMs: Long): RecapSource {
         val events = root.optJSONArray("keyEvents") ?: return RecapSource()
@@ -103,6 +109,12 @@ object MatchRecap {
     fun realTimeOfMinute(source: RecapSource, minute: Int): Long =
         if (source.secondHalfAtMs <= 0L) 0L else source.secondHalfAtMs + (minute - 45) * MINUTE
 
+    /** About when a finished match ended, for the length of its timeline. */
+    fun endOfMatch(source: RecapSource): Long = maxOf(
+        if (source.secondHalfAtMs > 0L) source.secondHalfAtMs + 50 * MINUTE else source.kickoffAtMs + 112 * MINUTE,
+        source.moments.lastOrNull()?.atMs ?: 0L
+    )
+
     /**
      * The clips of [moments] up to [untilMs] (now, or the minute a trial run pretends it is).
      * [delayMs]: the channel's measured broadcast delay, null when it was never measured.
@@ -123,16 +135,17 @@ object MatchRecap {
 
     /** The same moment with a lot of room around it, for when it was not in the clip. */
     fun widened(clip: RecapClip, nowMs: Long): RecapClip {
-        val wide = clip(RecapMoment(clip.minute, clip.eventAtMs), clip.eventAtMs, 0L, WIDE_LEAD_MS, WIDE_TAIL_MS)
+        val wide = clip(RecapMoment(clip.minute, clip.eventAtMs), clip.lastEventAtMs, 0L, WIDE_LEAD_MS, WIDE_TAIL_MS)
         return wide.copy(endMs = minOf(wide.endMs, nowMs - ARCHIVE_LAG_MS).coerceAtLeast(clip.endMs))
     }
 
     private fun clip(m: RecapMoment, lastAtMs: Long, delayMs: Long, leadMs: Long, tailMs: Long): RecapClip {
         val start = m.atMs + delayMs - leadMs
-        return RecapClip(m.minute, m.atMs, Math.floorDiv(start, MINUTE) * MINUTE, start, lastAtMs + delayMs + tailMs)
+        return RecapClip(m.minute, m.atMs, Math.floorDiv(start, MINUTE) * MINUTE, start, lastAtMs + delayMs + tailMs, lastAtMs)
     }
 
     /** The channel's delay when the viewer sees the moment at [positionMs] of [clip]; null when it can't be right. */
     fun measuredDelay(clip: RecapClip, positionMs: Long): Long? =
-        (clip.archiveStartMs + positionMs - REACTION_MS - clip.eventAtMs).takeIf { it in DELAY_RANGE_MS }
+        (clip.archiveStartMs + positionMs - REACTION_MS - clip.eventAtMs)
+            .takeIf { clip.canMeasure && it in DELAY_RANGE_MS }
 }

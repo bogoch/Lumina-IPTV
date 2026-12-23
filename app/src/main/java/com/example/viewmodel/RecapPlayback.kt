@@ -17,6 +17,8 @@ sealed interface RecapEnding {
 }
 
 data class RecapPlayback(
+    /** One per started recap; marking a moment keeps it. */
+    val id: Long,
     val fixture: FootballFixture,
     val channel: CachedChannelEntity,
     val playlistId: String,
@@ -25,6 +27,8 @@ data class RecapPlayback(
     /** Moments after this are left out: now, or the minute a trial pretends it is. */
     val untilMs: Long,
     val kickoffAtMs: Long,
+    /** The left end of the timeline. */
+    val timelineEndMs: Long,
     val clips: List<RecapClip>,
     val ending: RecapEnding,
     /** The channel's broadcast delay is known, so the clips are cut close. */

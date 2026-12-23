@@ -1024,14 +1024,14 @@ fun LuminaAuthenticatedRoot(
 
             // 4b. "מה פספסתי?": a match's big moments from the archive
             matchRecap?.let { recap ->
-                MatchRecapScreen(
+                androidx.compose.runtime.key(recap.id) { MatchRecapScreen(
                     recap = recap,
                     clipUrl = { luminaViewModel.recapClipUrl(recap, it) },
                     onMark = luminaViewModel::markRecapMoment,
                     onFinish = luminaViewModel::finishMatchRecap,
                     onSilenced = { isPlayerSilenced = it },
                     onClose = luminaViewModel::closeMatchRecap
-                )
+                ) }
             }
 
             // In-app update prompt (waits while a player is open)

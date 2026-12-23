@@ -261,6 +261,8 @@ class LuminaViewModel(
         private const val GOAL_POLL_INTERVAL_MS = 20_000L
         private const val HALF_TIME_OFFER_WINDOW_MS = 9L * 60_000L
         /** A goal replay still applies when the channel is picked from the list within this time. */
+        private const val RECAP_REFRESH_WAIT_MS = 6_000L
+        private const val TOO_RECENT_MOMENT_MESSAGE = "היה רגע גדול ממש עכשיו, והוא עוד לא בארכיון."
         private const val GOAL_REPLAY_PICK_WINDOW_MS = 2L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
         private const val CURRENT_EPG_PARSER_VERSION = 2
@@ -4112,6 +4114,7 @@ class LuminaViewModel(
         val pl = archivePlaylistFor(fixture) ?: return
         recapJob?.cancel()
         val before = _activePlayback.value
+        val beforeMulti = _multiViewChannels.value
         recapJob = safeScope.launch {
             val channel = findArchiveChannel(pl, fixture) ?: return@launch
             val details = runCatching { footballApiClient.fetchMatchDetails(fixture, QuotaUse.CACHE_ONLY) }
@@ -4128,7 +4131,9 @@ class LuminaViewModel(
             }
             val delayMs = prefsRepo.broadcastDelayMs(pl.id, channel.streamId)
             val untilMs = joinAtMs ?: nowMs
+            val clips = MatchRecap.clips(details.recap.moments, untilMs, nowMs, delayMs)
             val recap = RecapPlayback(
+                id = SystemClock.elapsedRealtimeNanos(),
                 fixture = fixture,
                 channel = channel,
                 playlistId = pl.id,
@@ -4136,7 +4141,8 @@ class LuminaViewModel(
                 moments = details.recap.moments,
                 untilMs = untilMs,
                 kickoffAtMs = details.recap.kickoffAtMs,
-                clips = MatchRecap.clips(details.recap.moments, untilMs, nowMs, delayMs),
+                timelineEndMs = if (joinAtMs == null && details.fixture.isFinished) MatchRecap.endOfMatch(details.recap) else untilMs,
+                clips = clips,
                 ending = when {
                     joinAtMs != null -> RecapEnding.JoinAt(joinAtMs)
                     details.fixture.isFinished -> RecapEnding.Card
@@ -4145,16 +4151,20 @@ class LuminaViewModel(
                 measured = delayMs != null
             )
             // Something else was started during the search.
-            if (_activePlayback.value !== before || activePlaylist.value?.id != pl.id) return@launch
+            if (_activePlayback.value !== before || _multiViewChannels.value != beforeMulti || activePlaylist.value?.id != pl.id) return@launch
+            // Left over from a "from kickoff" replay that this takes over from.
+            endTemporaryAntiSpoiler()
             if (recap.clips.isEmpty()) {
                 if (recap.ending != RecapEnding.Card) landAfterRecap(recap)
-                _statusBanner.value = "לא היו שערים, אדומים או פנדלים."
+                _statusBanner.value = if (recap.moments.any { it.atMs <= untilMs }) TOO_RECENT_MOMENT_MESSAGE
+                else "לא היו שערים, אדומים או פנדלים."
                 return@launch
             }
             cancelBreak()
             previousChannel.onSplitScreen(_activePlayback.value)
             _activePlayback.value = null
             _multiViewChannels.value = emptyList()
+            _matchBackupChannels.value = emptyList()
             _detailOverlay.value = DetailOverlayState.None
             _matchRecap.value = recap
         }
@@ -4192,21 +4202,53 @@ class LuminaViewModel(
         return true
     }
 
-    /** After the last clip, or when the viewer skips the rest. */
-    fun finishMatchRecap(results: List<RecapClipResult>) {
+    /**
+     * After the last clip, or when the viewer [skipped] the rest. A live match went on meanwhile:
+     * what happened since is added to the clips first, and the screen goes on with it.
+     */
+    fun finishMatchRecap(results: List<RecapClipResult>, skipped: Boolean) {
         val recap = _matchRecap.value ?: return
         if (recap.ending == RecapEnding.Card) return closeMatchRecap()
-        safeScope.launch {
+        recapJob?.cancel()
+        recapJob = safeScope.launch {
+            var missedNow = false
+            if (!skipped && recap.ending == RecapEnding.Live) {
+                val moments = withTimeoutOrNull(RECAP_REFRESH_WAIT_MS) {
+                    runCatching { footballApiClient.fetchMatchDetails(recap.fixture, QuotaUse.CACHE_ONLY).recap.moments }
+                        .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else emptyList() }
+                }.orEmpty()
+                val nowMs = System.currentTimeMillis()
+                val delayMs = prefsRepo.broadcastDelayMs(recap.playlistId, recap.channel.streamId)
+                val shownUntil = recap.clips.last().lastEventAtMs
+                val since = moments.filter { it.atMs > shownUntil }
+                val more = MatchRecap.clips(since, nowMs, nowMs, delayMs)
+                if (_matchRecap.value?.id != recap.id) return@launch
+                if (more.isNotEmpty()) {
+                    _matchRecap.value = recap.copy(moments = moments, untilMs = nowMs, timelineEndMs = nowMs, clips = recap.clips + more)
+                    return@launch
+                }
+                missedNow = since.isNotEmpty()
+            }
+            if (_matchRecap.value?.id != recap.id) return@launch
             landAfterRecap(recap)
-            if (results.isNotEmpty()) _statusBanner.value = RecapReport.summary(results)
+            if (missedNow) _statusBanner.value = TOO_RECENT_MOMENT_MESSAGE
+            else if (results.isNotEmpty()) _statusBanner.value = RecapReport.summary(results)
         }
     }
 
     fun closeMatchRecap() {
+        recapJob?.cancel()
         _matchRecap.value = null
     }
 
     private suspend fun landAfterRecap(recap: RecapPlayback) {
+        // The channel belongs to the provider the recap started with.
+        if (activePlaylist.value?.id != recap.playlistId) {
+            _matchRecap.value = null
+            _statusBanner.value = "הספק הוחלף, אז אי אפשר להמשיך למשחק."
+            return
+        }
+        _matchBackupChannels.value = emptyList()
         _activeMatchFixture.value = recap.fixture
         activeMatchAutoDetected = false
         activeMatchChannelIds = setOf(recap.channel.streamId)

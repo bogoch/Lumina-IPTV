@@ -82,6 +82,20 @@ class MatchRecapTest {
         assertNull(MatchRecap.measuredDelay(first, 20 * 60_000L))
     }
 
+    @Test fun aPressBeforeTheGoalOrOnTwoJoinedMomentsMeasuresNothing() {
+        val first = MatchRecap.clips(leeds.moments, later, later, null).first()
+        assertNull(MatchRecap.measuredDelay(first, first.eventAtMs - 8_000L - first.archiveStartMs))
+        val two = listOf(RecapMoment("78", kickoff), RecapMoment("79", kickoff + 40_000L))
+        val joined = MatchRecap.clips(two, later, later, null).single()
+        assertNull(MatchRecap.measuredDelay(joined, kickoff + 60_000L - joined.archiveStartMs))
+        assertTrue(joined.endMs >= kickoff + 80_000L)
+        assertTrue(MatchRecap.widened(joined, later).endMs >= kickoff + 200_000L)
+    }
+
+    @Test fun finishedMatchTimelineIsAboutTheMatchNotUntilToday() {
+        assertEquals(ms("2026-12-19T16:58:29Z"), MatchRecap.endOfMatch(leeds))
+    }
+
     @Test fun joiningAtMinute64ShowsOnlyWhatHappenedByThen() {
         val at64 = MatchRecap.realTimeOfMinute(leeds, 64)
         assertEquals(ms("2026-12-19T16:27:29Z"), at64)
