@@ -205,10 +205,12 @@ object MatchRecap {
      */
     fun shiftFromClock(guessed: RecapSource, half: Int, clock: MatchClock, atMs: Long): Long? {
         val halfBeginsAt = (half - 1) * 45
-        // Many broadcasts stop the clock at 45:00 and 90:00 and count the added time beside it.
-        if (clock.seconds == 0 && clock.minutes in setOf(45, 90)) return null
+        // The Israeli channels stop the clock at 45:00 and 90:00 and run a small one for the added time.
+        val isStopped = clock.seconds == 0 && clock.minutes in setOf(45, 90)
+        if (isStopped && (clock.addedSeconds == 0 || clock.minutes != halfBeginsAt + 45)) return null
+        val addedSeconds = if (isStopped) clock.addedSeconds else 0
         if (clock.minutes !in halfBeginsAt..(halfBeginsAt + 60)) return null
-        val began = atMs - ((clock.minutes - halfBeginsAt) * 60L + clock.seconds) * 1_000L
+        val began = atMs - ((clock.minutes - halfBeginsAt) * 60L + clock.seconds + addedSeconds) * 1_000L
         val reckoned = if (half == 1) guessed.kickoffAtMs else guessed.secondHalfAtMs
         return (began - reckoned).takeIf { it in SHIFT_RANGE_MS }
     }

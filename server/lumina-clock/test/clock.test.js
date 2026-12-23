@@ -42,7 +42,7 @@ async function call(bearer, { body = jpeg, email = "Owner@example.com", path = "
 }
 
 test("the owner gets the clock, and Claude gets the picture", async () => {
-  assert.deepEqual(await call(await token()), { status: 200, body: { visible: true, minutes: 67, seconds: 12 } });
+  assert.deepEqual(await call(await token()), { status: 200, body: { visible: true, minutes: 67, seconds: 12, addedMinutes: 0, addedSeconds: 0 } });
   assert.equal(asked[0].messages[0].content[0].source.data, Buffer.from(jpeg).toString("base64"));
   assert.equal(asked[0].model, "haiku");
 });
@@ -86,6 +86,13 @@ test("an unreadable or impossible clock is not a clock", async () => {
     answer = { ok: true, json };
     assert.deepEqual((await call(t)).body, { visible: false });
   }
+});
+
+test("a stopped clock comes with its added time", async () => {
+  answer = { ok: true, json: { visible: true, minutes: 45, seconds: 0, addedMinutes: 1, addedSeconds: 20 } };
+  assert.deepEqual((await call(await token())).body, answer.json);
+  answer = { ok: true, json: { visible: true, minutes: 45, seconds: 0, addedMinutes: 1, addedSeconds: 80 } };
+  assert.deepEqual((await call(await token())).body, { visible: false });
 });
 
 test("a cap or a failure at the gateway is told by name", async () => {

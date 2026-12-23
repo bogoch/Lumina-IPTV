@@ -171,7 +171,11 @@ class MatchRecapTest {
         val at = began + (22 * 60 + 12) * 1_000L
         assertEquals(200_000L, MatchRecap.shiftFromClock(byMinute, 2, MatchClock(67, 12), at))
         assertEquals(90_000L, MatchRecap.shiftFromClock(byMinute, 1, MatchClock(10, 0), byMinute.kickoffAtMs + 690_000L))
-        // Stopped for added time, the other half, or a time that can't be this match.
+        // Stopped for added time, with the small clock beside it: 45:00 and 0:20, 90:00 and 0:34.
+        assertEquals(0L, MatchRecap.shiftFromClock(byMinute, 1, MatchClock(45, 0, 20), byMinute.kickoffAtMs + 2_720_000L))
+        assertEquals(0L, MatchRecap.shiftFromClock(byMinute, 2, MatchClock(90, 0, 34), byMinute.secondHalfAtMs + 2_734_000L))
+        assertNull(MatchRecap.shiftFromClock(byMinute, 2, MatchClock(45, 0, 20), byMinute.secondHalfAtMs))
+        // Stopped without it, the other half, or a time that can't be this match.
         assertNull(MatchRecap.shiftFromClock(byMinute, 1, MatchClock(45, 0), byMinute.kickoffAtMs + 45 * 60_000L))
         assertNull(MatchRecap.shiftFromClock(byMinute, 2, MatchClock(90, 0), at))
         assertNull(MatchRecap.shiftFromClock(byMinute, 2, MatchClock(30, 5), at))

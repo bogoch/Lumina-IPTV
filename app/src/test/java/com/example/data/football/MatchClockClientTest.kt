@@ -31,6 +31,13 @@ class MatchClockClientTest {
         assertEquals("Bearer t", asked?.header("Authorization"))
     }
 
+    @Test fun readsTheAddedTimeOfAStoppedClock() {
+        assertEquals(
+            ClockReading.Read(MatchClock(45, 0, 80)),
+            read(200, """{"visible":true,"minutes":45,"seconds":0,"addedMinutes":1,"addedSeconds":20}""")
+        )
+    }
+
     @Test fun noClockInTheFrameMayBeTriedAgain() {
         assertEquals(ClockReading.NotVisible, read(200, """{"visible":false}"""))
         assertEquals(ClockReading.NotVisible, read(200, """{"visible":true,"minutes":67,"seconds":99}"""))

@@ -4,9 +4,10 @@ const MAX_IMAGE_BYTES = 400_000;
 
 const QUESTION = `This is a frame of a football (soccer) TV broadcast. Read the running match clock in the score graphic, \
 such as 67:12, exactly as shown.
-- It is not a clock of the day, a score, a date, or the small separate count of added time (such as +2:10).
+- It is not a clock of the day, a score or a date.
+- In added time some broadcasts stop the main clock at 45:00 or 90:00 and run a small second clock beside or above it, such as 0:20 next to "+2". Then give the main clock in minutes and seconds, and the small running clock in addedMinutes and addedSeconds. "+2" alone is only the length announced, not a clock. With no small running clock, both are 0.
 - Set visible to false when there is no match clock, when any digit is unclear, or when the frame is an ad, a studio or a replay without it. Never guess.
-- When visible is false, minutes and seconds are 0.`;
+- When visible is false, all the numbers are 0.`;
 
 const SCHEMA = {
   type: "object",
@@ -14,8 +15,10 @@ const SCHEMA = {
     visible: { type: "boolean" },
     minutes: { type: "integer" },
     seconds: { type: "integer" },
+    addedMinutes: { type: "integer" },
+    addedSeconds: { type: "integer" },
   },
-  required: ["visible", "minutes", "seconds"],
+  required: ["visible", "minutes", "seconds", "addedMinutes", "addedSeconds"],
   additionalProperties: false,
 };
 
@@ -89,10 +92,10 @@ export async function handle(request, env, options) {
   }).catch(() => null);
   if (!answer?.ok) return reply(502, { error: String(answer?.error ?? "claude") });
 
-  const { visible, minutes, seconds } = answer.json ?? {};
-  const isClock = visible === true && Number.isInteger(minutes) && Number.isInteger(seconds) &&
-    minutes >= 0 && minutes <= 130 && seconds >= 0 && seconds <= 59;
-  return reply(200, isClock ? { visible: true, minutes, seconds } : { visible: false });
+  const { visible, minutes, seconds, addedMinutes = 0, addedSeconds = 0 } = answer.json ?? {};
+  const isTime = (m, s, most) => Number.isInteger(m) && Number.isInteger(s) && m >= 0 && m <= most && s >= 0 && s <= 59;
+  const isClock = visible === true && isTime(minutes, seconds, 130) && isTime(addedMinutes, addedSeconds, 30);
+  return reply(200, isClock ? { visible: true, minutes, seconds, addedMinutes, addedSeconds } : { visible: false });
 }
 
 export default { fetch: (request, env) => handle(request, env) };
