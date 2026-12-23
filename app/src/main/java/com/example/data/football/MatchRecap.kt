@@ -3,8 +3,25 @@ package com.example.data.football
 import org.json.JSONObject
 import java.util.Locale
 
-/** A big moment of a match and the real time it happened (ESPN's "wallclock"). */
-data class RecapMoment(val minute: String, val atMs: Long)
+/** Where the time of a moment comes from. It decides how much room its clip needs. */
+enum class RecapTiming {
+    /** The real time on the pitch (ESPN's "wallclock"). */
+    PITCH,
+
+    /** Only the match minute is known; the time is reckoned from the scheduled kickoff. */
+    GUESSED,
+
+    /** The match minute, and when that half began on the channel itself: its delay is already in. */
+    ON_AIR
+}
+
+/** A big moment of a match and when it happened. [half] is 0 when the time doesn't depend on it. */
+data class RecapMoment(
+    val minute: String,
+    val atMs: Long,
+    val half: Int = 0,
+    val timing: RecapTiming = RecapTiming.PITCH
+)
 
 /** The moments of a match with real times, oldest first, and when its halves really began. */
 data class RecapSource(
@@ -24,7 +41,9 @@ data class RecapClip(
     val startMs: Long,
     val endMs: Long,
     /** The last moment in the clip; later than [eventAtMs] when several were joined. */
-    val lastEventAtMs: Long = eventAtMs
+    val lastEventAtMs: Long = eventAtMs,
+    val half: Int = 0,
+    val timing: RecapTiming = RecapTiming.PITCH
 ) {
     /** One moment only: a press on it tells the channel's delay. With two, which one was meant is unknown. */
     val canMeasure: Boolean get() = lastEventAtMs - eventAtMs <= 5_000L
@@ -64,6 +83,19 @@ object MatchRecap {
     private const val WIDE_LEAD_MS = 60_000L
     private const val WIDE_TAIL_MS = 180_000L
 
+    /** A match minute is a whole minute long: half a minute more on each side. */
+    private const val ON_AIR_LEAD_MS = 50_000L
+    private const val ON_AIR_TAIL_MS = 110_000L
+
+    /**
+     * Measured on 164 matches: kickoff is usually 50 s late, and the second half begins about 65
+     * minutes after the scheduled time, give or take minutes. So its clips need a lot more room.
+     */
+    private const val USUAL_KICKOFF_LATE_MS = 50_000L
+    private const val USUAL_SECOND_HALF_MS = 65 * MINUTE
+    private val GUESSED_LEAD_MS = mapOf(1 to 70_000L, 2 to 110_000L)
+    private val GUESSED_TAIL_MS = mapOf(1 to 180_000L, 2 to 240_000L)
+
     /** Archives are written with a lag; a clip that ends later than this before now may be missing. */
     private const val ARCHIVE_LAG_MS = 60_000L
 
@@ -72,6 +104,10 @@ object MatchRecap {
 
     /** A broadcast can't run ahead of the pitch; a little below zero is the source's clock. */
     private val DELAY_RANGE_MS = -5_000L..240_000L
+    private val SHIFT_RANGE_MS = -10 * MINUTE..15 * MINUTE
+
+    /** Whether the source of [fixture] tells when its goals were. */
+    fun hasMoments(fixture: FootballFixture): Boolean = !fixture.eventId.startsWith(TheSportsDb.ID_PREFIX)
 
     fun parse(root: JSONObject, kickoffMs: Long): RecapSource {
         val events = root.optJSONArray("keyEvents") ?: return RecapSource()
@@ -113,6 +149,51 @@ object MatchRecap {
         return 0L
     }
 
+    /**
+     * For a source that tells only the match minute ("23", "45+2"), like the Israeli league's.
+     * Extra time is left out: there is no telling when it began.
+     */
+    fun fromMinutes(minutes: List<String>, kickoffMs: Long): RecapSource {
+        if (kickoffMs <= 0L) return RecapSource()
+        val starts = mapOf(1 to kickoffMs + USUAL_KICKOFF_LATE_MS, 2 to kickoffMs + USUAL_SECOND_HALF_MS)
+        val moments = minutes.mapNotNull { raw ->
+            val clean = raw.replace("'", "").replace(" ", "")
+            val parts = clean.split('+').map { it.toIntOrNull() ?: return@mapNotNull null }
+            val base = parts.first()
+            if (base !in 1..90 || parts.size > 2) return@mapNotNull null
+            val half = if (base <= 45) 1 else 2
+            // Goals of "the 23rd minute" fall between 22:00 and 23:00.
+            val intoHalfMs = (parts.sum() - (half - 1) * 45) * MINUTE - MINUTE / 2
+            RecapMoment(clean, starts.getValue(half) + intoHalfMs, half, RecapTiming.GUESSED)
+        }
+        // By half first: 45+6 comes before 46, whatever the reckoned times say.
+        return RecapSource(moments.sortedWith(compareBy({ it.half }, { it.atMs })), starts.getValue(1), starts.getValue(2))
+    }
+
+    /** How far to move what [fromMinutes] reckoned for [half]. A late kickoff makes the second half late too. */
+    fun shiftOf(shifts: Map<Int, Long>, half: Int): Long = shifts[half] ?: shifts[1] ?: 0L
+
+    /** [source] with each half of [shifts] moved to when it was on the channel. */
+    fun onAir(source: RecapSource, shifts: Map<Int, Long>): RecapSource = source.copy(
+        moments = source.moments.map { m ->
+            if (m.timing != RecapTiming.GUESSED) m
+            else m.copy(
+                atMs = m.atMs + shiftOf(shifts, m.half),
+                timing = if (m.half in shifts) RecapTiming.ON_AIR else RecapTiming.GUESSED
+            )
+        },
+        kickoffAtMs = source.kickoffAtMs + shiftOf(shifts, 1),
+        secondHalfAtMs = source.secondHalfAtMs + shiftOf(shifts, 2)
+    )
+
+    /**
+     * How far off [clip]'s half was, when the viewer sees the moment at [positionMs]; null when that
+     * can't be right. Counts from where the clip is now, on top of [shiftOf].
+     */
+    fun measuredShift(clip: RecapClip, positionMs: Long): Long? =
+        (clip.archiveStartMs + positionMs - REACTION_MS - clip.eventAtMs)
+            .takeIf { clip.canMeasure && clip.timing != RecapTiming.PITCH && it in SHIFT_RANGE_MS }
+
     /** When match minute [minute] of the second half was really played; 0 when the source doesn't tell. */
     fun realTimeOfMinute(source: RecapSource, minute: Int): Long =
         if (source.secondHalfAtMs <= 0L) 0L else source.secondHalfAtMs + (minute - 45) * MINUTE
@@ -129,30 +210,49 @@ object MatchRecap {
      */
     fun clips(moments: List<RecapMoment>, untilMs: Long, nowMs: Long, delayMs: Long?): List<RecapClip> {
         val groups = ArrayList<MutableList<RecapMoment>>()
-        for (m in moments.filter { it.atMs <= untilMs }.sortedBy { it.atMs }) {
+        for (m in moments.filter { it.atMs <= untilMs }.sortedWith(compareBy({ it.half }, { it.atMs }))) {
             val last = groups.lastOrNull()
-            if (last != null && m.atMs - last.last().atMs <= MERGE_MS) last += m else groups += mutableListOf(m)
+            if (last != null && m.half == last.last().half && m.atMs - last.last().atMs <= MERGE_MS) last += m else groups += mutableListOf(m)
         }
         val archivedUntil = nowMs - ARCHIVE_LAG_MS
-        val minTail = if (delayMs == null) UNMEASURED_MIN_TAIL_MS else delayMs + MIN_TAIL_MS
         return groups
-            .filter { it.last().atMs + minTail <= archivedUntil }
-            .map { g ->
-                if (delayMs == null) clip(g.first(), g.last().atMs, 0L, UNMEASURED_LEAD_MS, UNMEASURED_TAIL_MS)
-                else clip(g.first(), g.last().atMs, delayMs, LEAD_MS, TAIL_MS)
-            }
+            .filter { it.last().atMs + minTailMs(it.last(), delayMs) <= archivedUntil }
+            .map { clipOf(it.first(), it.last().atMs, delayMs) }
             .map { it.copy(endMs = minOf(it.endMs, archivedUntil)) }
     }
 
+    private fun minTailMs(last: RecapMoment, delayMs: Long?): Long = when {
+        last.timing == RecapTiming.ON_AIR -> MIN_TAIL_MS + MINUTE / 2
+        last.timing == RecapTiming.GUESSED || delayMs == null -> UNMEASURED_MIN_TAIL_MS
+        else -> delayMs + MIN_TAIL_MS
+    }
+
+    private fun clipOf(first: RecapMoment, lastAtMs: Long, delayMs: Long?): RecapClip = when {
+        first.timing == RecapTiming.ON_AIR -> clip(first, lastAtMs, 0L, ON_AIR_LEAD_MS, ON_AIR_TAIL_MS)
+        first.timing == RecapTiming.GUESSED ->
+            clip(first, lastAtMs, 0L, GUESSED_LEAD_MS.getValue(first.half), GUESSED_TAIL_MS.getValue(first.half))
+        delayMs == null -> clip(first, lastAtMs, 0L, UNMEASURED_LEAD_MS, UNMEASURED_TAIL_MS)
+        else -> clip(first, lastAtMs, delayMs, LEAD_MS, TAIL_MS)
+    }
+
+    /** [clip] itself after its half was moved by [shiftMs]. */
+    fun shifted(clip: RecapClip, shiftMs: Long): RecapClip =
+        clipOf(RecapMoment(clip.minute, clip.eventAtMs + shiftMs, clip.half, RecapTiming.ON_AIR), clip.lastEventAtMs + shiftMs, null)
+
     /** The same moment with a lot of room around it, for when it was not in the clip. */
     fun widened(clip: RecapClip, nowMs: Long): RecapClip {
-        val wide = clip(RecapMoment(clip.minute, clip.eventAtMs), clip.lastEventAtMs, 0L, WIDE_LEAD_MS, WIDE_TAIL_MS)
+        // A guessed clip already begins early: only going further back helps.
+        val lead = if (clip.timing == RecapTiming.PITCH) WIDE_LEAD_MS else clip.eventAtMs - clip.startMs + 2 * MINUTE
+        val wide = clip(
+            RecapMoment(clip.minute, clip.eventAtMs, clip.half, clip.timing), clip.lastEventAtMs, 0L,
+            lead, WIDE_TAIL_MS
+        )
         return wide.copy(endMs = minOf(wide.endMs, nowMs - ARCHIVE_LAG_MS).coerceAtLeast(clip.endMs))
     }
 
     private fun clip(m: RecapMoment, lastAtMs: Long, delayMs: Long, leadMs: Long, tailMs: Long): RecapClip {
         val start = m.atMs + delayMs - leadMs
-        return RecapClip(m.minute, m.atMs, Math.floorDiv(start, MINUTE) * MINUTE, start, lastAtMs + delayMs + tailMs, lastAtMs)
+        return RecapClip(m.minute, m.atMs, Math.floorDiv(start, MINUTE) * MINUTE, start, lastAtMs + delayMs + tailMs, lastAtMs, m.half, m.timing)
     }
 
     /** The channel's delay when the viewer sees the moment at [positionMs] of [clip]; null when it can't be right. */

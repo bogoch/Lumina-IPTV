@@ -90,7 +90,7 @@ import coil.compose.AsyncImage
 import com.example.data.iptv.MatchReminderManager
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
-import com.example.data.football.HalfTime
+import com.example.data.football.MatchRecap
 import com.example.data.football.MatchStreamResolution
 import com.example.data.football.UpcomingDays
 import com.example.data.football.UpcomingFollowed
@@ -154,9 +154,9 @@ fun FootballCenterDialog(
     // 0 = All Fixtures, 1 = My Teams, 2 = Leagues & Teams Setup, 3 = Sports Channels
     var revealedScoreIds by remember { mutableStateOf(emptySet<String>()) }
     var replayChoice by remember { mutableStateOf<FootballFixture?>(null) }
-    // Only ESPN tells the real time of each goal; other matches replay from kickoff right away.
+    // TheSportsDB doesn't tell when the goals were: its matches replay from kickoff right away.
     fun openReplay(fx: FootballFixture) {
-        if (HalfTime.hasLiveStatus(fx)) replayChoice = fx else onWatchFromKickoff(fx)
+        if (MatchRecap.hasMoments(fx)) replayChoice = fx else onWatchFromKickoff(fx)
     }
 
     val myTeamFixtures = remember(fixtures, followedTeams) {

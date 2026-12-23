@@ -124,6 +124,58 @@ class MatchRecapTest {
         assertEquals(clip.eventAtMs, wide.eventAtMs)
     }
 
+    private val byMinute = MatchRecap.fromMinutes(listOf("90+2", "23", "45+6", "46", "105", "", "x"), kickoff)
+
+    @Test fun minutesBecomeReckonedTimes_inTheOrderOfTheMatch() {
+        assertEquals(listOf("23", "45+6", "46", "90+2"), byMinute.moments.map { it.minute })
+        assertEquals(listOf(1, 1, 2, 2), byMinute.moments.map { it.half })
+        assertEquals(kickoff + 50_000L + 22 * 60_000L + 30_000L, byMinute.moments.first().atMs)
+        assertEquals(RecapSource(), MatchRecap.fromMinutes(listOf("23"), 0L))
+    }
+
+    @Test fun aReckonedClipHasRoomForTheUsualError() {
+        val clips = MatchRecap.clips(byMinute.moments, later, later, 20_000L)
+        assertEquals(4, clips.size)
+        val (first, second) = clips.first() to clips.last()
+        assertTrue(first.startMs <= first.eventAtMs - 60_000L && first.endMs >= first.eventAtMs + 170_000L)
+        assertTrue(second.startMs <= second.eventAtMs - 100_000L && second.endMs >= second.eventAtMs + 230_000L)
+        // "Didn't see it" really goes further back.
+        assertTrue(MatchRecap.widened(second, later).startMs <= second.startMs - 60_000L)
+    }
+
+    @Test fun oneMarkMakesTheRestOfTheHalfExact_andTheOtherHalfCloser() {
+        val clip = MatchRecap.clips(byMinute.moments, later, later, null).first()
+        val shift = MatchRecap.measuredShift(clip, clip.eventAtMs + 100_000L - clip.archiveStartMs + 1_500L)!!
+        assertEquals(100_000L, shift)
+        val moved = MatchRecap.onAir(byMinute, mapOf(1 to shift))
+        assertEquals(byMinute.moments.map { it.atMs + 100_000L }, moved.moments.map { it.atMs })
+        assertEquals(
+            listOf(RecapTiming.ON_AIR, RecapTiming.ON_AIR, RecapTiming.GUESSED, RecapTiming.GUESSED),
+            moved.moments.map { it.timing }
+        )
+        // A measured channel delay is already inside: it must not be added again.
+        val exact = MatchRecap.clips(moved.moments, later, later, 60_000L).first()
+        assertEquals(exact, MatchRecap.shifted(clip, shift))
+        assertEquals(50_000L, exact.eventAtMs - exact.startMs)
+        val both = MatchRecap.onAir(byMinute, mapOf(1 to shift, 2 to -30_000L))
+        assertEquals(byMinute.secondHalfAtMs - 30_000L, both.secondHalfAtMs)
+    }
+
+    @Test fun aRealTimeIsNeverMovedByAHalf() {
+        assertEquals(leeds.moments, MatchRecap.onAir(leeds, mapOf(1 to 60_000L, 2 to 60_000L)).moments)
+        assertNull(MatchRecap.measuredShift(MatchRecap.clips(leeds.moments, later, later, null).first(), 60_000L))
+    }
+
+    @Test fun highlightlyBigMinutes() {
+        val events = org.json.JSONArray(
+            """[{"type":"Goal","time":"12"},{"type":"Yellow Card","time":"20"},{"type":"VAR Goal Cancelled","time":"30"},
+               {"type":"Missed Penalty","time":"45+1"},{"type":"Red Card","time":"70"},{"type":"Substitution","time":"71"},
+               {"type":"Own Goal","time":"80"},{"type":"Penalty","time":"88"}]"""
+        )
+        assertEquals(listOf("12", "45+1", "70", "80", "88"), Highlightly.bigMinutes(events))
+        assertEquals(emptyList<String>(), Highlightly.bigMinutes(null))
+    }
+
     @Test fun summaryCountsFailuresAndAveragesLoading() {
         val text = RecapReport.summary(
             listOf(RecapClipResult("4", 3000L), RecapClipResult("9", 5000L), RecapClipResult("30", null))

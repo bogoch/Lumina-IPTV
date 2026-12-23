@@ -148,6 +148,18 @@ object Highlightly {
         return if (clean.isBlank()) "" else "$clean'"
     }
 
+    /** The minutes of the goals, red cards and penalties, for "מה פספסתי?". Not a shootout, not a goal the VAR took back. */
+    fun bigMinutes(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val ev = arr.optJSONObject(i) ?: return@mapNotNull null
+            val type = ev.optStringOrEmpty("type").lowercase(Locale.ROOT)
+            val isBig = !type.contains("var") && !type.contains("shootout") &&
+                (type.contains("goal") || type.contains("penalty") || type.contains("red") || type.contains("second yellow"))
+            if (isBig) ev.optStringOrEmpty("time") else null
+        }
+    }
+
     /**
      * Events, newest first. In a substitution Highlightly's "player" goes off and "substituted"
      * comes on; ours shows the player coming on, with the one going off as the secondary player.

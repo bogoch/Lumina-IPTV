@@ -45,6 +45,8 @@ import com.example.data.football.MatchRecap
 import com.example.data.football.MatchStreamMatcher
 import com.example.data.football.RankedStreamCandidate
 import com.example.data.football.RecapClip
+import com.example.data.football.RecapSource
+import com.example.data.football.RecapTiming
 import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.FixtureWatchTargets
 import com.example.data.football.MatchStreamResolution
@@ -4196,7 +4198,7 @@ class LuminaViewModel(
         val beforeMulti = _multiViewChannels.value
         recapJob = safeScope.launch {
             val channel = pickedChannel ?: findArchiveChannel(pl, fixture, isRecap = true, asIfMinute) ?: return@launch
-            val details = runCatching { footballApiClient.fetchMatchDetails(fixture, QuotaUse.CACHE_ONLY) }
+            val details = runCatching { footballApiClient.fetchMatchDetails(fixture, QuotaUse.USER) }
                 .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else null }
             if (details == null || details.recap.kickoffAtMs <= 0L) {
                 _statusBanner.value = "לא הצלחתי לקבל את זמני האירועים של המשחק. נסה שוב בעוד רגע."
@@ -4227,7 +4229,8 @@ class LuminaViewModel(
                     details.fixture.isFinished -> RecapEnding.Card
                     else -> RecapEnding.Live
                 },
-                measured = delayMs != null
+                measured = delayMs != null,
+                guessed = details.recap.takeIf { r -> r.moments.any { it.timing == RecapTiming.GUESSED } } ?: RecapSource()
             )
             // Something else was started during the search.
             if (_activePlayback.value !== before || _multiViewChannels.value != beforeMulti || activePlaylist.value?.id != pl.id) return@launch
@@ -4269,6 +4272,7 @@ class LuminaViewModel(
      */
     fun markRecapMoment(clip: RecapClip, positionMs: Long): Boolean {
         val recap = _matchRecap.value ?: return false
+        if (clip.timing != RecapTiming.PITCH) return markRecapHalf(recap, clip, positionMs)
         val delayMs = MatchRecap.measuredDelay(clip, positionMs) ?: return false
         _matchRecap.value = recap.copy(
             // Only what comes after this clip changes.
@@ -4278,6 +4282,34 @@ class LuminaViewModel(
             measured = true
         )
         safeScope.launch { prefsRepo.recordBroadcastDelay(recap.playlistId, recap.channel.streamId, delayMs) }
+        return true
+    }
+
+    /** The same when only the match minute is known: tells when this half was on, so the rest of it is exact. */
+    private fun markRecapHalf(recap: RecapPlayback, clip: RecapClip, positionMs: Long): Boolean {
+        val shiftMs = MatchRecap.measuredShift(clip, positionMs) ?: return false
+        val shifts = recap.halfShifts + (clip.half to MatchRecap.shiftOf(recap.halfShifts, clip.half) + shiftMs)
+        val at = recap.clips.indexOfFirst { it.half == clip.half && it.eventAtMs == clip.eventAtMs }
+        if (at < 0) return false
+        val source = MatchRecap.onAir(recap.guessed, shifts)
+        val moved = source.moments
+        // A trial stops at a match minute, which is now known better too.
+        val joinAtMs = (recap.ending as? RecapEnding.JoinAt)
+            ?.let { it.atMs + source.secondHalfAtMs - MatchRecap.onAir(recap.guessed, recap.halfShifts).secondHalfAtMs }
+        val untilMs = joinAtMs ?: recap.untilMs
+        val after = recap.moments.withIndex()
+            .filter { (_, m) -> m.half > clip.half || (m.half == clip.half && m.atMs > clip.lastEventAtMs) }
+            .map { (i, _) -> moved[i] }
+        _matchRecap.value = recap.copy(
+            moments = moved,
+            clips = recap.clips.take(at) + MatchRecap.shifted(clip, shiftMs) +
+                MatchRecap.clips(after, untilMs, System.currentTimeMillis(), null),
+            untilMs = untilMs,
+            timelineEndMs = joinAtMs ?: recap.timelineEndMs,
+            ending = joinAtMs?.let { RecapEnding.JoinAt(it) } ?: recap.ending,
+            measured = true,
+            halfShifts = shifts
+        )
         return true
     }
 
@@ -4292,18 +4324,22 @@ class LuminaViewModel(
         recapJob = safeScope.launch {
             var missedNow = false
             if (!skipped && recap.ending == RecapEnding.Live) {
-                val moments = withTimeoutOrNull(RECAP_REFRESH_WAIT_MS) {
-                    runCatching { footballApiClient.fetchMatchDetails(recap.fixture, QuotaUse.CACHE_ONLY).recap.moments }
-                        .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else emptyList() }
-                }.orEmpty()
+                val fresh = withTimeoutOrNull(RECAP_REFRESH_WAIT_MS) {
+                    runCatching { footballApiClient.fetchMatchDetails(recap.fixture, QuotaUse.USER).recap }
+                        .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else RecapSource() }
+                } ?: RecapSource()
+                val moments = MatchRecap.onAir(fresh, recap.halfShifts).moments
                 val nowMs = System.currentTimeMillis()
                 val delayMs = prefsRepo.broadcastDelayMs(recap.playlistId, recap.channel.streamId)
-                val shownUntil = recap.clips.last().lastEventAtMs
-                val since = moments.filter { it.atMs > shownUntil }
+                val last = recap.clips.last()
+                val since = moments.filter { it.half > last.half || (it.half == last.half && it.atMs > last.lastEventAtMs) }
                 val more = MatchRecap.clips(since, nowMs, nowMs, delayMs)
                 if (_matchRecap.value?.id != recap.id) return@launch
                 if (more.isNotEmpty()) {
-                    _matchRecap.value = recap.copy(moments = moments, untilMs = nowMs, timelineEndMs = nowMs, clips = recap.clips + more)
+                    _matchRecap.value = recap.copy(
+                        moments = moments, untilMs = nowMs, timelineEndMs = nowMs, clips = recap.clips + more,
+                        guessed = if (recap.guessed.moments.isEmpty()) recap.guessed else fresh
+                    )
                     return@launch
                 }
                 missedNow = since.isNotEmpty()

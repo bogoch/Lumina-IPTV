@@ -95,6 +95,7 @@ import androidx.media3.ui.PlayerView
 import com.example.data.cloud.findActivity
 import com.example.data.football.MatchRecap
 import com.example.data.football.RecapClip
+import com.example.data.football.RecapTiming
 import com.example.data.football.awayNameHe
 import com.example.data.football.homeNameHe
 import com.example.data.iptv.MemoryBudget
@@ -267,6 +268,7 @@ fun MatchRecapScreen(
         if (loaded) {
             isLoading = false
             player.play()
+            if (clip.timing == RecapTiming.GUESSED && clip.canMeasure) showNote("הזמן משוער. כשרואים את הרגע, לחץ \"זה קרה עכשיו\".")
             player.awaitClipEnd { endPositionMs }
         }
         advance()
@@ -328,7 +330,10 @@ fun MatchRecapScreen(
                     if (!isLoading && onMark(current, at)) {
                         results[index]?.let { results = results + (index to it.copy(marked = true)) }
                         endPositionMs = maxOf(endPositionMs, at + AFTER_MARK_MS)
-                        showNote("מעכשיו הקטעים בערוץ הזה יתחילו קצת לפני הגול.")
+                        showNote(
+                            if (current.timing == RecapTiming.PITCH) "מעכשיו הקטעים בערוץ הזה יתחילו קצת לפני הגול."
+                            else "מעכשיו הקטעים במחצית הזאת יתחילו קצת לפני הגול."
+                        )
                     } else if (!isLoading) {
                         showNote("מוקדם מדי. לחץ ברגע שרואים את הגול.")
                     }

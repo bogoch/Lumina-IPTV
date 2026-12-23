@@ -177,6 +177,7 @@ class HighlightlyClient(
             val details = FootballMatchDetails(
                 fixture = fresh,
                 events = Highlightly.parseEvents(eventsArr, fresh),
+                recap = MatchRecap.fromMinutes(Highlightly.bigMinutes(eventsArr), fresh.kickoffMs),
                 stats = stats,
                 homeFormation = lineups?.first?.formation.orEmpty(),
                 awayFormation = lineups?.second?.formation.orEmpty(),

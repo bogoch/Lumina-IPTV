@@ -3,6 +3,7 @@ package com.example.viewmodel
 import com.example.data.football.FootballFixture
 import com.example.data.football.RecapClip
 import com.example.data.football.RecapMoment
+import com.example.data.football.RecapSource
 import com.example.data.local.CachedChannelEntity
 import java.util.TimeZone
 
@@ -32,7 +33,11 @@ data class RecapPlayback(
     val clips: List<RecapClip>,
     val ending: RecapEnding,
     /** The channel's broadcast delay is known, so the clips are cut close. */
-    val measured: Boolean
+    val measured: Boolean,
+    /** For a source with match minutes only: how far each half was found to be from the reckoned time. */
+    val halfShifts: Map<Int, Long> = emptyMap(),
+    /** What [moments] were before [halfShifts], in the same order; empty when their times are real. */
+    val guessed: RecapSource = RecapSource()
 )
 
 /** How one clip went, for judging the trial on a real provider and a real TV stick. */
