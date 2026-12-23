@@ -75,12 +75,13 @@ class DialogFirstFocusTest {
         followed: Set<String> = emptySet(),
         pickedTab: Int? = null,
         onPickTab: (Int) -> Unit = {},
+        onWatchFixture: (FootballFixture) -> Unit = {},
         loadUpcoming: suspend () -> UpcomingDays = { UpcomingDays(emptyList()) }
     ) = FootballCenterDialog(
         sportsHub = SportsHubData(), fixtures = fixtures, fixturesLoading = loading, dayOffset = 0,
         followedLeagues = emptySet(), followedTeams = followed, antiSpoilerMode = false, preferIsraeliStreams = true,
         scheduledReminderKeys = emptySet(), onSelectDayOffset = {}, onRefreshFixtures = {}, onToggleLeague = {},
-        onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {}, onWatchFixture = {},
+        onToggleTeam = {}, onSetAntiSpoilerMode = {}, onSetPreferIsraeliStreams = {}, onWatchFixture = onWatchFixture,
         onToggleFixtureReminder = {}, onPlayChannel = { _, _ -> }, onOpenSportsMultiView = {}, onDismiss = {},
         pickedTab = pickedTab, onPickTab = onPickTab, loadUpcoming = loadUpcoming
     )
@@ -99,6 +100,18 @@ class DialogFirstFocusTest {
         fixtures = finished + fx("late", "Late", MatchStatusState.PRE, 900L) + fx("soon", "Soon", MatchStatusState.PRE, 500L)
         show { Hub() }
         composeRule.onNodeWithTag("fixture_watch_soon").assertIsFocused()
+    }
+
+    @Test
+    fun hub_aFinishedMatchLeadsToTheArchive_notToALiveChannel() {
+        val live = mutableListOf<String>()
+        fixtures = listOf(fx("done", "Done", MatchStatusState.POST, 500L), fx("now", "Now", MatchStatusState.IN, 500L))
+        show(isTv = false) { Hub(pickedTab = 0, onWatchFixture = { live += it.eventId }) }
+        composeRule.onNodeWithTag("fixture_watch_now").performClick()
+        assertEquals(listOf("now"), live)
+        composeRule.onNodeWithTag("fixture_watch_done").performClick()
+        composeRule.onNodeWithTag("replay_choice_dialog").assertExists()
+        assertEquals(listOf("now"), live)
     }
 
     @Test

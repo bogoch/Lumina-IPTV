@@ -43,6 +43,7 @@ import com.example.data.iptv.SyncErrorText
 import com.example.data.football.MatchDetection
 import com.example.data.football.MatchRecap
 import com.example.data.football.MatchStreamMatcher
+import com.example.data.football.RankedStreamCandidate
 import com.example.data.football.RecapClip
 import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.FixtureWatchTargets
@@ -553,6 +554,10 @@ class LuminaViewModel(
     private val _pendingStreamPicker = MutableStateFlow<MatchStreamResolution?>(null)
     val pendingStreamPicker: StateFlow<MatchStreamResolution?> = _pendingStreamPicker.asStateFlow()
 
+    private val _archivePick = MutableStateFlow<ArchivePick?>(null)
+    /** The viewer is asked which channel's archive has the match. */
+    val archivePick: StateFlow<ArchivePick?> = _archivePick.asStateFlow()
+
     private val _activeMatchFixture = MutableStateFlow<FootballFixture?>(null)
     /** Channels (main + backups) the active match was chosen for. */
     private var activeMatchChannelIds: Set<String> = emptySet()
@@ -700,6 +705,11 @@ class LuminaViewModel(
     /** Channels picked by hand for matches, per league, of the active provider. */
     private val leagueChannelMemory: StateFlow<Map<String, List<String>>> = activePlaylistId
         .flatMapLatest { id -> if (id == null) flowOf(emptyMap()) else prefsRepo.leagueChannels(id) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** The channel each match was seen on in the guide, also after the guide forgot it. */
+    private val matchBroadcastMemory: StateFlow<Map<String, String>> = activePlaylistId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyMap()) else prefsRepo.matchBroadcasts(id) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /**
@@ -942,29 +952,39 @@ class LuminaViewModel(
 
     /**
      * Maps fixture eventId -> confirmed Hebrew broadcaster label (e.g. "ספורט 5 פלוס" / "ספורט 1")
-     * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
+     * detected in the user's loaded Israeli/provider EPG, computed off the main thread. A match the
+     * guide no longer reaches keeps the label it had.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(footballDays.listed, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
-            if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
-                emptyMap()
-            } else {
-                val nowMs = System.currentTimeMillis()
-                buildMap {
-                    for (fx in fixtures) {
-                        val label = MatchStreamMatcher.detectExactBroadcasterLabel(
-                            fixture = fx,
-                            sportsChannels = hub.sportsChannels,
-                            epgByChannelId = epgMap,
-                            nowMs = nowMs
-                        )
-                        if (!label.isNullOrBlank()) {
-                            put(fx.eventId, label)
+        combine(
+            combine(footballDays.listed, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
+                if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
+                    emptyMap()
+                } else {
+                    val nowMs = System.currentTimeMillis()
+                    buildMap {
+                        for (fx in fixtures) {
+                            val label = MatchStreamMatcher.detectExactBroadcasterLabel(
+                                fixture = fx,
+                                sportsChannels = hub.sportsChannels,
+                                epgByChannelId = epgMap,
+                                nowMs = nowMs
+                            )
+                            if (!label.isNullOrBlank()) {
+                                put(fx.eventId, label)
+                            }
                         }
                     }
                 }
-            }
-        }
+            }.onEach { shown ->
+                val playlistId = activePlaylist.value?.id
+                if (shown.isNotEmpty() && playlistId != null) {
+                    // A full disk must not take the labels off the screen.
+                    try { prefsRepo.rememberMatchBroadcasts(playlistId, shown) } catch (_: java.io.IOException) {}
+                }
+            },
+            matchBroadcastMemory
+        ) { shown, remembered -> remembered + shown }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
@@ -4011,11 +4031,11 @@ class LuminaViewModel(
      * scores hidden until the player closes. Looks for a channel with an archive whose guide shows
      * the match at kickoff (read from the stored guide, which keeps past programmes).
      */
-    fun watchFixtureFromKickoff(fixture: FootballFixture) {
+    fun watchFixtureFromKickoff(fixture: FootballFixture, channel: CachedChannelEntity? = null) {
         val pl = archivePlaylistFor(fixture) ?: return
         recapJob?.cancel()
         recapJob = safeScope.launch {
-            val pick = findArchiveChannel(pl, fixture) ?: return@launch
+            val pick = channel ?: findArchiveChannel(pl, fixture, isRecap = false) ?: return@launch
             startTemporaryAntiSpoiler()
             _activeMatchFixture.value = fixture
             activeMatchAutoDetected = false
@@ -4047,13 +4067,27 @@ class LuminaViewModel(
         }
     }
 
-    /** The archive channel whose guide shows [fixture] at kickoff; says so when there is none. */
-    private suspend fun findArchiveChannel(pl: PlaylistProfile, fixture: FootballFixture): CachedChannelEntity? {
+    /**
+     * The archive channel whose guide shows [fixture] at kickoff. When there is none it asks the
+     * viewer (see [archivePick]), or says why it can't.
+     */
+    private suspend fun findArchiveChannel(
+        pl: PlaylistProfile,
+        fixture: FootballFixture,
+        isRecap: Boolean,
+        asIfMinute: Int? = null
+    ): CachedChannelEntity? {
         val nowMs = System.currentTimeMillis()
+        val playingBefore = _activePlayback.value
         // Every archive channel, not only sports ones: a national-team match can be on Kan 11.
         val archived = withContext(Dispatchers.Default) { liveChannels.value.filter { it.tvArchive } }
         if (archived.isEmpty()) {
             _statusBanner.value = "אצל הספק אין ערוצים עם ארכיון."
+            return null
+        }
+        val inReach = archived.filter { FixtureReplay.archiveReaches(it, fixture.kickoffMs, nowMs) }
+        if (inReach.isEmpty()) {
+            _statusBanner.value = "הארכיון של הספק לא מגיע עד למשחק הזה."
             return null
         }
         _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
@@ -4066,42 +4100,87 @@ class LuminaViewModel(
                 epgByChannelId = epgMap,
                 favoriteKeys = favoriteKeys.value,
                 preferIsraeliStreams = preferIsraeliStreamsPref.value,
-                nowMs = fixture.kickoffMs
+                nowMs = fixture.kickoffMs,
+                rememberedIds = leagueChannelMemory.value[
+                    FootballDirectory.canonicalLeagueSlug(fixture.leagueSlug)
+                ].orEmpty(),
+                maxUnconfirmed = Int.MAX_VALUE
             )
         val firstTry = withContext(Dispatchers.Default) {
             val programs = catalogRepo.epgForChannelsInRange(
-                pl.id, archived.flatMap { listOf(it.streamId, it.epgChannelId) }, windowStart, windowEnd
+                pl.id, inReach.flatMap { listOf(it.streamId, it.epgChannelId) }, windowStart, windowEnd
             )
-            resolve(archived, EpgMaps.group(programs, 0L))
+            resolve(inReach, EpgMaps.group(programs, 0L))
         }
         var pick = FixtureReplay.pickArchiveChannel(firstTry, fixture.kickoffMs, nowMs)
-        if (pick == null) {
-            // The stored guide keeps only a few hours of the past: ask the provider's archive
-            // guide of the likeliest sports channels instead.
-            val likely = firstTry.candidates.map { it.channel }.filter { it.tvArchive }.take(6)
-            if (likely.isNotEmpty()) {
-                val archiveEpg = coroutineScope {
-                    likely.map { ch ->
-                        async(Dispatchers.IO) {
-                            ch to catalogRepo.xtreamClient.fetchChannelArchiveEpg(
+        if (pick != null) {
+            if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+            return pick
+        }
+        // The stored guide keeps only a few hours of the past: ask the provider's archive guide of
+        // the likeliest channels instead, a few at a time.
+        val aired = matchBroadcastMemory.value[fixture.eventId]
+        val groups = withContext(Dispatchers.Default) { ArchiveSearch.channelGroups(firstTry.candidates, aired) }
+        // The copy of each channel whose archive has something, for the viewer's list.
+        val withGuide = HashMap<Int, RankedStreamCandidate>()
+        for (batch in groups.withIndex().chunked(ArchiveSearch.AT_ONCE)) {
+            val found = coroutineScope {
+                batch.map { (i, copies) ->
+                    async(Dispatchers.IO) {
+                        i to ArchiveSearch.firstCopyWithGuide(copies) { ch ->
+                            catalogRepo.xtreamClient.fetchChannelArchiveEpg(
                                 pl.id, ch, pl.serverUrl, pl.username, pl.password
                             ).filter { it.endTimeMs >= windowStart && it.startTimeMs <= windowEnd }
                         }
-                    }.map { it.await() }
-                }
-                pick = withContext(Dispatchers.Default) {
-                    val epgMap = HashMap<String, List<CachedEpgEntity>>()
-                    archiveEpg.forEach { (ch, progs) -> if (progs.isNotEmpty()) epgMap[ch.streamId] = progs }
-                    FixtureReplay.pickArchiveChannel(resolve(likely, epgMap), fixture.kickoffMs, nowMs)
+                    }
+                }.map { it.await() }
+            }
+            val epgMap = HashMap<String, List<CachedEpgEntity>>()
+            found.forEach { (i, hit) ->
+                if (hit != null) {
+                    withGuide[i] = hit.first
+                    epgMap[hit.first.channel.streamId] = hit.second
                 }
             }
+            if (epgMap.isEmpty()) continue
+            pick = withContext(Dispatchers.Default) {
+                val asked = found.mapNotNull { it.second?.first?.channel }
+                FixtureReplay.pickArchiveChannel(resolve(asked, epgMap), fixture.kickoffMs, nowMs)
+            }
+            if (pick != null) break
         }
         if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
-        if (pick == null) {
-            _statusBanner.value = "לא מצאתי ערוץ עם ארכיון שהמדריך שלו מראה את המשחק."
+        if (pick != null) return pick
+        // The guide named this channel when the match was on.
+        val airedAt = groups.indexOfFirst { copies -> aired != null && copies.any { ArchiveSearch.nameOf(it.channel) == aired } }
+        if (airedAt >= 0) return (withGuide[airedAt] ?: groups[airedAt].first()).channel
+        if (groups.isEmpty()) {
+            _statusBanner.value = "לא מצאתי ערוץ ספורט עם ארכיון."
             return null
         }
-        return pick
+        // Something else was started during the search.
+        if (_activePlayback.value !== playingBefore || activePlaylist.value?.id != pl.id) return null
+        _archivePick.value = ArchivePick(
+            resolution = MatchStreamResolution(
+                fixture = fixture,
+                directMatch = null,
+                candidates = groups.mapIndexed { i, copies -> withGuide[i] ?: copies.first() }
+            ),
+            isRecap = isRecap,
+            asIfMinute = asIfMinute
+        )
+        return null
+    }
+
+    /** The viewer said which channel's archive has the match; null closes the list. */
+    fun onArchiveChannelPicked(channel: CachedChannelEntity?) {
+        val pick = _archivePick.value ?: return
+        _archivePick.value = null
+        // The provider may have been switched while the list was open.
+        if (channel == null || channel.playlistId != activePlaylist.value?.id) return
+        val fixture = pick.resolution.fixture
+        if (pick.isRecap) startMatchRecap(fixture, pick.asIfMinute, channel)
+        else watchFixtureFromKickoff(fixture, channel)
     }
 
     /**
@@ -4110,13 +4189,13 @@ class LuminaViewModel(
      *
      * [asIfMinute] tries it on a finished match as if it were on now, in that minute of the second half.
      */
-    fun startMatchRecap(fixture: FootballFixture, asIfMinute: Int? = null) {
+    fun startMatchRecap(fixture: FootballFixture, asIfMinute: Int? = null, pickedChannel: CachedChannelEntity? = null) {
         val pl = archivePlaylistFor(fixture) ?: return
         recapJob?.cancel()
         val before = _activePlayback.value
         val beforeMulti = _multiViewChannels.value
         recapJob = safeScope.launch {
-            val channel = findArchiveChannel(pl, fixture) ?: return@launch
+            val channel = pickedChannel ?: findArchiveChannel(pl, fixture, isRecap = true, asIfMinute) ?: return@launch
             val details = runCatching { footballApiClient.fetchMatchDetails(fixture, QuotaUse.CACHE_ONLY) }
                 .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else null }
             if (details == null || details.recap.kickoffAtMs <= 0L) {

@@ -661,6 +661,7 @@ class PreferencesRepository(private val context: Context) {
             prefs.remove(stringPreferencesKey("server_tz_$playlistId"))
             prefs.remove(hiddenChannelsKey(playlistId))
             prefs.remove(leagueChannelsKey(playlistId))
+            prefs.remove(matchBroadcastsKey(playlistId))
             if (prefs[stringPreferencesKey("last_watched_playlist_id")] == playlistId) {
                 prefs.remove(stringPreferencesKey("last_watched_playlist_id"))
                 prefs.remove(keyLastWatchedChannelId)
@@ -686,6 +687,23 @@ class PreferencesRepository(private val context: Context) {
             val k = leagueChannelsKey(playlistId)
             val memory = LeagueChannelMemory.decode(prefs[k].orEmpty())
             prefs[k] = LeagueChannelMemory.encode(LeagueChannelMemory.remember(memory, league, streamId))
+        }
+    }
+
+    /** Match id to the channel its guide showed, see [MatchBroadcastMemory]. */
+    fun matchBroadcasts(playlistId: String): Flow<Map<String, String>> = context.luminaDataStore.data
+        .map { it[matchBroadcastsKey(playlistId)].orEmpty() }
+        .distinctUntilChanged()
+        .map(MatchBroadcastMemory::decode)
+
+    private fun matchBroadcastsKey(playlistId: String) = stringPreferencesKey("match_broadcasts_$playlistId")
+
+    suspend fun rememberMatchBroadcasts(playlistId: String, shown: Map<String, String>) {
+        context.luminaDataStore.edit { prefs ->
+            val k = matchBroadcastsKey(playlistId)
+            val memory = MatchBroadcastMemory.decode(prefs[k].orEmpty())
+            val updated = MatchBroadcastMemory.remember(memory, shown)
+            if (updated !== memory) prefs[k] = MatchBroadcastMemory.encode(updated)
         }
     }
 

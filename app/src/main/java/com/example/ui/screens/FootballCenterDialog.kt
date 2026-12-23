@@ -814,6 +814,8 @@ private fun FixtureMatchCard(
     val palette = remember(fixture.eventId, fixture.homeColor, fixture.awayColor) { paletteFor(fixture) }
     val shape = RoundedCornerShape(14.dp)
     val showScores = !fixture.isUpcoming && !hideScore
+    // A match that ended has no live broadcast: its row leads to the archive too.
+    val opensReplay = fixture.isFinished && fixture.kickoffMs > 0L
     val canRemind = fixture.isUpcoming && fixture.kickoffMs > System.currentTimeMillis()
     val homeFollowed = remember(fixture.eventId, followedTeams) {
         FootballDirectory.matchesFollowedTeam(fixture.copy(awayTeam = ""), followedTeams)
@@ -825,11 +827,18 @@ private fun FixtureMatchCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onWatch)
+            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = if (opensReplay) onWatchFromStart else onWatch)
             .background(ObsidianSurfaceElevated)
             .testTag("fixture_watch_${fixture.eventId}")
             // Says what a tap does: the play cue that said it is not on every phone row.
-            .semantics { onClick(label = if (fixture.isLive) "צפה בשידור חי" else "מצא שידור למשחק", action = null) }
+            .semantics {
+                val label = when {
+                    fixture.isLive -> "צפה בשידור חי"
+                    opensReplay -> "מה פספסתי, או צפייה מההתחלה"
+                    else -> "מצא שידור למשחק"
+                }
+                onClick(label = label, action = null)
+            }
             .padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -933,7 +942,12 @@ private fun FixtureMatchCard(
         ) {
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
-                contentDescription = if (fixture.isLive) "צפה בשידור חי" else "מצא שידור למשחק",
+                contentDescription = when {
+                    fixture.isLive -> "צפה בשידור חי"
+                    // The replay button beside it already says it.
+                    opensReplay -> null
+                    else -> "מצא שידור למשחק"
+                },
                 tint = if (fixture.isLive) ObsidianCanvas else PlatinumText,
                 modifier = Modifier.size(20.dp)
             )
@@ -1225,7 +1239,9 @@ private fun SelectableFollowChip(
 fun MatchStreamPickerDialog(
     resolution: MatchStreamResolution,
     onSelectChannel: (CachedChannelEntity) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Choosing where a past match is in the archive, not what to watch live. */
+    fromArchive: Boolean = false
 ) {
     // TV: the remote starts on the best candidate, or on "close" when there is none.
     val firstUid = resolution.candidates.firstOrNull()?.channel?.uid
@@ -1275,7 +1291,9 @@ fun MatchStreamPickerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (resolution.exactBroadcasterLabelHe.isNotBlank()) {
+                            text = if (fromArchive) {
+                                "לא זיהיתי איפה המשחק שודר. בחר את הערוץ, והוא ינוגן מהארכיון"
+                            } else if (resolution.exactBroadcasterLabelHe.isNotBlank()) {
                                 "זוהה בלוח השידורים: ${Bidi.isolate(resolution.exactBroadcasterLabelHe)} • שאר המקורות כגיבוי"
                             } else {
                                 "בחר ערוץ לשידור • שאר הערוצים ייטענו כגיבוי בנגן"

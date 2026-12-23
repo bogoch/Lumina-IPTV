@@ -62,7 +62,9 @@ object MatchStreamMatcher {
         preferIsraeliStreams: Boolean = true,
         nowMs: Long = System.currentTimeMillis(),
         /** Channels picked by hand for earlier matches of this league, the latest first. */
-        rememberedIds: List<String> = emptyList()
+        rememberedIds: List<String> = emptyList(),
+        /** How many channels to list when the guide confirms none. */
+        maxUnconfirmed: Int = 16
     ): MatchStreamResolution {
         if (channels.isEmpty()) return MatchStreamResolution(fixture, null, emptyList())
 
@@ -157,7 +159,7 @@ object MatchStreamMatcher {
         val finalCandidates = if (exactOnly.isNotEmpty()) {
             exactOnly.take(12)
         } else {
-            sortedAll.take(16)
+            sortedAll.take(maxUnconfirmed)
         }
 
         val top = finalCandidates.firstOrNull()

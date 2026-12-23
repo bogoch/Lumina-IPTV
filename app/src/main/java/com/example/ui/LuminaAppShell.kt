@@ -223,6 +223,7 @@ fun LuminaAuthenticatedRoot(
     val footballFixtures by luminaViewModel.footballFixtures.collectAsStateWithLifecycle()
     val todayFootballFixtures by luminaViewModel.todayFootballFixtures.collectAsStateWithLifecycle()
     val footballLoading by luminaViewModel.footballLoading.collectAsStateWithLifecycle()
+    val archivePick by luminaViewModel.archivePick.collectAsStateWithLifecycle()
     val pendingStreamPicker by luminaViewModel.pendingStreamPicker.collectAsStateWithLifecycle()
     val shownFixtureWatchTarget by luminaViewModel.shownFixtureWatchTarget.collectAsStateWithLifecycle()
     val activeMatchFixture by luminaViewModel.activeMatchFixture.collectAsStateWithLifecycle()
@@ -1225,6 +1226,15 @@ fun LuminaAuthenticatedRoot(
                         luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker, pickedByHand = true)
                     },
                     onDismiss = luminaViewModel::dismissStreamPicker
+                )
+            }
+
+            archivePick?.let { pick ->
+                MatchStreamPickerDialog(
+                    resolution = pick.resolution,
+                    onSelectChannel = luminaViewModel::onArchiveChannelPicked,
+                    onDismiss = { luminaViewModel.onArchiveChannelPicked(null) },
+                    fromArchive = true
                 )
             }
 
