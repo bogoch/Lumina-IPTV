@@ -40,6 +40,14 @@ data class RecapPlayback(
     val guessed: RecapSource = RecapSource()
 )
 
+/** What reading the match clock in a frame led to. */
+sealed interface RecapClockResult {
+    /** The clip, now cut close to its moment. */
+    data class Moved(val clip: RecapClip) : RecapClockResult
+    data object TryAnother : RecapClockResult
+    data object GiveUp : RecapClockResult
+}
+
 /** How one clip went, for judging the trial on a real provider and a real TV stick. */
 data class RecapClipResult(val minute: String, val loadMs: Long?, val marked: Boolean = false)
 

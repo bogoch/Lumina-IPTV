@@ -103,6 +103,10 @@ jobs:
           key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: robolectric-
 
+      - name: Test the match clock server
+        working-directory: server/lumina-clock
+        run: npm test
+
       - name: Build optimized APK and run unit tests
         env:
           # Every run gets a higher versionCode (100 + run number) so installed apps can update.

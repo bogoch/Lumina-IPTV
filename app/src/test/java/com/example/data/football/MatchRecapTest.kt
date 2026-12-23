@@ -166,6 +166,28 @@ class MatchRecapTest {
         assertNull(MatchRecap.measuredShift(MatchRecap.clips(leeds.moments, later, later, null).first(), 60_000L))
     }
 
+    @Test fun theClockOnScreenTellsWhenTheHalfBegan() {
+        val began = byMinute.secondHalfAtMs + 200_000L
+        val at = began + (22 * 60 + 12) * 1_000L
+        assertEquals(200_000L, MatchRecap.shiftFromClock(byMinute, 2, MatchClock(67, 12), at))
+        assertEquals(90_000L, MatchRecap.shiftFromClock(byMinute, 1, MatchClock(10, 0), byMinute.kickoffAtMs + 690_000L))
+        // Stopped for added time, the other half, or a time that can't be this match.
+        assertNull(MatchRecap.shiftFromClock(byMinute, 1, MatchClock(45, 0), byMinute.kickoffAtMs + 45 * 60_000L))
+        assertNull(MatchRecap.shiftFromClock(byMinute, 2, MatchClock(90, 0), at))
+        assertNull(MatchRecap.shiftFromClock(byMinute, 2, MatchClock(30, 5), at))
+        assertNull(MatchRecap.shiftFromClock(byMinute, 2, MatchClock(67, 12), at + 40 * 60_000L))
+    }
+
+    @Test fun aMovedClipPlaysFromTheLoadedStreamOnlyWhenItIsAllThere() {
+        val clip = MatchRecap.clips(byMinute.moments, later, later, null).last()
+        val near = MatchRecap.shifted(clip, 60_000L)
+        val within = clip.withRoomFor(near)!!
+        assertEquals(near.startMs, within.archiveStartMs + within.skipMs)
+        assertEquals(near.endMs, within.archiveStartMs + within.endPositionMs)
+        assertNull(clip.withRoomFor(MatchRecap.shifted(clip, 8 * 60_000L)))
+        assertNull(clip.withRoomFor(MatchRecap.shifted(clip, -4 * 60_000L)))
+    }
+
     @Test fun highlightlyBigMinutes() {
         val events = org.json.JSONArray(
             """[{"type":"Goal","time":"12"},{"type":"Yellow Card","time":"20"},{"type":"VAR Goal Cancelled","time":"30"},

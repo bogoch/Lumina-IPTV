@@ -1,6 +1,7 @@
 package com.example.ui.player
 
 import android.os.SystemClock
+import android.view.SurfaceView
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -113,6 +114,7 @@ import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PlatinumText
 import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.RecapClipResult
+import com.example.viewmodel.RecapClockResult
 import com.example.viewmodel.RecapEnding
 import com.example.viewmodel.RecapPlayback
 import com.example.viewmodel.RecapReport
@@ -133,6 +135,11 @@ private const val CONTROLS_VISIBLE_MS = 5_000L
 private const val SEEK_STEP_MS = 10_000L
 private val okKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
 private val screenKeys = okKeys + setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+/** Frames to look at for the match clock: a replay or a close-up may hide it for some seconds. */
+private const val CLOCK_TRIES = 3
+private const val CLOCK_STEP_MS = 20_000L
+/** The viewer waits meanwhile; after this the clip starts at its reckoned time. */
+private const val CLOCK_TIMEOUT_MS = 20_000L
 private const val NOTE_MS = 4_000L
 /** After the viewer marked the moment there is still time for the celebration and the replays. */
 private const val AFTER_MARK_MS = 80_000L
@@ -148,6 +155,8 @@ fun MatchRecapScreen(
     clipUrl: (RecapClip) -> String,
     /** The moment of the clip is on screen now, at this position; false when that can't be right. */
     onMark: (RecapClip, Long) -> Boolean,
+    /** Reads the match clock in a JPEG of this position of the clip, when its time is only reckoned. */
+    readClock: suspend (RecapClip, Long, ByteArray) -> RecapClockResult = { _, _, _ -> RecapClockResult.GiveUp },
     /** With true when the viewer skipped the rest. May add clips to [recap] instead of ending it. */
     onFinish: (List<RecapClipResult>, Boolean) -> Unit,
     onSilenced: (Boolean) -> Unit = {},
@@ -158,6 +167,10 @@ fun MatchRecapScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val latestClips by rememberUpdatedState(recap.clips)
     val latestUrl by rememberUpdatedState(clipUrl)
+    val latestReadClock by rememberUpdatedState(readClock)
+    val videoView = remember { mutableStateOf<SurfaceView?>(null) }
+    /** False once the clock service said it can't help: then every clip starts right away. */
+    var canReadClock by remember { mutableStateOf(true) }
     val latestFinish by rememberUpdatedState(onFinish)
 
     var index by remember { mutableIntStateOf(0) }
@@ -252,15 +265,38 @@ fun MatchRecapScreen(
     // isDone too: "next" on the last clip must also stop a load that is still running.
     LaunchedEffect(index, attempt, isDone) {
         if (isDone) return@LaunchedEffect
+        var clipShown: RecapClip
         val clip = latestClips.getOrNull(index)?.let {
             if (widened) MatchRecap.widened(it, System.currentTimeMillis()) else it
         } ?: run { isDone = true; return@LaunchedEffect }
         current = clip
+        clipShown = clip
         endPositionMs = clip.endPositionMs
         isLonger = false
         isLoading = true
         val askedAt = SystemClock.elapsedRealtime()
-        val loaded = player.loadClip(latestUrl(clip), clip)
+        var loaded = player.loadClip(latestUrl(clip), clip)
+        if (loaded && clip.timing == RecapTiming.GUESSED && !widened && canReadClock) {
+            val moved = withTimeoutOrNull(CLOCK_TIMEOUT_MS) {
+                player.findClock(clip, { videoView.value }, latestReadClock) { canReadClock = false }
+            }
+            if (moved != null) {
+                val within = clip.withRoomFor(moved)
+                if (within != null && player.isCurrentMediaItemSeekable) {
+                    clipShown = within
+                    player.seekTo(within.skipMs)
+                    loaded = player.awaitReady()
+                } else {
+                    clipShown = moved
+                    loaded = player.loadClip(latestUrl(moved), moved)
+                }
+            } else if (player.isCurrentMediaItemSeekable) {
+                player.seekTo(clip.skipMs)
+                loaded = player.awaitReady()
+            }
+            current = clipShown
+            endPositionMs = clipShown.endPositionMs
+        }
         // Not behind the launcher: coming back shows the clip from its start.
         lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
         val result = RecapClipResult(clip.minute, (SystemClock.elapsedRealtime() - askedAt).takeIf { loaded })
@@ -268,7 +304,7 @@ fun MatchRecapScreen(
         if (loaded) {
             isLoading = false
             player.play()
-            if (clip.timing == RecapTiming.GUESSED && clip.canMeasure) showNote("הזמן משוער. כשרואים את הרגע, לחץ \"זה קרה עכשיו\".")
+            if (clipShown.timing == RecapTiming.GUESSED && clipShown.canMeasure) showNote("הזמן משוער. כשרואים את הרגע, לחץ \"זה קרה עכשיו\".")
             player.awaitClipEnd { endPositionMs }
         }
         advance()
@@ -296,6 +332,7 @@ fun MatchRecapScreen(
                 PlayerView(ctx).apply {
                     this.player = player
                     useController = false
+                    videoView.value = videoSurfaceView as? SurfaceView
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -383,6 +420,33 @@ private suspend fun Player.loadClip(url: String, clip: RecapClip): Boolean {
     }
     stop()
     return false
+}
+
+/**
+ * Looks for a frame of the loaded [clip] with a readable match clock, and returns the clip moved to
+ * its real time. Null when there was none; the position is then wherever the search ended.
+ */
+private suspend fun Player.findClock(
+    clip: RecapClip,
+    videoView: () -> SurfaceView?,
+    readClock: suspend (RecapClip, Long, ByteArray) -> RecapClockResult,
+    onGiveUp: () -> Unit
+): RecapClip? {
+    repeat(CLOCK_TRIES) { attempt ->
+        if (attempt > 0) {
+            if (!isCurrentMediaItemSeekable) return null
+            seekTo(currentPosition + CLOCK_STEP_MS)
+            if (!awaitReady()) return null
+        }
+        val position = currentPosition
+        val frame = videoView()?.let { VideoFrame.jpeg(it) } ?: return null
+        when (val result = readClock(clip, position, frame)) {
+            is RecapClockResult.Moved -> return result.clip
+            RecapClockResult.TryAnother -> Unit
+            RecapClockResult.GiveUp -> { onGiveUp(); return null }
+        }
+    }
+    return null
 }
 
 private suspend fun Player.awaitReady(): Boolean = withTimeoutOrNull(LOAD_TIMEOUT_MS) {

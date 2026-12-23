@@ -41,6 +41,8 @@ import com.example.data.iptv.ProviderCheck
 import com.example.data.iptv.ProviderRefusedException
 import com.example.data.iptv.SyncErrorText
 import com.example.data.football.MatchDetection
+import com.example.data.football.ClockReading
+import com.example.data.football.MatchClockClient
 import com.example.data.football.MatchRecap
 import com.example.data.football.MatchStreamMatcher
 import com.example.data.football.RankedStreamCandidate
@@ -128,6 +130,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
@@ -451,6 +454,11 @@ class LuminaViewModel(
     private val footballApiClient = FootballApiClient(
         catalogRepo.xtreamClient.okHttpClient,
         highlightlyKey = { highlightlyKeyPref.value }
+    )
+
+    private val matchClockClient = MatchClockClient(
+        catalogRepo.xtreamClient.okHttpClient,
+        idToken = { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token }
     )
 
     /** Requests left today on the Highlightly free plan, as the server last reported. */
@@ -4287,10 +4295,32 @@ class LuminaViewModel(
 
     /** The same when only the match minute is known: tells when this half was on, so the rest of it is exact. */
     private fun markRecapHalf(recap: RecapPlayback, clip: RecapClip, positionMs: Long): Boolean {
-        val shiftMs = MatchRecap.measuredShift(clip, positionMs) ?: return false
-        val shifts = recap.halfShifts + (clip.half to MatchRecap.shiftOf(recap.halfShifts, clip.half) + shiftMs)
+        val moreMs = MatchRecap.measuredShift(clip, positionMs) ?: return false
+        return shiftRecapHalf(recap, clip, MatchRecap.shiftOf(recap.halfShifts, clip.half) + moreMs) != null
+    }
+
+    /**
+     * Reads the match clock in a frame of [clip] shown at [positionMs]. When it can be read, this half
+     * is known exactly from here on, and the clip comes back cut close to its moment.
+     */
+    suspend fun readRecapClock(clip: RecapClip, positionMs: Long, jpeg: ByteArray): RecapClockResult {
+        val clock = when (val reading = matchClockClient.read(jpeg)) {
+            is ClockReading.Read -> reading.clock
+            ClockReading.NotVisible -> return RecapClockResult.TryAnother
+            ClockReading.Unavailable -> return RecapClockResult.GiveUp
+        }
+        val recap = _matchRecap.value ?: return RecapClockResult.GiveUp
+        val shiftMs = MatchRecap.shiftFromClock(recap.guessed, clip.half, clock, clip.archiveStartMs + positionMs)
+            ?: return RecapClockResult.TryAnother
+        return shiftRecapHalf(recap, clip, shiftMs)?.let { RecapClockResult.Moved(it) } ?: RecapClockResult.GiveUp
+    }
+
+    /** Moves the half of [clip] to [shiftMs] from the reckoned time. Returns the clip as it is now. */
+    private fun shiftRecapHalf(recap: RecapPlayback, clip: RecapClip, shiftMs: Long): RecapClip? {
+        val shifts = recap.halfShifts + (clip.half to shiftMs)
         val at = recap.clips.indexOfFirst { it.half == clip.half && it.eventAtMs == clip.eventAtMs }
-        if (at < 0) return false
+        if (at < 0) return null
+        val movedClip = MatchRecap.shifted(clip, shiftMs - MatchRecap.shiftOf(recap.halfShifts, clip.half))
         val source = MatchRecap.onAir(recap.guessed, shifts)
         val moved = source.moments
         // A trial stops at a match minute, which is now known better too.
@@ -4302,7 +4332,7 @@ class LuminaViewModel(
             .map { (i, _) -> moved[i] }
         _matchRecap.value = recap.copy(
             moments = moved,
-            clips = recap.clips.take(at) + MatchRecap.shifted(clip, shiftMs) +
+            clips = recap.clips.take(at) + movedClip +
                 MatchRecap.clips(after, untilMs, System.currentTimeMillis(), null),
             untilMs = untilMs,
             timelineEndMs = joinAtMs ?: recap.timelineEndMs,
@@ -4310,7 +4340,7 @@ class LuminaViewModel(
             measured = true,
             halfShifts = shifts
         )
-        return true
+        return movedClip
     }
 
     /**

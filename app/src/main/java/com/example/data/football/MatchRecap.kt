@@ -50,6 +50,11 @@ data class RecapClip(
 
     /** Where the viewing starts inside the loaded stream, when the stream can be seeked. */
     val skipMs: Long get() = startMs - archiveStartMs
+
+    /** [moved] played from the stream that was loaded for this clip, or null when it is not all in it. */
+    fun withRoomFor(moved: RecapClip): RecapClip? = moved.copy(archiveStartMs = archiveStartMs)
+        .takeIf { moved.startMs >= archiveStartMs && it.endPositionMs <= archiveMinutes * MatchRecap.MINUTE }
+
     val endPositionMs: Long get() = endMs - archiveStartMs
     /** With room to go on after the clip's end, when the goal was not in it. */
     val archiveMinutes: Int get() = ((endPositionMs + MatchRecap.GO_ON_MS + MatchRecap.MINUTE - 1) / MatchRecap.MINUTE).toInt() + 1
@@ -193,6 +198,20 @@ object MatchRecap {
     fun measuredShift(clip: RecapClip, positionMs: Long): Long? =
         (clip.archiveStartMs + positionMs - REACTION_MS - clip.eventAtMs)
             .takeIf { clip.canMeasure && clip.timing != RecapTiming.PITCH && it in SHIFT_RANGE_MS }
+
+    /**
+     * The shift of [half] when the channel showed [clock] at [atMs]; null when that clock can't be used.
+     * [guessed] is the source as [fromMinutes] gave it.
+     */
+    fun shiftFromClock(guessed: RecapSource, half: Int, clock: MatchClock, atMs: Long): Long? {
+        val halfBeginsAt = (half - 1) * 45
+        // Many broadcasts stop the clock at 45:00 and 90:00 and count the added time beside it.
+        if (clock.seconds == 0 && clock.minutes in setOf(45, 90)) return null
+        if (clock.minutes !in halfBeginsAt..(halfBeginsAt + 60)) return null
+        val began = atMs - ((clock.minutes - halfBeginsAt) * 60L + clock.seconds) * 1_000L
+        val reckoned = if (half == 1) guessed.kickoffAtMs else guessed.secondHalfAtMs
+        return (began - reckoned).takeIf { it in SHIFT_RANGE_MS }
+    }
 
     /** When match minute [minute] of the second half was really played; 0 when the source doesn't tell. */
     fun realTimeOfMinute(source: RecapSource, minute: Int): Long =

@@ -1029,6 +1029,7 @@ fun LuminaAuthenticatedRoot(
                     recap = recap,
                     clipUrl = { luminaViewModel.recapClipUrl(recap, it) },
                     onMark = luminaViewModel::markRecapMoment,
+                    readClock = luminaViewModel::readRecapClock,
                     onFinish = luminaViewModel::finishMatchRecap,
                     onSilenced = { isPlayerSilenced = it },
                     onClose = luminaViewModel::closeMatchRecap
