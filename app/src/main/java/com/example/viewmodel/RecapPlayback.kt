@@ -1,0 +1,48 @@
+package com.example.viewmodel
+
+import com.example.data.football.FootballFixture
+import com.example.data.football.RecapClip
+import com.example.data.football.RecapMoment
+import com.example.data.local.CachedChannelEntity
+import java.util.TimeZone
+
+/** Where "מה פספסתי?" lands after its last clip. */
+sealed interface RecapEnding {
+    /** The match is on now: the live channel. */
+    data object Live : RecapEnding
+    /** A trial on a finished match, as if it were on now: the archive from [atMs]. */
+    data class JoinAt(val atMs: Long) : RecapEnding
+    /** The whole match was shown: a closing card. */
+    data object Card : RecapEnding
+}
+
+data class RecapPlayback(
+    val fixture: FootballFixture,
+    val channel: CachedChannelEntity,
+    val playlistId: String,
+    val serverTimeZone: TimeZone?,
+    val moments: List<RecapMoment>,
+    /** Moments after this are left out: now, or the minute a trial pretends it is. */
+    val untilMs: Long,
+    val kickoffAtMs: Long,
+    val clips: List<RecapClip>,
+    val ending: RecapEnding,
+    /** The channel's broadcast delay is known, so the clips are cut close. */
+    val measured: Boolean
+)
+
+/** How one clip went, for judging the trial on a real provider and a real TV stick. */
+data class RecapClipResult(val minute: String, val loadMs: Long?, val marked: Boolean = false)
+
+internal object RecapReport {
+    fun averageLoadSeconds(results: List<RecapClipResult>): String? =
+        results.mapNotNull { it.loadMs }.takeIf { it.isNotEmpty() }?.average()
+            ?.let { String.format(java.util.Locale.US, "%.1f", it / 1000.0) }
+
+    fun summary(results: List<RecapClipResult>): String {
+        val played = results.count { it.loadMs != null }
+        val load = averageLoadSeconds(results) ?: return "אף רגע לא נטען מהארכיון של הספק."
+        val failed = (results.size - played).takeIf { it > 0 }?.let { ", $it לא נטענו" }.orEmpty()
+        return "הוצגו $played רגעים$failed. זמן טעינה ממוצע: $load שניות."
+    }
+}
