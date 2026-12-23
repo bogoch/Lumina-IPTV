@@ -32,14 +32,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,9 +68,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -114,11 +128,12 @@ private const val RETRY_PAUSE_MS = 1_500L
 /** A jump shorter than this costs more waiting than it saves. */
 private const val MIN_SKIP_MS = 3_000L
 private const val CONTROLS_VISIBLE_MS = 5_000L
+private const val SEEK_STEP_MS = 10_000L
 private val okKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
 private val screenKeys = okKeys + setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
 private const val NOTE_MS = 4_000L
-/** After the viewer marked the moment, its replays and joy are enough. */
-private const val AFTER_MARK_MS = 12_000L
+/** After the viewer marked the moment there is still time for the celebration and the replays. */
+private const val AFTER_MARK_MS = 80_000L
 
 /**
  * "מה פספסתי?": plays the clips of [recap] one after the other from the provider's archive, then
@@ -146,6 +161,8 @@ fun MatchRecapScreen(
     var index by remember { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }
     var widened by remember { mutableStateOf(false) }
+    /** The clip already goes on past its end, looking for the goal. */
+    var isLonger by remember { mutableStateOf(false) }
     var current by remember { mutableStateOf(recap.clips.first()) }
     var isLoading by remember { mutableStateOf(true) }
     var isDone by remember { mutableStateOf(false) }
@@ -183,9 +200,42 @@ fun MatchRecapScreen(
         noteJob = scope.launch { note = text; delay(NOTE_MS); note = null }
     }
 
+    // isLoading at once: a second press must not act on the clip that is on its way out.
     fun advance() {
         widened = false
+        isLoading = true
         if (index + 1 < latestClips.size) index++ else isDone = true
+    }
+
+    fun previous() {
+        if (isDone) return
+        widened = false
+        isLoading = true
+        if (index > 0) index-- else attempt++
+    }
+
+    fun seekBy(deltaMs: Long) {
+        if (isLoading || isDone) return
+        if (!player.isCurrentMediaItemSeekable) {
+            // This provider only sends the archive from a whole minute on.
+            if (deltaMs < 0) {
+                isLoading = true
+                attempt++
+                showNote("הספק לא מאפשר להריץ, אז הקטע מתחיל מחדש.")
+            } else showNote("הספק לא מאפשר להריץ קדימה בתוך הקטע.")
+            return
+        }
+        val target = player.currentPosition + deltaMs
+        if (target >= endPositionMs) return advance()
+        if (target < 0L && !widened) {
+            // Before what was loaded: the same moment again, from a minute before it.
+            widened = true
+            isLoading = true
+            attempt++
+            return
+        }
+        player.seekTo(target.coerceAtLeast(0L))
+        showNote(if (deltaMs < 0) "10 שניות אחורה" else "10 שניות קדימה")
     }
 
     var isPaused by remember { mutableStateOf(false) }
@@ -205,6 +255,7 @@ fun MatchRecapScreen(
         } ?: run { isDone = true; return@LaunchedEffect }
         current = clip
         endPositionMs = clip.endPositionMs
+        isLonger = false
         isLoading = true
         val askedAt = SystemClock.elapsedRealtime()
         val loaded = player.loadClip(latestUrl(clip), clip)
@@ -269,19 +320,29 @@ fun MatchRecapScreen(
                 isLoading = isLoading,
                 note = note,
                 onNext = ::advance,
+                onPrevious = ::previous,
+                onSeek = ::seekBy,
                 onMark = {
                     val at = player.currentPosition
                     if (!isLoading && onMark(current, at)) {
                         results[index]?.let { results = results + (index to it.copy(marked = true)) }
-                        endPositionMs = minOf(endPositionMs, at + AFTER_MARK_MS)
-                        showNote("סומן. הקטעים הבאים יתאימו לערוץ הזה.")
+                        endPositionMs = maxOf(endPositionMs, at + AFTER_MARK_MS)
+                        showNote("מעכשיו הקטעים בערוץ הזה יתחילו קצת לפני הגול.")
                     } else if (!isLoading) {
-                        showNote("לא סומן: מוקדם מדי. לחץ כשרואים את השער.")
+                        showNote("מוקדם מדי. לחץ ברגע שרואים את הגול.")
                     }
                 },
                 onNotSeen = {
-                    widened = true
-                    attempt++
+                    if (!isLoading && !isLonger) {
+                        // Usually the broadcast is just later than expected: go on from here.
+                        isLonger = true
+                        endPositionMs = maxOf(endPositionMs, player.currentPosition) + MatchRecap.GO_ON_MS
+                        showNote("ממשיך לחפש עוד שתי דקות. לחיצה נוספת תתחיל מדקה לפני.")
+                    } else {
+                        widened = true
+                        isLoading = true
+                        attempt++
+                    }
                 },
                 isPaused = isPaused && !isLoading,
                 onTogglePause = { player.togglePlay(hasError = false) },
@@ -378,6 +439,8 @@ internal fun RecapOverlay(
     note: String? = null,
     onTogglePause: () -> Unit = {},
     onNext: () -> Unit,
+    onPrevious: () -> Unit = {},
+    onSeek: (Long) -> Unit = {},
     onMark: () -> Unit,
     onNotSeen: () -> Unit,
     onSkipAll: () -> Unit
@@ -386,6 +449,7 @@ internal fun RecapOverlay(
     val initialFocus = rememberTvInitialFocus(Unit)
     val edge = if (isTv) 40.dp else 16.dp
     val canMark = clip.canMeasure
+    val latestSeek by rememberUpdatedState(onSeek)
     // The controls leave the picture after a few seconds. They stay composed, so the remote's
     // focus stays where it was.
     var touched by remember { mutableIntStateOf(0) }
@@ -405,8 +469,17 @@ internal fun RecapOverlay(
             .fillMaxSize()
             .then(initialFocus.container)
             .onPreviewKeyEvent { event ->
+                // The timeline runs left to right, like in the main player, also in Hebrew.
+                val seekMs = when (event.key) {
+                    Key.MediaRewind -> -SEEK_STEP_MS
+                    Key.MediaFastForward -> SEEK_STEP_MS
+                    Key.DirectionLeft -> if (isShown) 0L else -SEEK_STEP_MS
+                    Key.DirectionRight -> if (isShown) 0L else SEEK_STEP_MS
+                    else -> 0L
+                }
                 when {
                     event.key == Key.Back -> false
+                    seekMs != 0L && event.type == KeyEventType.KeyDown -> { onSeek(seekMs); true }
                     event.type == KeyEventType.KeyUp && swallowed == event.key -> { swallowed = null; true }
                     // Pause and volume keys go on to the system.
                     event.type != KeyEventType.KeyDown || event.key !in screenKeys -> false
@@ -416,15 +489,16 @@ internal fun RecapOverlay(
                         swallowed = event.key
                         isShown = true
                         touched++
-                        // One press at the right moment, without looking for the button.
-                        if (event.key in okKeys) {
-                            if (isPaused) onTogglePause() else if (canMark && !recap.measured) onMark()
-                        }
                         true
                     }
                 }
             }
-            .pointerInput(Unit) { detectTapGestures { touched++ } }
+            .pointerInput(isTv) {
+                detectTapGestures(
+                    onDoubleTap = if (isTv) null else { at -> latestSeek(if (at.x < size.width / 2f) -SEEK_STEP_MS else SEEK_STEP_MS) },
+                    onTap = { touched++ }
+                )
+            }
     ) {
         if (isLoading) {
             Column(
@@ -438,7 +512,7 @@ internal fun RecapOverlay(
         }
         if (!isShown) {
             Text(
-                if (note != null) note else if (isTv && canMark && !recap.measured) "${minuteLabel(clip.minute)}, רואים את השער? לחץ OK" else minuteLabel(clip.minute),
+                note ?: minuteLabel(clip.minute),
                 style = MaterialTheme.typography.titleMedium,
                 color = PlatinumText,
                 modifier = Modifier
@@ -489,16 +563,30 @@ internal fun RecapOverlay(
             if (!isLoading) {
                 Text(minuteLabel(clip.minute), style = MaterialTheme.typography.headlineMedium, color = PlatinumText)
             }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 12.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RecapIconButton(Icons.Filled.SkipPrevious, "הרגע הקודם", Modifier.testTag("recap_previous"), onClick = onPrevious)
+                    RecapIconButton(Icons.Filled.Replay10, "10 שניות אחורה", Modifier.testTag("recap_back")) { touched++; onSeek(-SEEK_STEP_MS) }
+                    RecapIconButton(
+                        if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (isPaused) "המשך" else "השהה",
+                        Modifier.focusRequester(initialFocus.requester).testTag("recap_pause"), isPrimary = true
+                    ) { touched++; onTogglePause() }
+                    RecapIconButton(Icons.Filled.Forward10, "10 שניות קדימה", Modifier.testTag("recap_forward")) { touched++; onSeek(SEEK_STEP_MS) }
+                    RecapIconButton(Icons.Filled.SkipNext, "הרגע הבא", Modifier.testTag("recap_next"), onClick = onNext)
+                }
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                RecapButton(
-                    "הרגע הבא", isPrimary = true,
-                    modifier = Modifier.focusRequester(initialFocus.requester).testTag("recap_next"), onClick = onNext
-                )
-                RecapButton(if (isPaused) "המשך" else "השהה", modifier = Modifier.testTag("recap_pause"), onClick = onTogglePause)
-                if (canMark) RecapButton("זה קרה עכשיו", modifier = Modifier.testTag("recap_mark"), onClick = onMark)
+                // Optional: the clips are long enough without it. Again on a measured channel corrects it.
+                if (canMark) {
+                    RecapButton("זה קרה עכשיו", modifier = Modifier.testTag("recap_mark"), onClick = onMark)
+                }
                 RecapButton("לא ראיתי את זה", modifier = Modifier.testTag("recap_not_seen"), onClick = onNotSeen)
                 if (recap.ending != RecapEnding.Card) {
                     RecapButton(
@@ -507,19 +595,13 @@ internal fun RecapOverlay(
                     )
                 }
             }
-            if (note != null || (canMark && !recap.measured)) {
-                Text(
-                    note ?: "כשרואים את השער, לחיצה על \"זה קרה עכשיו\" מכוונת את הקטעים הבאים בערוץ הזה.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SlateMutedText
-                )
-            }
+            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = PlatinumText)
             RecapTimeline(recap, clip)
         }
     }
 }
 
-/** From kickoff (right) to now (left): only the moments already shown. */
+/** From kickoff (left) to now (right), as every timeline in the app: only the moments already shown. */
 @Composable
 private fun RecapTimeline(recap: RecapPlayback, clip: RecapClip) {
     val span = (recap.timelineEndMs - recap.kickoffAtMs).coerceAtLeast(1L).toFloat()
@@ -529,23 +611,48 @@ private fun RecapTimeline(recap: RecapPlayback, clip: RecapClip) {
         Canvas(Modifier.fillMaxWidth().height(18.dp)) {
             val bar = 5.dp.toPx()
             val top = (size.height - bar) / 2
-            val x = size.width * (1f - at(clip.eventAtMs))
+            val x = size.width * at(clip.eventAtMs)
             drawRoundRect(PlatinumText.copy(alpha = 0.25f), Offset(0f, top), Size(size.width, bar), CornerRadius(bar))
-            drawRoundRect(ElectricSapphireBright, Offset(x, top), Size(size.width - x, bar), CornerRadius(bar))
-            shown.forEach { drawCircle(ElectricSapphireBright, 6.dp.toPx(), Offset(size.width * (1f - at(it)), size.height / 2)) }
+            drawRoundRect(ElectricSapphireBright, Offset(0f, top), Size(x, bar), CornerRadius(bar))
+            shown.forEach { drawCircle(ElectricSapphireBright, 6.dp.toPx(), Offset(size.width * at(it), size.height / 2)) }
             drawCircle(PlatinumText, 9.dp.toPx(), Offset(x.coerceIn(9.dp.toPx(), size.width - 9.dp.toPx()), size.height / 2))
         }
         // A match that is over has nothing to land in, and its length would hint at extra time.
         if (recap.ending != RecapEnding.Card) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("פתיחה", style = MaterialTheme.typography.labelMedium, color = SlateMutedText)
-                Text(
-                    if (recap.ending == RecapEnding.Live) "שידור חי" else "המשך המשחק",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (recap.ending == RecapEnding.Live) LiveCrimsonText else SlateMutedText
-                )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("פתיחה", style = MaterialTheme.typography.labelMedium, color = SlateMutedText)
+                    Text(
+                        if (recap.ending == RecapEnding.Live) "שידור חי" else "המשך המשחק",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (recap.ending == RecapEnding.Live) LiveCrimsonText else SlateMutedText
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun RecapIconButton(
+    icon: ImageVector,
+    description: String,
+    modifier: Modifier = Modifier,
+    isPrimary: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .size(if (isPrimary) 60.dp else 52.dp)
+            .luminaInteractive(shape = CircleShape, unfocusedBorderColor = if (isPrimary) Color.Transparent else ObsidianGlassBorder, onClick = onClick)
+            .background(if (isPrimary) ElectricSapphireBright else ObsidianSurfaceElevated.copy(alpha = 0.9f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon, contentDescription = description,
+            tint = if (isPrimary) MaterialTheme.colorScheme.onPrimary else PlatinumText,
+            modifier = Modifier.size(if (isPrimary) 34.dp else 28.dp)
+        )
     }
 }
 

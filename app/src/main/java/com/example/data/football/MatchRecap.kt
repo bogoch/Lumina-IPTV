@@ -32,27 +32,35 @@ data class RecapClip(
     /** Where the viewing starts inside the loaded stream, when the stream can be seeked. */
     val skipMs: Long get() = startMs - archiveStartMs
     val endPositionMs: Long get() = endMs - archiveStartMs
-    val archiveMinutes: Int get() = ((endPositionMs + MatchRecap.MINUTE - 1) / MatchRecap.MINUTE).toInt() + 1
+    /** With room to go on after the clip's end, when the goal was not in it. */
+    val archiveMinutes: Int get() = ((endPositionMs + MatchRecap.GO_ON_MS + MatchRecap.MINUTE - 1) / MatchRecap.MINUTE).toInt() + 1
 }
 
 /**
  * "מה פספסתי?": turns the goals, red cards and penalties of a match into short clips of the
  * provider's archive. Pure logic.
  *
- * A broadcast runs behind the pitch, by a delay that differs between channels. Until the viewer
- * marks a goal on a channel the clips are wide enough for the usual delays; after that they are
- * cut around the measured one.
+ * A clip shows the build-up, the goal, the celebration and the replays. A broadcast runs behind the
+ * pitch, by a delay that differs between channels: the clips are wide enough for the usual delays,
+ * and start closer to the goal on a channel whose delay the viewer marked.
  */
 object MatchRecap {
     const val MINUTE = 60_000L
+    /** How much longer a clip plays when the viewer has not seen the goal yet. */
+    const val GO_ON_MS = 120_000L
 
     /** Moments this close are one story (a saved penalty and its rebound): one clip. */
-    private const val MERGE_MS = 45_000L
+    private const val MERGE_MS = 100_000L
 
-    private const val LEAD_MS = 25_000L
-    private const val TAIL_MS = 20_000L
-    private const val UNMEASURED_LEAD_MS = 15_000L
-    private const val UNMEASURED_TAIL_MS = 45_000L
+    /** The source's clock can be some seconds late too, so the goal may come early in the clip. */
+    private const val LEAD_MS = 30_000L
+    /** Replays come after the celebration, about a minute after the goal. */
+    private const val TAIL_MS = 80_000L
+    private const val UNMEASURED_LEAD_MS = 30_000L
+    private const val UNMEASURED_TAIL_MS = 115_000L
+    /** A fresh clip may be cut short, but not before the goal itself was surely seen. */
+    private const val MIN_TAIL_MS = 20_000L
+    private const val UNMEASURED_MIN_TAIL_MS = 45_000L
     private const val WIDE_LEAD_MS = 60_000L
     private const val WIDE_TAIL_MS = 180_000L
 
@@ -125,12 +133,15 @@ object MatchRecap {
             val last = groups.lastOrNull()
             if (last != null && m.atMs - last.last().atMs <= MERGE_MS) last += m else groups += mutableListOf(m)
         }
+        val archivedUntil = nowMs - ARCHIVE_LAG_MS
+        val minTail = if (delayMs == null) UNMEASURED_MIN_TAIL_MS else delayMs + MIN_TAIL_MS
         return groups
+            .filter { it.last().atMs + minTail <= archivedUntil }
             .map { g ->
                 if (delayMs == null) clip(g.first(), g.last().atMs, 0L, UNMEASURED_LEAD_MS, UNMEASURED_TAIL_MS)
                 else clip(g.first(), g.last().atMs, delayMs, LEAD_MS, TAIL_MS)
             }
-            .filter { it.endMs <= nowMs - ARCHIVE_LAG_MS }
+            .map { it.copy(endMs = minOf(it.endMs, archivedUntil)) }
     }
 
     /** The same moment with a lot of room around it, for when it was not in the clip. */

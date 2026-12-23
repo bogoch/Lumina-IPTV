@@ -64,8 +64,10 @@ class MatchRecapTest {
             assertEquals(0L, clip.archiveStartMs % 60_000L)
             assertTrue(clip.skipMs in 0L until 60_000L)
             assertTrue(clip.startMs <= clip.eventAtMs - 10_000L)
-            assertTrue(clip.endMs >= clip.eventAtMs + 40_000L)
-            assertTrue(clip.archiveMinutes * 60_000L >= clip.endPositionMs)
+            // 40 s of delay, and then more than a minute for the celebration and the replays.
+            assertTrue(clip.endMs >= clip.eventAtMs + 110_000L)
+            // Loaded with room to go on when the goal was not seen yet.
+            assertTrue(clip.archiveMinutes * 60_000L >= clip.endPositionMs + 120_000L)
         }
     }
 
@@ -77,8 +79,8 @@ class MatchRecapTest {
         assertEquals(70_000L, delay)
         val next = MatchRecap.clips(leeds.moments, later, later, delay)[2]
         val seenAt = next.eventAtMs + 70_000L
-        assertEquals(25_000L, seenAt - next.startMs)
-        assertEquals(20_000L, next.endMs - seenAt)
+        assertEquals(30_000L, seenAt - next.startMs)
+        assertEquals(80_000L, next.endMs - seenAt)
         assertNull(MatchRecap.measuredDelay(first, 20 * 60_000L))
     }
 
@@ -106,6 +108,13 @@ class MatchRecapTest {
     @Test fun aGoalOfThisMinuteIsNotInTheArchiveYet() {
         val now = ms("2026-12-19T16:49:45Z")
         assertEquals(listOf("45+3", "78"), MatchRecap.clips(leeds.moments, now, now, null).map { it.minute })
+    }
+
+    @Test fun aFreshGoalIsShownUntilWhereTheArchiveReaches() {
+        val now = ms("2026-12-19T16:51:15Z")
+        val last = MatchRecap.clips(leeds.moments, now, now, null).last()
+        assertEquals("86", last.minute)
+        assertEquals(now - 60_000L, last.endMs)
     }
 
     @Test fun widenedClipHasRoomForALateBroadcast() {

@@ -729,28 +729,34 @@ class AppScreensScreenshotTest {
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun recap_tv() = capture("recap_tv") { RecapControls(true) }
 
-    /** After a few seconds only the minute stays on the picture; OK then marks the goal, once. */
+    /** After a few seconds only the minute stays on the picture: the arrows then seek, OK brings the controls back. */
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     @kotlin.OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     fun recap_watching_tv() {
-        var marks = 0
-        var nexts = 0
+        val seeks = mutableListOf<Long>()
+        var pauses = 0
         val recap = recap(com.example.viewmodel.RecapEnding.Live)
         capture("recap_watching_tv", beforeCapture = {
             composeRule.mainClock.advanceTimeBy(6000)
         }) {
             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF1D5A33))) {
-                com.example.ui.player.RecapOverlay(recap, recap.clips[2], false, onNext = { nexts++ }, onMark = { marks++ }, onNotSeen = {}, onSkipAll = {})
+                com.example.ui.player.RecapOverlay(
+                    recap, recap.clips[2], false, onNext = {}, onMark = {}, onNotSeen = {}, onSkipAll = {},
+                    onTogglePause = { pauses++ }, onSeek = { seeks += it }
+                )
             }
         }
-        fun pressOk() {
-            composeRule.onNodeWithTag("recap_next").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionCenter) }
+        fun press(key: androidx.compose.ui.input.key.Key) {
+            composeRule.onNodeWithTag("recap_pause").performKeyInput { pressKey(key) }
             composeRule.mainClock.advanceTimeBy(300)
         }
-        pressOk()
-        org.junit.Assert.assertEquals(1 to 0, marks to nexts)
-        pressOk()
-        org.junit.Assert.assertEquals(1 to 1, marks to nexts)
+        press(androidx.compose.ui.input.key.Key.DirectionLeft)
+        press(androidx.compose.ui.input.key.Key.DirectionRight)
+        org.junit.Assert.assertEquals(listOf(-10_000L, 10_000L), seeks)
+        press(androidx.compose.ui.input.key.Key.DirectionCenter)
+        org.junit.Assert.assertEquals("only shows the controls", 0, pauses)
+        press(androidx.compose.ui.input.key.Key.DirectionCenter)
+        org.junit.Assert.assertEquals(1, pauses)
     }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
