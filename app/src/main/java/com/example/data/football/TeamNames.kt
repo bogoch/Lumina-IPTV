@@ -36,8 +36,8 @@ object TeamNames {
         club(listOf("hapoel haifa"), "הפועל חיפה", "ה. חיפה"),
         club(listOf("maccabi netanya"), "מכבי נתניה", "מ. נתניה"),
         club(listOf("bnei sakhnin", "sakhnin"), "בני סכנין", "ב. סכנין", "סכנין"),
-        club(listOf("hapoel jerusalem"), "הפועל ירושלים", "הפועל י-ם", "ה. י-ם"),
-        club(listOf("maccabi bnei reineh", "bnei reineh", "reineh"), "מכבי בני ריינה", "בני ריינה", "ריינה"),
+        club(listOf("hapoel jerusalem", "hapoel katamon jerusalem"), "הפועל ירושלים", "הפועל י-ם", "ה. י-ם"),
+        club(listOf("maccabi bnei reineh", "bnei reineh", "reineh", "bnei raina"), "מכבי בני ריינה", "בני ריינה", "ריינה"),
         club(listOf("fc ashdod", "ms ashdod", "ashdod"), "מ.ס. אשדוד", "אשדוד"),
         club(listOf("ironi kiryat shmona", "kiryat shmona"), "עירוני קריית שמונה", "קריית שמונה", "קרית שמונה", "ק. שמונה"),
         club(listOf("ironi tiberias", "tiberias"), "עירוני טבריה", "ע. טבריה", "טבריה"),
@@ -46,6 +46,31 @@ object TeamNames {
         club(listOf("hapoel petah tikva", "hapoel petach tikva"), "הפועל פתח תקווה", "הפועל פ\"ת", "ה. פ\"ת"),
         club(listOf("bnei yehuda"), "בני יהודה"),
         club(listOf("hapoel kfar saba"), "הפועל כפר סבא", "ה. כ\"ס"),
+        // Israel, second division and State Cup
+        club(listOf("hapoel acre", "hapoel akko"), "הפועל עכו"),
+        club(listOf("hapoel afula"), "הפועל עפולה"),
+        club(listOf("hapoel kfar shalem"), "הפועל כפר שלם"),
+        club(listOf("hapoel ra'anana"), "הפועל רעננה"),
+        club(listOf("hapoel rishon lezion"), "הפועל ראשון לציון", "הפועל ראשל\"צ"),
+        club(listOf("hapoel ramat gan"), "הפועל רמת גן", "הפועל ר\"ג"),
+        club(listOf("hapoel ramat hasharon"), "הפועל רמת השרון"),
+        club(listOf("hapoel nof hagalil"), "הפועל נוף הגליל"),
+        club(listOf("hapoel umm al-fahm"), "הפועל אום אל פחם"),
+        club(listOf("hapoel herzliya"), "הפועל הרצליה"),
+        club(listOf("hapoel ironi karmiel"), "הפועל עירוני כרמיאל", "הפועל כרמיאל"),
+        club(listOf("hapoel rahat"), "הפועל רהט"),
+        club(listOf("hapoel sderot"), "הפועל שדרות"),
+        club(listOf("hapoel azor"), "הפועל אזור"),
+        club(listOf("ironi modi'in"), "עירוני מודיעין"),
+        club(listOf("ironi nesher"), "עירוני נשר"),
+        club(listOf("kafr qasim"), "מ.ס. כפר קאסם", "כפר קאסם"),
+        club(listOf("kiryat yam sc"), "מ.ס. קריית ים", "קריית ים"),
+        club(listOf("maccabi ahi nazareth", "maccabi akhi nazareth"), "מכבי אחי נצרת", "אחי נצרת"),
+        club(listOf("maccabi herzliya"), "מכבי הרצליה"),
+        club(listOf("maccabi kabilio jaffa"), "מכבי קביליו יפו", "מכבי יפו"),
+        club(listOf("maccabi kiryat gat"), "מכבי קריית גת"),
+        club(listOf("maccabi kiryat malachi"), "מכבי קריית מלאכי"),
+        club(listOf("maccabi yavne"), "מכבי יבנה"),
         // England
         club(listOf("arsenal"), "ארסנל"),
         club(listOf("liverpool"), "ליברפול"),
@@ -225,6 +250,70 @@ object TeamNames {
         club(listOf("apoel"), "אפואל")
     )
 
+    /**
+     * National teams, apart from [entries]: a country's name is found only as the whole name of a team,
+     * because "ישראל" or "צרפת" in a guide text is seldom about football.
+     */
+    private val nationalTeams: List<Entry> = listOf(
+        club(listOf("Israel"), "ישראל", "נבחרת ישראל"),
+        club(listOf("Albania"), "אלבניה"),
+        club(listOf("Andorra"), "אנדורה"),
+        club(listOf("Armenia"), "ארמניה"),
+        club(listOf("Austria"), "אוסטריה"),
+        club(listOf("Azerbaijan"), "אזרבייג'ן"),
+        club(listOf("Belarus"), "בלארוס"),
+        club(listOf("Belgium"), "בלגיה"),
+        club(listOf("Bosnia-Herzegovina", "Bosnia and Herzegovina"), "בוסניה והרצגובינה", "בוסניה"),
+        club(listOf("Bulgaria"), "בולגריה"),
+        club(listOf("Croatia"), "קרואטיה"),
+        club(listOf("Cyprus"), "קפריסין"),
+        club(listOf("Czechia", "Czech Republic"), "צ'כיה"),
+        club(listOf("Denmark"), "דנמרק"),
+        club(listOf("England"), "אנגליה"),
+        club(listOf("Estonia"), "אסטוניה"),
+        club(listOf("Faroe Islands"), "איי פארו"),
+        club(listOf("Finland"), "פינלנד"),
+        club(listOf("France"), "צרפת"),
+        club(listOf("Georgia"), "גאורגיה"),
+        club(listOf("Germany"), "גרמניה"),
+        club(listOf("Gibraltar"), "גיברלטר"),
+        club(listOf("Greece"), "יוון"),
+        club(listOf("Hungary"), "הונגריה"),
+        club(listOf("Iceland"), "איסלנד"),
+        club(listOf("Republic of Ireland", "Ireland", "Rep of Ireland"), "אירלנד"),
+        club(listOf("Italy"), "איטליה"),
+        club(listOf("Kazakhstan"), "קזחסטן"),
+        club(listOf("Kosovo"), "קוסובו"),
+        club(listOf("Latvia"), "לטביה"),
+        club(listOf("Liechtenstein"), "ליכטנשטיין"),
+        club(listOf("Lithuania"), "ליטא"),
+        club(listOf("Luxembourg"), "לוקסמבורג"),
+        club(listOf("Malta"), "מלטה"),
+        club(listOf("Moldova"), "מולדובה"),
+        club(listOf("Montenegro"), "מונטנגרו"),
+        club(listOf("Netherlands"), "הולנד"),
+        club(listOf("North Macedonia"), "צפון מקדוניה", "מקדוניה"),
+        club(listOf("Northern Ireland"), "צפון אירלנד"),
+        club(listOf("Norway"), "נורווגיה"),
+        club(listOf("Poland"), "פולין"),
+        club(listOf("Portugal"), "פורטוגל"),
+        club(listOf("Romania"), "רומניה"),
+        club(listOf("San Marino"), "סן מרינו"),
+        club(listOf("Scotland"), "סקוטלנד"),
+        club(listOf("Serbia"), "סרביה"),
+        club(listOf("Slovakia"), "סלובקיה"),
+        club(listOf("Slovenia"), "סלובניה"),
+        club(listOf("Spain"), "ספרד"),
+        club(listOf("Sweden"), "שוודיה"),
+        club(listOf("Switzerland"), "שווייץ"),
+        club(listOf("Türkiye", "Turkey"), "טורקיה"),
+        club(listOf("Ukraine"), "אוקראינה"),
+        club(listOf("Wales"), "וויילס")
+    )
+
+    /** Says nothing about a match on an Israeli channel. The other side, or "נבחרת ישראל", does. */
+    private val tooCommon = setOf("israel", "ישראל")
+
     private val prefixLetters = listOf("ו", "ה", "ב", "ל", "מ", "ש", "כ")
 
     /**
@@ -296,6 +385,7 @@ object TeamNames {
     fun entriesFor(vararg englishNames: String): List<Entry> {
         val names = englishNames.map { normalize(it) }.filter { it.isNotBlank() }
         if (names.isEmpty()) return emptyList()
+        nationalTeams.filter { team -> team.englishKeys.any { it in names } }.takeIf { it.isNotEmpty() }?.let { return it }
         return entries.filter { entry ->
             entry.englishKeys.any { key -> names.any { containsTerm(it, key) } }
         }.sortedByDescending { entry ->
@@ -315,7 +405,7 @@ object TeamNames {
             out += entry.englishKeys.filter { it.length >= 3 }
             out += entry.hebrew.filter { it.length >= 2 }
         }
-        return out
+        return out - tooCommon
     }
 
     /** Clubs from the table mentioned in [normalizedText]. */

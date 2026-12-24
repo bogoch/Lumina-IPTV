@@ -236,4 +236,83 @@ class HighlightlyTest {
         hl.details(fixture, QuotaUse.USER)
         assertEquals(2, server.paths.size)
     }
+
+    private fun cupMatch(id: Int, date: String, state: String) =
+        """{"id":$id,"date":"$date","state":{"description":"$state","score":{"current":"1 - 0"}},"league":{"id":327568},
+            "homeTeam":{"id":1,"name":"Hapoel Tel Aviv"},"awayTeam":{"id":2,"name":"Maccabi Tel Aviv"}}"""
+
+    private fun cupSeason(total: Int, vararg matches: String) =
+        """{"data":[${matches.joinToString(",")}],"pagination":{"totalCount":$total,"offset":0,"limit":100}}"""
+
+    @Test
+    fun aCupSeasonIsOneRequestForAllItsDays() = runTest {
+        val server = FakeServer().apply {
+            dayBody = cupSeason(2, cupMatch(1, "2026-12-20T12:00:00.000Z", "Finished"), cupMatch(2, "2026-12-27T12:00:00.000Z", "Not started"))
+        }
+        var now = Highlightly.parseTimestampUtc("2026-12-24T10:00:00")
+        val hl = client(server) { now }
+        assertNull(hl.scoreboard("isr.cup", "גביע", "2026-12-27", QuotaUse.CACHE_ONLY))
+        assertTrue(server.paths.isEmpty())
+
+        assertEquals(listOf("hl_2"), hl.scoreboard("isr.cup", "גביע", "2026-12-27", QuotaUse.USER)!!.map { it.eventId })
+        assertEquals(listOf("hl_1"), hl.scoreboard("isr.cup", "גביע", "2026-12-20", QuotaUse.USER)!!.map { it.eventId })
+        assertTrue(hl.scoreboard("isr.cup", "גביע", "2026-12-24", QuotaUse.USER)!!.isEmpty())
+        assertEquals(1, hl.scoreboard("isr.cup", "גביע", "2026-12-27", QuotaUse.CACHE_ONLY)!!.size)
+        assertEquals(1, server.paths.size)
+        // An answer from the season's list is as old as the list.
+        assertEquals(now, hl.scoreboardFetchedAtMs("isr.cup", "2026-12-27"))
+
+        // The match began: its day is asked for, and again only after three minutes.
+        now = Highlightly.parseTimestampUtc("2026-12-24T23:00:00") + 61 * 3_600_000L
+        hl.scoreboard("isr.cup", "גביע", "2026-12-27", QuotaUse.USER)
+        val asked = server.paths.size
+        now += 60_000L
+        server.dayBody = cupSeason(1, cupMatch(2, "2026-12-27T12:00:00.000Z", "Second half"))
+        assertFalse(hl.scoreboard("isr.cup", "גביע", "2026-12-27", QuotaUse.USER)!!.single().isLive)
+        now += 3 * 60_000L
+        assertTrue(hl.scoreboard("isr.cup", "גביע", "2026-12-27", QuotaUse.USER)!!.single().isLive)
+        assertEquals(asked + 1, server.paths.size)
+    }
+
+    @Test
+    fun aCupSeasonThatIsNotWholeIsNotTrusted() = runTest {
+        val server = FakeServer().apply { dayBody = cupSeason(130, cupMatch(1, "2026-12-20T12:00:00.000Z", "Finished")) }
+        val hl = client(server) { Highlightly.parseTimestampUtc("2026-12-24T10:00:00") }
+        hl.scoreboard("isr.cup", "גביע", "2026-12-20", QuotaUse.USER)
+        hl.scoreboard("isr.cup", "גביע", "2026-12-21", QuotaUse.USER)
+        // The season once, then each day by itself.
+        assertEquals(3, server.paths.size)
+    }
+
+    @Test
+    fun aScoreFromTheDetailsIsNotReplacedByTheOlderSeasonList() = runTest {
+        val server = FakeServer().apply {
+            dayBody = cupSeason(1, cupMatch(1323788301, "2026-12-05T13:30:00.000Z", "Not started"))
+            matchBody = liveMatchBody()
+            lineupBody = resource("lineups.json")
+        }
+        var now = Highlightly.parseTimestampUtc("2026-12-05T13:20:00")
+        val hl = client(server) { now }
+        val upcoming = hl.scoreboard("isr.cup", "גביע", "2026-12-05", QuotaUse.USER)!!.single()
+        now += 30 * 60_000L
+        assertTrue(hl.details(upcoming, QuotaUse.USER)!!.fixture.isLive)
+        assertTrue(hl.scoreboard("isr.cup", "גביע", "2026-12-05", QuotaUse.CACHE_ONLY)!!.single().isLive)
+    }
+
+    @Test
+    fun lookingAheadFetchesTheSeasonOfACupAndNothingElse() = runTest {
+        val server = FakeServer().apply { dayBody = cupSeason(1, cupMatch(2, "2026-12-27T12:00:00.000Z", "Not started")) }
+        val hl = client(server) { Highlightly.parseTimestampUtc("2026-12-24T10:00:00") }
+        val found = (25..30).flatMap { hl.scoreboard("isr.cup", "גביע", "2026-12-$it", QuotaUse.SEASON_ONLY).orEmpty() }
+        assertEquals(listOf("hl_2"), found.map { it.eventId })
+        assertNull(hl.scoreboard("isr.1", "ליגת העל", "2026-12-26", QuotaUse.SEASON_ONLY))
+        assertEquals(1, server.paths.size)
+    }
+
+    @Test
+    fun aSeasonBeginsInJuly() {
+        assertEquals(2026, Highlightly.seasonOf("2026-07-16"))
+        assertEquals(2026, Highlightly.seasonOf("2026-12-27"))
+        assertEquals(2025, Highlightly.seasonOf("2026-05-26"))
+    }
 }

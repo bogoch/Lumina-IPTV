@@ -124,13 +124,31 @@ class MatchRecapTest {
         assertEquals(clip.eventAtMs, wide.eventAtMs)
     }
 
-    private val byMinute = MatchRecap.fromMinutes(listOf("90+2", "23", "45+6", "46", "105", "", "x"), kickoff)
+    private val byMinute = MatchRecap.fromMinutes(listOf("90+2", "23", "45+6", "46", "121", "", "x"), kickoff)
 
     @Test fun minutesBecomeReckonedTimes_inTheOrderOfTheMatch() {
         assertEquals(listOf("23", "45+6", "46", "90+2"), byMinute.moments.map { it.minute })
         assertEquals(listOf(1, 1, 2, 2), byMinute.moments.map { it.half })
         assertEquals(kickoff + 50_000L + 22 * 60_000L + 30_000L, byMinute.moments.first().atMs)
         assertEquals(RecapSource(), MatchRecap.fromMinutes(listOf("23"), 0L))
+    }
+
+    @Test fun extraTimeHasHalvesOfItsOwn() {
+        val source = MatchRecap.fromMinutes(listOf("113", "100", "90+6", "105+1"), kickoff)
+        assertEquals(listOf("90+6", "100", "105+1", "113"), source.moments.map { it.minute })
+        assertEquals(listOf(2, 3, 3, 4), source.moments.map { it.half })
+        assertEquals(kickoff + (120 + 9) * 60_000L + 30_000L, source.moments[1].atMs)
+        assertEquals(4, MatchRecap.clips(source.moments, later, later, null).size)
+
+        // 97:30 on the channel, three minutes later than reckoned.
+        val at = kickoff + (120 + 3) * 60_000L + 450_000L
+        assertEquals(180_000L, MatchRecap.shiftFromClock(source, 3, MatchClock(97, 30), at))
+        assertEquals(180_000L, MatchRecap.shiftFromClock(source, 3, MatchClock(105, 0, 20), kickoff + (120 + 3 + 15) * 60_000L + 20_000L))
+        assertNull(MatchRecap.shiftFromClock(source, 3, MatchClock(90, 0, 34), at))
+        assertNull(MatchRecap.shiftFromClock(source, 3, MatchClock(80, 0), at))
+        // The second half of extra time is late by as much, until its own clock is read.
+        assertEquals(180_000L, MatchRecap.shiftOf(mapOf(1 to 5_000L, 3 to 180_000L), 4))
+        assertEquals(5_000L, MatchRecap.shiftOf(mapOf(1 to 5_000L, 3 to 180_000L), 2))
     }
 
     @Test fun aReckonedClipHasRoomForTheUsualError() {

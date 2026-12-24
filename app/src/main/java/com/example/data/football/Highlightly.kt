@@ -8,8 +8,8 @@ import java.util.TimeZone
 
 /**
  * Parses Highlightly's football API (soccer.highlightly.net). Its free plan (100 requests a day,
- * key entered by the user in Settings) has the current Israeli Premier League season with live
- * scores, events, statistics and lineups, which ESPN and TheSportsDB do not.
+ * key entered by the user in Settings) has the current season of the Israeli leagues and cups with
+ * live scores, events, statistics and lineups, which ESPN and TheSportsDB do not.
  */
 object Highlightly {
     const val BASE_URL = "https://soccer.highlightly.net"
@@ -19,8 +19,32 @@ object Highlightly {
 
     /** Our league slug to Highlightly league id. */
     val leagueIds: Map<String, String> = mapOf(
-        "isr.1" to "326717"
+        "isr.1" to "326717",
+        "isr.2" to "325866",
+        "isr.cup" to "327568",
+        "isr.toto" to "328419",
+        "isr.super" to "561593"
     )
+
+    /** ESPN answers these with an error. */
+    val notOnEspn: Set<String> = setOf("isr.2", "isr.cup", "isr.toto", "isr.super")
+
+    /** Cups with a few match days a year: their whole season fits in one request, see [HighlightlyClient]. */
+    val seasonInOneRequest: Set<String> = setOf("isr.cup", "isr.toto", "isr.super")
+
+    /** The most matches one request returns. */
+    const val PAGE_SIZE = 100
+
+    /** The season that [day] (yyyy-MM-dd) belongs to, by the year it began in. It opens in July with the Super Cup. */
+    internal fun seasonOf(day: String): Int =
+        day.substring(0, 4).toInt() - if (day.substring(5, 7).toInt() < 7) 1 else 0
+
+    /** Whether the answer of a /matches request has all the matches there are. */
+    internal fun isWholeList(body: String): Boolean {
+        val root = JSONObject(body)
+        val total = root.optJSONObject("pagination")?.optInt("totalCount", -1) ?: -1
+        return total in 0..(root.optJSONArray("data")?.length() ?: 0)
+    }
 
     private val dropped = listOf("postponed", "cancel", "abandon", "suspend", "interrupt")
 

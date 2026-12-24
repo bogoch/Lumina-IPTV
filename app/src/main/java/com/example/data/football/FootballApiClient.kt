@@ -133,12 +133,36 @@ object FootballDirectory {
     /** ESPN's slug for the Conference League ("uefa.europa.conference" returns HTTP 400). */
     const val CONFERENCE_LEAGUE_SLUG = "uefa.europa.conf"
 
-    /** Maps slugs saved by older versions to the ones ESPN accepts. */
+    /** ESPN keeps the qualifying rounds apart; to the viewer they belong to the competition itself. */
+    private val qualifiers: Map<String, String> = mapOf(
+        "uefa.champions" to "uefa.champions_qual",
+        "uefa.europa" to "uefa.europa_qual",
+        CONFERENCE_LEAGUE_SLUG to "uefa.europa.conf_qual"
+    )
+    private val competitionOfQualifier = qualifiers.entries.associate { (competition, qualifier) -> qualifier to competition }
+
+    /** The league the viewer follows: slugs saved by older versions, and qualifying rounds, to their competition. */
     fun canonicalLeagueSlug(slug: String): String =
-        if (slug == "uefa.europa.conference") CONFERENCE_LEAGUE_SLUG else slug
+        if (slug == "uefa.europa.conference") CONFERENCE_LEAGUE_SLUG else competitionOfQualifier[slug] ?: slug
+
+    /** What to ask the sources for when [slug] is followed in [month] (1-12): qualifiers are played June to August. */
+    internal fun sourceSlugs(slug: String, month: Int): List<String> =
+        listOfNotNull(slug, qualifiers[slug]?.takeIf { month in 6..8 })
+
+    /** Followed for the Israeli national team only: the rest of its matches are left out. */
+    private val israelOnlySlugs = setOf("uefa.nations")
+
+    internal fun isListed(fixture: FootballFixture): Boolean = fixture.leagueSlug !in israelOnlySlugs ||
+        listOf(fixture.homeTeam, fixture.homeTeamFull, fixture.awayTeam, fixture.awayTeamFull)
+            .any { it.equals("Israel", ignoreCase = true) }
 
     val supportedLeagues: List<FootballLeague> = listOf(
         FootballLeague("isr.1", "ליגת העל", "ישראל"),
+        FootballLeague("isr.cup", "גביע המדינה", "ישראל"),
+        FootballLeague("isr.toto", "גביע הטוטו", "ישראל"),
+        FootballLeague("isr.super", "אלוף האלופים", "ישראל"),
+        FootballLeague("isr.2", "ליגה לאומית", "ישראל"),
+        FootballLeague("uefa.nations", "ליגת האומות", "נבחרת ישראל"),
         FootballLeague("uefa.champions", "ליגת האלופות", "אירופה"),
         FootballLeague("eng.1", "פרמייר ליג", "אנגליה"),
         FootballLeague("esp.1", "לה ליגה", "ספרד"),
@@ -151,6 +175,10 @@ object FootballDirectory {
 
     val defaultFollowedLeagueSlugs: Set<String> = setOf(
         "isr.1",
+        "isr.cup",
+        "isr.toto",
+        "isr.super",
+        "uefa.nations",
         "uefa.champions",
         "eng.1",
         "esp.1",
@@ -182,7 +210,7 @@ object FootballDirectory {
     )
 
     fun leagueNameHe(slug: String): String =
-        supportedLeagues.firstOrNull { it.slug == slug }?.nameHe ?: slug
+        canonicalLeagueSlug(slug).let { own -> supportedLeagues.firstOrNull { it.slug == own }?.nameHe } ?: slug
 
     fun matchesFollowedTeam(fixture: FootballFixture, followedTeamKeys: Set<String>): Boolean {
         if (followedTeamKeys.isEmpty()) return false
@@ -315,7 +343,7 @@ class FootballApiClient(
     highlightlyKey: () -> String = { "" },
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    /** Israeli Premier League live data, with the viewer's own free key (see [HighlightlyClient]). */
+    /** Live data of the Israeli leagues and cups, with the viewer's own free key (see [HighlightlyClient]). */
     val highlightly = HighlightlyClient(okHttpClient, highlightlyKey, { h, a -> buildStatRows(h, a) })
 
     private val isoUtcFormats = listOf(
@@ -425,10 +453,11 @@ class FootballApiClient(
             add(Calendar.DAY_OF_YEAR, dayOffset)
         }.time
         val dateStr = synchronized(dateParamFormat) { dateParamFormat.format(targetDate) }
+        val month = dateStr.substring(4, 6).toInt()
 
         val failed = java.util.concurrent.atomic.AtomicBoolean()
         val all = coroutineScope {
-            targetSlugs.map { slug ->
+            targetSlugs.flatMap { FootballDirectory.sourceSlugs(it, month) }.map { slug ->
                 async {
                     runCatching { fetchLeagueScoreboard(slug, dateStr, quota) { failed.set(true) } }
                         .getOrElse { failed.set(true); emptyList() }
@@ -474,7 +503,13 @@ class FootballApiClient(
                 return hl
             }
         }
-        val espn = fetchEspnScoreboard(leagueSlug, dateStr)
+        val isOnEspn = leagueSlug !in Highlightly.notOnEspn
+        if (!isOnEspn && leagueSlug !in TheSportsDb.leagueIds) {
+            // Highlightly is the only source. In the background it is not asked, which is no failure.
+            if (quota != QuotaUse.CACHE_ONLY && highlightly.hasKey) onFailed()
+            return emptyList()
+        }
+        val espn = if (isOnEspn) fetchEspnScoreboard(leagueSlug, dateStr)?.filter { FootballDirectory.isListed(it) } else emptyList()
         if (!espn.isNullOrEmpty()) {
             stampDataTime(espn, System.currentTimeMillis())
             return espn
