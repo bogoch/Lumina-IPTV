@@ -124,7 +124,9 @@ data class FootballMatchDetails(
     val awayStarters: List<LineupPlayer> = emptyList(),
     val awaySubs: List<LineupPlayer> = emptyList(),
     /** Momentum, shot map, league table and head-to-head. */
-    val extras: MatchExtras = MatchExtras()
+    val extras: MatchExtras = MatchExtras(),
+    /** Real times of the big moments, for "מה פספסתי?". */
+    val recap: RecapSource = RecapSource()
 )
 
 object FootballDirectory {
@@ -601,7 +603,8 @@ class FootballApiClient(
                 homeSubs = homeSubs,
                 awayStarters = awayStarters,
                 awaySubs = awaySubs,
-                extras = runCatching { MatchExtrasParser.parse(root, updatedFixture) }.getOrDefault(MatchExtras())
+                extras = runCatching { MatchExtrasParser.parse(root, updatedFixture) }.getOrDefault(MatchExtras()),
+                recap = runCatching { MatchRecap.parse(root, updatedFixture.kickoffMs) }.getOrDefault(RecapSource())
             )
         }
     }

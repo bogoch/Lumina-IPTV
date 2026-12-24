@@ -134,7 +134,9 @@ class MorningSummaryScheduleTest {
     fun aRealRunSetsTheNextOneToNine() {
         runBlocking { prefs.setMorningSummaryEnabled(true) }
         val now = System.currentTimeMillis()
-        oldJob(now)
+        // Enqueued an hour ago: WorkManager keeps 15 minutes between two runs, so with its clock at
+        // now, a test that runs between 08:45 and 09:00 would get a few minutes past nine.
+        oldJob(now - TimeUnit.HOURS.toMillis(1))
         val wm = WorkManager.getInstance(context)
         val id = work.id
         WorkManagerTestInitHelper.getTestDriver(context)!!.setInitialDelayMet(id)

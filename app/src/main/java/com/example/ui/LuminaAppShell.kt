@@ -114,6 +114,7 @@ import com.example.ui.components.ProvideTvFocusIndication
 import com.example.ui.components.luminaInteractive
 import com.example.ui.player.BreakReturnCard
 import com.example.ui.player.LuminaPlayerScreen
+import com.example.ui.player.MatchRecapScreen
 import com.example.ui.player.MultiViewPlayerScreen
 import com.example.ui.providers.CatchupArchiveDialog
 import com.example.ui.providers.CategoryManagerDialog
@@ -222,6 +223,7 @@ fun LuminaAuthenticatedRoot(
     val footballFixtures by luminaViewModel.footballFixtures.collectAsStateWithLifecycle()
     val todayFootballFixtures by luminaViewModel.todayFootballFixtures.collectAsStateWithLifecycle()
     val footballLoading by luminaViewModel.footballLoading.collectAsStateWithLifecycle()
+    val archivePick by luminaViewModel.archivePick.collectAsStateWithLifecycle()
     val pendingStreamPicker by luminaViewModel.pendingStreamPicker.collectAsStateWithLifecycle()
     val shownFixtureWatchTarget by luminaViewModel.shownFixtureWatchTarget.collectAsStateWithLifecycle()
     val activeMatchFixture by luminaViewModel.activeMatchFixture.collectAsStateWithLifecycle()
@@ -256,6 +258,7 @@ fun LuminaAuthenticatedRoot(
     val zapPreview by luminaViewModel.zapPreview.collectAsStateWithLifecycle()
     val lastSyncError by luminaViewModel.lastSyncError.collectAsStateWithLifecycle()
     val multiViewChannels by luminaViewModel.multiViewChannels.collectAsStateWithLifecycle()
+    val matchRecap by luminaViewModel.matchRecap.collectAsStateWithLifecycle()
     // When the player closes, the screen underneath gets the remote's focus back (TV): the live
     // list on the channel just watched (after zapping too), Home on "צפה עכשיו".
     var lastPlayedChannelId by remember { mutableStateOf<String?>(null) }
@@ -268,7 +271,7 @@ fun LuminaAuthenticatedRoot(
         }
     }
     // Only when no player is left at all: going from the player to split screen is not a close.
-    val anyPlayerOpen = activePlayback != null || multiViewChannels.isNotEmpty()
+    val anyPlayerOpen = activePlayback != null || multiViewChannels.isNotEmpty() || matchRecap != null
     LaunchedEffect(anyPlayerOpen) {
         if (anyPlayerOpen) {
             wasPlaying = true
@@ -435,6 +438,7 @@ fun LuminaAuthenticatedRoot(
     BackHandler(
         enabled = activePlayback == null &&
             multiViewChannels.isEmpty() &&
+            matchRecap == null &&
             detailOverlay == DetailOverlayState.None &&
             currentTab != LuminaTab.HOME
     ) {
@@ -448,6 +452,7 @@ fun LuminaAuthenticatedRoot(
         enabled = effectiveTvMode &&
             activePlayback == null &&
             multiViewChannels.isEmpty() &&
+            matchRecap == null &&
             detailOverlay == DetailOverlayState.None &&
             currentTab == LuminaTab.HOME
     ) {
@@ -477,7 +482,7 @@ fun LuminaAuthenticatedRoot(
             // While a full-screen player covers it, the shell stays composed (scroll position and
             // focus are kept for when the player closes) but is not drawn: drawing the home or
             // channel list under the video every frame costs a weak TV stick dearly.
-            val playerCoversShell = activePlayback != null || multiViewChannels.size >= 2
+            val playerCoversShell = activePlayback != null || multiViewChannels.size >= 2 || matchRecap != null
             // TV: neither can the remote reach it while the player or a details page is on top. Closing
             // gives the focus back to the item it was on. After a player, Home chooses its own
             // (restoreFocusToken); the live list does too, a few frames later, when it has the channel.
@@ -1018,8 +1023,21 @@ fun LuminaAuthenticatedRoot(
                 )
             }
 
+            // 4b. "מה פספסתי?": a match's big moments from the archive
+            matchRecap?.let { recap ->
+                androidx.compose.runtime.key(recap.id) { MatchRecapScreen(
+                    recap = recap,
+                    clipUrl = { luminaViewModel.recapClipUrl(recap, it) },
+                    onMark = luminaViewModel::markRecapMoment,
+                    readClock = luminaViewModel::readRecapClock,
+                    onFinish = luminaViewModel::finishMatchRecap,
+                    onSilenced = { isPlayerSilenced = it },
+                    onClose = luminaViewModel::closeMatchRecap
+                ) }
+            }
+
             // In-app update prompt (waits while a player is open)
-            AppUpdateHost(suppressAutoPrompt = activePlayback != null || multiViewChannels.size >= 2)
+            AppUpdateHost(suppressAutoPrompt = activePlayback != null || multiViewChannels.size >= 2 || matchRecap != null)
 
             // Reminders: a notification tap opens its channel; an alarm while the app is open shows
             // a card, and at the start time switches to the channel after a short countdown.
@@ -1103,7 +1121,7 @@ fun LuminaAuthenticatedRoot(
                     onReturnNow = luminaViewModel::returnFromBreakNow,
                     onStay = luminaViewModel::cancelBreak,
                     // Split screen has its own focus and nothing to give it back: OK stays its key.
-                    takesFocus = multiViewChannels.isEmpty(),
+                    takesFocus = multiViewChannels.isEmpty() && matchRecap == null,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .safeDrawingPadding()
@@ -1182,6 +1200,10 @@ fun LuminaAuthenticatedRoot(
                         showFootballCenter = false
                         luminaViewModel.watchFixtureFromKickoff(fx)
                     },
+                    onMatchRecap = { fx, asIfMinute ->
+                        showFootballCenter = false
+                        luminaViewModel.startMatchRecap(fx, asIfMinute)
+                    },
                     onToggleFixtureReminder = ::requestOrToggleFixtureReminder,
                     onPlayChannel = { ch, sportsList ->
                         luminaViewModel.playLiveChannel(ch, sportsList)
@@ -1205,6 +1227,15 @@ fun LuminaAuthenticatedRoot(
                         luminaViewModel.playFixtureOnChannel(streamPicker.fixture, ch, streamPicker, pickedByHand = true)
                     },
                     onDismiss = luminaViewModel::dismissStreamPicker
+                )
+            }
+
+            archivePick?.let { pick ->
+                MatchStreamPickerDialog(
+                    resolution = pick.resolution,
+                    onSelectChannel = luminaViewModel::onArchiveChannelPicked,
+                    onDismiss = { luminaViewModel.onArchiveChannelPicked(null) },
+                    fromArchive = true
                 )
             }
 

@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
@@ -700,6 +702,149 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun player_sleep_timer_tv() = capture("player_sleep_timer_tv") { SleepTimer(true) }
+
+    // ---------- "מה פספסתי?" ----------
+    private fun recap(ending: com.example.viewmodel.RecapEnding, measured: Boolean = false): com.example.viewmodel.RecapPlayback {
+        val kickoff = 1_766_150_000_000L
+        val moments = listOf("4" to 4, "31" to 30, "34" to 33, "57" to 77).map { (m, at) ->
+            com.example.data.football.RecapMoment(m, kickoff + at * 60_000L)
+        }
+        val until = kickoff + 84 * 60_000L
+        return com.example.viewmodel.RecapPlayback(
+            id = 1L, timelineEndMs = until, fixture = SampleFootball.main, channel = channels[1], playlistId = "p1", serverTimeZone = null, moments = moments,
+            untilMs = until, kickoffAtMs = kickoff,
+            clips = com.example.data.football.MatchRecap.clips(moments, until, until, null), ending = ending, measured = measured
+        )
+    }
+
+    @Composable private fun RecapControls(isTv: Boolean, isLoading: Boolean = false) {
+        val recap = recap(com.example.viewmodel.RecapEnding.Live)
+        CompositionLocalProvider(LocalIsTvMode provides isTv) {
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF1D5A33))) {
+                com.example.ui.player.RecapOverlay(recap, recap.clips[2], isLoading, onNext = {}, onMark = {}, onNotSeen = {}, onSkipAll = {})
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun recap_tv() = capture("recap_tv") { RecapControls(true) }
+
+    /** After a few seconds only the minute stays on the picture: the arrows then seek, OK brings the controls back. */
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    @kotlin.OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    fun recap_watching_tv() {
+        val seeks = mutableListOf<Long>()
+        var pauses = 0
+        val recap = recap(com.example.viewmodel.RecapEnding.Live)
+        capture("recap_watching_tv", beforeCapture = {
+            composeRule.mainClock.advanceTimeBy(6000)
+        }) {
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF1D5A33))) {
+                com.example.ui.player.RecapOverlay(
+                    recap, recap.clips[2], false, onNext = {}, onMark = {}, onNotSeen = {}, onSkipAll = {},
+                    onTogglePause = { pauses++ }, onSeek = { seeks += it }
+                )
+            }
+        }
+        fun press(key: androidx.compose.ui.input.key.Key) {
+            composeRule.onNodeWithTag("recap_pause").performKeyInput { pressKey(key) }
+            composeRule.mainClock.advanceTimeBy(300)
+        }
+        press(androidx.compose.ui.input.key.Key.DirectionLeft)
+        press(androidx.compose.ui.input.key.Key.DirectionRight)
+        org.junit.Assert.assertEquals(listOf(-10_000L, 10_000L), seeks)
+        press(androidx.compose.ui.input.key.Key.DirectionCenter)
+        org.junit.Assert.assertEquals("only shows the controls", 0, pauses)
+        press(androidx.compose.ui.input.key.Key.DirectionCenter)
+        org.junit.Assert.assertEquals(1, pauses)
+    }
+
+    /** The remote's arrows go where the buttons are: right is onward, left is back, also in Hebrew. */
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    @kotlin.OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    fun recap_arrows_tv() {
+        val pressed = mutableListOf<String>()
+        fun press(key: androidx.compose.ui.input.key.Key) {
+            composeRule.onNodeWithTag("recap_root").performKeyInput { pressKey(key) }
+            composeRule.mainClock.advanceTimeBy(200)
+        }
+        // Each arrow, then OK: the button that answers is the one the remote is on.
+        fun go(key: androidx.compose.ui.input.key.Key, to: String) {
+            press(key)
+            press(androidx.compose.ui.input.key.Key.DirectionCenter)
+            org.junit.Assert.assertEquals(to, pressed.last())
+        }
+        val right = androidx.compose.ui.input.key.Key.DirectionRight
+        val left = androidx.compose.ui.input.key.Key.DirectionLeft
+        val recap = recap(com.example.viewmodel.RecapEnding.Live)
+        capture("recap_arrows_tv", beforeCapture = {
+            press(androidx.compose.ui.input.key.Key.DirectionCenter)
+            org.junit.Assert.assertEquals(listOf("pause"), pressed)
+            go(right, "+10"); go(right, "next")
+            go(left, "+10"); go(left, "pause"); go(left, "-10"); go(left, "previous")
+            go(right, "-10"); go(right, "pause")
+            go(androidx.compose.ui.input.key.Key.DirectionDown, "notSeen")
+            go(right, "mark"); go(left, "notSeen"); go(left, "skip"); go(right, "notSeen")
+            go(androidx.compose.ui.input.key.Key.DirectionUp, "pause")
+        }) {
+            com.example.ui.player.RecapOverlay(
+                recap, recap.clips[2], false,
+                onNext = { pressed += "next" }, onPrevious = { pressed += "previous" },
+                onSeek = { pressed += if (it < 0) "-10" else "+10" }, onTogglePause = { pressed += "pause" },
+                onMark = { pressed += "mark" }, onNotSeen = { pressed += "notSeen" }, onSkipAll = { pressed += "skip" }
+            )
+        }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun recap_loading_tv() = capture("recap_loading_tv") { RecapControls(true, isLoading = true) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun recap_phone() = capture("recap_phone") { RecapControls(false) }
+
+    /** Every control stays whole on the narrowest phones, with enlarged text too. */
+    @Test @Config(qualifiers = "w320dp-h640dp-port-xxhdpi", fontScale = 1.3f)
+    fun recap_phone_narrow() {
+        capture("recap_phone_narrow") { RecapControls(false) }
+        val root = composeRule.onNodeWithTag("recap_root").fetchSemanticsNode().boundsInRoot
+        val minPx = 40 * 3
+        for (tag in listOf("recap_previous", "recap_back", "recap_pause", "recap_forward", "recap_next", "recap_mark", "recap_not_seen", "recap_skip_all")) {
+            val b = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("$tag $b in $root", b.left >= root.left && b.right <= root.right && b.bottom <= root.bottom && b.width >= minPx && b.height >= minPx)
+        }
+    }
+
+    @Test @Config(qualifiers = "w891dp-h411dp-land-xxhdpi")
+    fun recap_phone_land() = capture("recap_phone_land") { RecapControls(false) }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun recap_done_tv() = capture("recap_done_tv") {
+        com.example.ui.player.RecapDoneCard(
+            recap(com.example.viewmodel.RecapEnding.Card),
+            listOf(
+                com.example.viewmodel.RecapClipResult("4", 3200L, marked = true), com.example.viewmodel.RecapClipResult("45+3", 4100L),
+                com.example.viewmodel.RecapClipResult("57", null)
+            ), {}, {}
+        )
+    }
+
+    /** The whole screen with its own player: it starts, and nothing plays without a link. */
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun recap_screen_tv() = capture("recap_screen_tv") {
+        com.example.ui.player.MatchRecapScreen(
+            recap(com.example.viewmodel.RecapEnding.Card), clipUrl = { "" }, onMark = { _, _ -> true }, onFinish = { _, _ -> }, onClose = {}
+        )
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun replay_choice_tv() = capture("replay_choice_tv") {
+        com.example.ui.screens.ReplayChoiceDialog(SampleFootball.main.copy(statusState = MatchStatusState.POST), {}, {}, {}, {})
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun replay_choice_phone() = capture("replay_choice_phone") {
+        com.example.ui.screens.ReplayChoiceDialog(SampleFootball.main, {}, {}, {}, {})
+    }
 
     // ---------- "הפסקה" ----------
     private val halfTimeOffer = com.example.viewmodel.HalfTimeOffer("1", "6", "הפועל באר שבע", "יובנטוס")

@@ -41,7 +41,14 @@ import com.example.data.iptv.ProviderCheck
 import com.example.data.iptv.ProviderRefusedException
 import com.example.data.iptv.SyncErrorText
 import com.example.data.football.MatchDetection
+import com.example.data.football.ClockReading
+import com.example.data.football.MatchClockClient
+import com.example.data.football.MatchRecap
 import com.example.data.football.MatchStreamMatcher
+import com.example.data.football.RankedStreamCandidate
+import com.example.data.football.RecapClip
+import com.example.data.football.RecapSource
+import com.example.data.football.RecapTiming
 import com.example.data.football.FixtureWatchTarget
 import com.example.data.football.FixtureWatchTargets
 import com.example.data.football.MatchStreamResolution
@@ -123,6 +130,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
@@ -259,6 +267,8 @@ class LuminaViewModel(
         private const val GOAL_POLL_INTERVAL_MS = 20_000L
         private const val HALF_TIME_OFFER_WINDOW_MS = 9L * 60_000L
         /** A goal replay still applies when the channel is picked from the list within this time. */
+        private const val RECAP_REFRESH_WAIT_MS = 6_000L
+        private const val TOO_RECENT_MOMENT_MESSAGE = "היה רגע גדול ממש עכשיו, והוא עוד לא בארכיון."
         private const val GOAL_REPLAY_PICK_WINDOW_MS = 2L * 60_000L
         private const val EPG_WINDOW_REFRESH_MS = 30L * 60_000L
         private const val CURRENT_EPG_PARSER_VERSION = 2
@@ -332,6 +342,11 @@ class LuminaViewModel(
     val multiViewChannels: StateFlow<List<CachedChannelEntity>> = _multiViewChannels.asStateFlow()
 
     private val multiViewReturn = MultiViewReturn()
+
+    private val _matchRecap = MutableStateFlow<RecapPlayback?>(null)
+    /** "מה פספסתי?" while it plays; it has a player of its own. */
+    val matchRecap: StateFlow<RecapPlayback?> = _matchRecap.asStateFlow()
+    private var recapJob: Job? = null
 
     private val _activeGoalAlert = MutableStateFlow<LiveGoalAlert?>(null)
     val activeGoalAlert: StateFlow<LiveGoalAlert?> = _activeGoalAlert.asStateFlow()
@@ -441,6 +456,11 @@ class LuminaViewModel(
         highlightlyKey = { highlightlyKeyPref.value }
     )
 
+    private val matchClockClient = MatchClockClient(
+        catalogRepo.xtreamClient.okHttpClient,
+        idToken = { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token }
+    )
+
     /** Requests left today on the Highlightly free plan, as the server last reported. */
     val highlightlyUsage: StateFlow<HighlightlyUsage> = footballApiClient.highlightly.usage
 
@@ -543,6 +563,10 @@ class LuminaViewModel(
 
     private val _pendingStreamPicker = MutableStateFlow<MatchStreamResolution?>(null)
     val pendingStreamPicker: StateFlow<MatchStreamResolution?> = _pendingStreamPicker.asStateFlow()
+
+    private val _archivePick = MutableStateFlow<ArchivePick?>(null)
+    /** The viewer is asked which channel's archive has the match. */
+    val archivePick: StateFlow<ArchivePick?> = _archivePick.asStateFlow()
 
     private val _activeMatchFixture = MutableStateFlow<FootballFixture?>(null)
     /** Channels (main + backups) the active match was chosen for. */
@@ -691,6 +715,11 @@ class LuminaViewModel(
     /** Channels picked by hand for matches, per league, of the active provider. */
     private val leagueChannelMemory: StateFlow<Map<String, List<String>>> = activePlaylistId
         .flatMapLatest { id -> if (id == null) flowOf(emptyMap()) else prefsRepo.leagueChannels(id) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** The channel each match was seen on in the guide, also after the guide forgot it. */
+    private val matchBroadcastMemory: StateFlow<Map<String, String>> = activePlaylistId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyMap()) else prefsRepo.matchBroadcasts(id) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /**
@@ -933,29 +962,39 @@ class LuminaViewModel(
 
     /**
      * Maps fixture eventId -> confirmed Hebrew broadcaster label (e.g. "ספורט 5 פלוס" / "ספורט 1")
-     * detected in the user's loaded Israeli/provider EPG, computed off the main thread.
+     * detected in the user's loaded Israeli/provider EPG, computed off the main thread. A match the
+     * guide no longer reaches keeps the label it had.
      */
     val fixtureBroadcasters: StateFlow<Map<String, String>> =
-        combine(footballDays.listed, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
-            if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
-                emptyMap()
-            } else {
-                val nowMs = System.currentTimeMillis()
-                buildMap {
-                    for (fx in fixtures) {
-                        val label = MatchStreamMatcher.detectExactBroadcasterLabel(
-                            fixture = fx,
-                            sportsChannels = hub.sportsChannels,
-                            epgByChannelId = epgMap,
-                            nowMs = nowMs
-                        )
-                        if (!label.isNullOrBlank()) {
-                            put(fx.eventId, label)
+        combine(
+            combine(footballDays.listed, sportsHubData, baseEpgByChannelId) { fixtures, hub, epgMap ->
+                if (fixtures.isEmpty() || hub.sportsChannels.isEmpty() || epgMap.isEmpty()) {
+                    emptyMap()
+                } else {
+                    val nowMs = System.currentTimeMillis()
+                    buildMap {
+                        for (fx in fixtures) {
+                            val label = MatchStreamMatcher.detectExactBroadcasterLabel(
+                                fixture = fx,
+                                sportsChannels = hub.sportsChannels,
+                                epgByChannelId = epgMap,
+                                nowMs = nowMs
+                            )
+                            if (!label.isNullOrBlank()) {
+                                put(fx.eventId, label)
+                            }
                         }
                     }
                 }
-            }
-        }
+            }.onEach { shown ->
+                val playlistId = activePlaylist.value?.id
+                if (shown.isNotEmpty() && playlistId != null) {
+                    // A full disk must not take the labels off the screen.
+                    try { prefsRepo.rememberMatchBroadcasts(playlistId, shown) } catch (_: java.io.IOException) {}
+                }
+            },
+            matchBroadcastMemory
+        ) { shown, remembered -> remembered + shown }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
@@ -1299,6 +1338,11 @@ class LuminaViewModel(
         }
 
         startBreakTracking()
+        // Anything else that starts playing takes over: most subscriptions allow one connection.
+        safeScope.launch {
+            combine(_activePlayback, _multiViewChannels) { req, multi -> req != null || multi.isNotEmpty() }
+                .collect { playing -> if (playing) _matchRecap.value = null }
+        }
 
         // Goal polling while watching live TV, only when spoiler mode is off. Every 20 s: with the
         // sources' own delay, a goal used to reach the viewer a minute or two late.
@@ -3997,81 +4041,375 @@ class LuminaViewModel(
      * scores hidden until the player closes. Looks for a channel with an archive whose guide shows
      * the match at kickoff (read from the stored guide, which keeps past programmes).
      */
-    fun watchFixtureFromKickoff(fixture: FootballFixture) {
-        val pl = activePlaylist.value ?: return
-        val nowMs = System.currentTimeMillis()
-        if (pl.playlistType != PlaylistType.XTREAM) {
-            _statusBanner.value = "צפייה מההתחלה זמינה רק בספקי Xtream Codes."
-            return
-        }
-        if (fixture.kickoffMs <= 0L || fixture.kickoffMs > nowMs) {
-            _statusBanner.value = "המשחק עוד לא התחיל."
-            return
-        }
-        safeScope.launch {
-            // Every archive channel, not only sports ones: a national-team match can be on Kan 11.
-            val archived = withContext(Dispatchers.Default) { liveChannels.value.filter { it.tvArchive } }
-            if (archived.isEmpty()) {
-                _statusBanner.value = "אצל הספק אין ערוצים עם ארכיון."
-                return@launch
-            }
-            _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
-            val windowStart = fixture.kickoffMs - 2 * 3_600_000L
-            val windowEnd = fixture.kickoffMs + 2 * 3_600_000L
-            fun resolve(channels: List<CachedChannelEntity>, epgMap: Map<String, List<CachedEpgEntity>>) =
-                MatchStreamMatcher.resolveStreamsForFixture(
-                    fixture = fixture,
-                    channels = channels,
-                    epgByChannelId = epgMap,
-                    favoriteKeys = favoriteKeys.value,
-                    preferIsraeliStreams = preferIsraeliStreamsPref.value,
-                    nowMs = fixture.kickoffMs
-                )
-            val firstTry = withContext(Dispatchers.Default) {
-                val programs = catalogRepo.epgForChannelsInRange(
-                    pl.id, archived.flatMap { listOf(it.streamId, it.epgChannelId) }, windowStart, windowEnd
-                )
-                resolve(archived, EpgMaps.group(programs, 0L))
-            }
-            var pick = FixtureReplay.pickArchiveChannel(firstTry, fixture.kickoffMs, nowMs)
-            if (pick == null) {
-                // The stored guide keeps only a few hours of the past: ask the provider's archive
-                // guide of the likeliest sports channels instead.
-                val likely = firstTry.candidates.map { it.channel }.filter { it.tvArchive }.take(6)
-                if (likely.isNotEmpty()) {
-                    val archiveEpg = coroutineScope {
-                        likely.map { ch ->
-                            async(Dispatchers.IO) {
-                                ch to catalogRepo.xtreamClient.fetchChannelArchiveEpg(
-                                    pl.id, ch, pl.serverUrl, pl.username, pl.password
-                                ).filter { it.endTimeMs >= windowStart && it.startTimeMs <= windowEnd }
-                            }
-                        }.map { it.await() }
-                    }
-                    pick = withContext(Dispatchers.Default) {
-                        val epgMap = HashMap<String, List<CachedEpgEntity>>()
-                        archiveEpg.forEach { (ch, progs) -> if (progs.isNotEmpty()) epgMap[ch.streamId] = progs }
-                        FixtureReplay.pickArchiveChannel(resolve(likely, epgMap), fixture.kickoffMs, nowMs)
-                    }
-                }
-            }
-            if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
-            if (pick == null) {
-                _statusBanner.value = "לא מצאתי ערוץ עם ארכיון שהמדריך שלו מראה את המשחק."
-                return@launch
-            }
-            spoilerMutex.withLock {
-                // Also when the previous replay's temporary mode is still on: keep it temporary.
-                if (!prefsRepo.antiSpoilerMode.first() || prefsRepo.isAntiSpoilerTemporary()) {
-                    prefsRepo.setAntiSpoilerTemporary(true)
-                    prefsRepo.setAntiSpoilerMode(true)
-                }
-            }
+    fun watchFixtureFromKickoff(fixture: FootballFixture, channel: CachedChannelEntity? = null) {
+        val pl = archivePlaylistFor(fixture) ?: return
+        recapJob?.cancel()
+        recapJob = safeScope.launch {
+            val pick = channel ?: findArchiveChannel(pl, fixture, isRecap = false) ?: return@launch
+            startTemporaryAntiSpoiler()
             _activeMatchFixture.value = fixture
             activeMatchAutoDetected = false
             val program = FixtureReplay.replayProgram(pl.id, pick, fixture)
             playCatchupProgram(pick, program)
             _statusBanner.value = "מתחיל מהשריקה. התוצאות מוסתרות עד שתצא מהנגן."
+        }
+    }
+
+    /** The provider, when it can have an archive of [fixture]; otherwise says why not. */
+    private fun archivePlaylistFor(fixture: FootballFixture): PlaylistProfile? {
+        val pl = activePlaylist.value ?: return null
+        if (pl.playlistType != PlaylistType.XTREAM) {
+            _statusBanner.value = "צפייה מהארכיון זמינה רק בספקי Xtream Codes."
+            return null
+        }
+        if (fixture.kickoffMs <= 0L || fixture.kickoffMs > System.currentTimeMillis()) {
+            _statusBanner.value = "המשחק עוד לא התחיל."
+            return null
+        }
+        return pl
+    }
+
+    private suspend fun startTemporaryAntiSpoiler() = spoilerMutex.withLock {
+        // Also when the previous replay's temporary mode is still on: keep it temporary.
+        if (!prefsRepo.antiSpoilerMode.first() || prefsRepo.isAntiSpoilerTemporary()) {
+            prefsRepo.setAntiSpoilerTemporary(true)
+            prefsRepo.setAntiSpoilerMode(true)
+        }
+    }
+
+    /**
+     * The archive channel whose guide shows [fixture] at kickoff. When there is none it asks the
+     * viewer (see [archivePick]), or says why it can't.
+     */
+    private suspend fun findArchiveChannel(
+        pl: PlaylistProfile,
+        fixture: FootballFixture,
+        isRecap: Boolean,
+        asIfMinute: Int? = null
+    ): CachedChannelEntity? {
+        val nowMs = System.currentTimeMillis()
+        val playingBefore = _activePlayback.value
+        // Every archive channel, not only sports ones: a national-team match can be on Kan 11.
+        val archived = withContext(Dispatchers.Default) { liveChannels.value.filter { it.tvArchive } }
+        if (archived.isEmpty()) {
+            _statusBanner.value = "אצל הספק אין ערוצים עם ארכיון."
+            return null
+        }
+        val inReach = archived.filter { FixtureReplay.archiveReaches(it, fixture.kickoffMs, nowMs) }
+        if (inReach.isEmpty()) {
+            _statusBanner.value = "הארכיון של הספק לא מגיע עד למשחק הזה."
+            return null
+        }
+        _statusBanner.value = SEARCHING_BROADCAST_MESSAGE
+        val windowStart = fixture.kickoffMs - 2 * 3_600_000L
+        val windowEnd = fixture.kickoffMs + 2 * 3_600_000L
+        fun resolve(channels: List<CachedChannelEntity>, epgMap: Map<String, List<CachedEpgEntity>>) =
+            MatchStreamMatcher.resolveStreamsForFixture(
+                fixture = fixture,
+                channels = channels,
+                epgByChannelId = epgMap,
+                favoriteKeys = favoriteKeys.value,
+                preferIsraeliStreams = preferIsraeliStreamsPref.value,
+                nowMs = fixture.kickoffMs,
+                rememberedIds = leagueChannelMemory.value[
+                    FootballDirectory.canonicalLeagueSlug(fixture.leagueSlug)
+                ].orEmpty(),
+                maxUnconfirmed = Int.MAX_VALUE
+            )
+        val firstTry = withContext(Dispatchers.Default) {
+            val programs = catalogRepo.epgForChannelsInRange(
+                pl.id, inReach.flatMap { listOf(it.streamId, it.epgChannelId) }, windowStart, windowEnd
+            )
+            resolve(inReach, EpgMaps.group(programs, 0L))
+        }
+        var pick = FixtureReplay.pickArchiveChannel(firstTry, fixture.kickoffMs, nowMs)
+        if (pick != null) {
+            if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+            return pick
+        }
+        // The stored guide keeps only a few hours of the past: ask the provider's archive guide of
+        // the likeliest channels instead, a few at a time.
+        val aired = matchBroadcastMemory.value[fixture.eventId]
+        val groups = withContext(Dispatchers.Default) { ArchiveSearch.channelGroups(firstTry.candidates, aired) }
+        // The copy of each channel whose archive has something, for the viewer's list.
+        val withGuide = HashMap<Int, RankedStreamCandidate>()
+        for (batch in groups.withIndex().chunked(ArchiveSearch.AT_ONCE)) {
+            val found = coroutineScope {
+                batch.map { (i, copies) ->
+                    async(Dispatchers.IO) {
+                        i to ArchiveSearch.firstCopyWithGuide(copies) { ch ->
+                            catalogRepo.xtreamClient.fetchChannelArchiveEpg(
+                                pl.id, ch, pl.serverUrl, pl.username, pl.password
+                            ).filter { it.endTimeMs >= windowStart && it.startTimeMs <= windowEnd }
+                        }
+                    }
+                }.map { it.await() }
+            }
+            val epgMap = HashMap<String, List<CachedEpgEntity>>()
+            found.forEach { (i, hit) ->
+                if (hit != null) {
+                    withGuide[i] = hit.first
+                    epgMap[hit.first.channel.streamId] = hit.second
+                }
+            }
+            if (epgMap.isEmpty()) continue
+            pick = withContext(Dispatchers.Default) {
+                val asked = found.mapNotNull { it.second?.first?.channel }
+                FixtureReplay.pickArchiveChannel(resolve(asked, epgMap), fixture.kickoffMs, nowMs)
+            }
+            if (pick != null) break
+        }
+        if (_statusBanner.value == SEARCHING_BROADCAST_MESSAGE) _statusBanner.value = null
+        if (pick != null) return pick
+        // The guide named this channel when the match was on.
+        val airedAt = groups.indexOfFirst { copies -> aired != null && copies.any { ArchiveSearch.nameOf(it.channel) == aired } }
+        if (airedAt >= 0) return (withGuide[airedAt] ?: groups[airedAt].first()).channel
+        if (groups.isEmpty()) {
+            _statusBanner.value = "לא מצאתי ערוץ ספורט עם ארכיון."
+            return null
+        }
+        // Something else was started during the search.
+        if (_activePlayback.value !== playingBefore || activePlaylist.value?.id != pl.id) return null
+        _archivePick.value = ArchivePick(
+            resolution = MatchStreamResolution(
+                fixture = fixture,
+                directMatch = null,
+                candidates = groups.mapIndexed { i, copies -> withGuide[i] ?: copies.first() }
+            ),
+            isRecap = isRecap,
+            asIfMinute = asIfMinute
+        )
+        return null
+    }
+
+    /** The viewer said which channel's archive has the match; null closes the list. */
+    fun onArchiveChannelPicked(channel: CachedChannelEntity?) {
+        val pick = _archivePick.value ?: return
+        _archivePick.value = null
+        // The provider may have been switched while the list was open.
+        if (channel == null || channel.playlistId != activePlaylist.value?.id) return
+        val fixture = pick.resolution.fixture
+        if (pick.isRecap) startMatchRecap(fixture, pick.asIfMinute, channel)
+        else watchFixtureFromKickoff(fixture, channel)
+    }
+
+    /**
+     * "מה פספסתי?": the goals, red cards and penalties of [fixture] so far, one after the other from
+     * the channel's archive, and then the live match. After the match: all of them.
+     *
+     * [asIfMinute] tries it on a finished match as if it were on now, in that minute of the second half.
+     */
+    fun startMatchRecap(fixture: FootballFixture, asIfMinute: Int? = null, pickedChannel: CachedChannelEntity? = null) {
+        val pl = archivePlaylistFor(fixture) ?: return
+        recapJob?.cancel()
+        val before = _activePlayback.value
+        val beforeMulti = _multiViewChannels.value
+        recapJob = safeScope.launch {
+            val channel = pickedChannel ?: findArchiveChannel(pl, fixture, isRecap = true, asIfMinute) ?: return@launch
+            val details = runCatching { footballApiClient.fetchMatchDetails(fixture, QuotaUse.USER) }
+                .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else null }
+            if (details == null || details.recap.kickoffAtMs <= 0L) {
+                _statusBanner.value = "לא הצלחתי לקבל את זמני האירועים של המשחק. נסה שוב בעוד רגע."
+                return@launch
+            }
+            val nowMs = System.currentTimeMillis()
+            val joinAtMs = asIfMinute?.let { MatchRecap.realTimeOfMinute(details.recap, it) }?.takeIf { it in 1 until nowMs }
+            if (asIfMinute != null && joinAtMs == null) {
+                _statusBanner.value = "אין למשחק הזה את הזמן של המחצית השנייה."
+                return@launch
+            }
+            val delayMs = prefsRepo.broadcastDelayMs(pl.id, channel.streamId)
+            val untilMs = joinAtMs ?: nowMs
+            val clips = MatchRecap.clips(details.recap.moments, untilMs, nowMs, delayMs)
+            val recap = RecapPlayback(
+                id = SystemClock.elapsedRealtimeNanos(),
+                fixture = fixture,
+                channel = channel,
+                playlistId = pl.id,
+                serverTimeZone = XtreamClient.resolveServerTimeZone(prefsRepo.serverTimezone(pl.id)),
+                moments = details.recap.moments,
+                untilMs = untilMs,
+                kickoffAtMs = details.recap.kickoffAtMs,
+                timelineEndMs = if (joinAtMs == null && details.fixture.isFinished) MatchRecap.endOfMatch(details.recap) else untilMs,
+                clips = clips,
+                ending = when {
+                    joinAtMs != null -> RecapEnding.JoinAt(joinAtMs)
+                    details.fixture.isFinished -> RecapEnding.Card
+                    else -> RecapEnding.Live
+                },
+                measured = delayMs != null,
+                guessed = details.recap.takeIf { r -> r.moments.any { it.timing == RecapTiming.GUESSED } } ?: RecapSource()
+            )
+            // Something else was started during the search.
+            if (_activePlayback.value !== before || _multiViewChannels.value != beforeMulti || activePlaylist.value?.id != pl.id) return@launch
+            // Left over from a "from kickoff" replay that this takes over from.
+            endTemporaryAntiSpoiler()
+            if (recap.clips.isEmpty()) {
+                if (recap.ending != RecapEnding.Card) landAfterRecap(recap)
+                _statusBanner.value = if (recap.moments.any { it.atMs <= untilMs }) TOO_RECENT_MOMENT_MESSAGE
+                else "לא היו שערים, אדומים או פנדלים."
+                return@launch
+            }
+            cancelBreak()
+            previousChannel.onSplitScreen(_activePlayback.value)
+            _activePlayback.value = null
+            _multiViewChannels.value = emptyList()
+            _matchBackupChannels.value = emptyList()
+            _detailOverlay.value = DetailOverlayState.None
+            _matchRecap.value = recap
+        }
+    }
+
+    /** The archive link of [clip]. It holds the provider password: never log it. */
+    fun recapClipUrl(recap: RecapPlayback, clip: RecapClip): String {
+        val pl = activePlaylist.value?.takeIf { it.id == recap.playlistId } ?: return ""
+        return XtreamClient.buildCatchupUrl(
+            serverUrl = pl.serverUrl,
+            username = pl.username,
+            password = pl.password,
+            streamId = recap.channel.streamId,
+            startTimeMs = clip.archiveStartMs,
+            durationMinutes = clip.archiveMinutes,
+            serverTimeZone = recap.serverTimeZone
+        )
+    }
+
+    /**
+     * The viewer sees the moment of [clip] now, [positionMs] into it: that is the channel's delay
+     * behind the pitch. Remembered, and the next clips are cut by it. False when it can't be right.
+     */
+    fun markRecapMoment(clip: RecapClip, positionMs: Long): Boolean {
+        val recap = _matchRecap.value ?: return false
+        if (clip.timing != RecapTiming.PITCH) return markRecapHalf(recap, clip, positionMs)
+        val delayMs = MatchRecap.measuredDelay(clip, positionMs) ?: return false
+        _matchRecap.value = recap.copy(
+            // Only what comes after this clip changes.
+            clips = recap.clips.filter { it.eventAtMs <= clip.eventAtMs } +
+                MatchRecap.clips(recap.moments, recap.untilMs, System.currentTimeMillis(), delayMs)
+                    .filter { it.eventAtMs > clip.eventAtMs },
+            measured = true
+        )
+        safeScope.launch { prefsRepo.recordBroadcastDelay(recap.playlistId, recap.channel.streamId, delayMs) }
+        return true
+    }
+
+    /** The same when only the match minute is known: tells when this half was on, so the rest of it is exact. */
+    private fun markRecapHalf(recap: RecapPlayback, clip: RecapClip, positionMs: Long): Boolean {
+        val moreMs = MatchRecap.measuredShift(clip, positionMs) ?: return false
+        return shiftRecapHalf(recap, clip, MatchRecap.shiftOf(recap.halfShifts, clip.half) + moreMs) != null
+    }
+
+    /**
+     * Reads the match clock in a frame of [clip] shown at [positionMs]. When it can be read, this half
+     * is known exactly from here on, and the clip comes back cut close to its moment.
+     */
+    suspend fun readRecapClock(clip: RecapClip, positionMs: Long, jpeg: ByteArray): RecapClockResult {
+        val clock = when (val reading = matchClockClient.read(jpeg)) {
+            is ClockReading.Read -> reading.clock
+            ClockReading.NotVisible -> return RecapClockResult.TryAnother
+            ClockReading.Unavailable -> return RecapClockResult.GiveUp
+        }
+        val recap = _matchRecap.value ?: return RecapClockResult.GiveUp
+        val shiftMs = MatchRecap.shiftFromClock(recap.guessed, clip.half, clock, clip.archiveStartMs + positionMs)
+            ?: return RecapClockResult.TryAnother
+        return shiftRecapHalf(recap, clip, shiftMs)?.let { RecapClockResult.Moved(it) } ?: RecapClockResult.GiveUp
+    }
+
+    /** Moves the half of [clip] to [shiftMs] from the reckoned time. Returns the clip as it is now. */
+    private fun shiftRecapHalf(recap: RecapPlayback, clip: RecapClip, shiftMs: Long): RecapClip? {
+        val shifts = recap.halfShifts + (clip.half to shiftMs)
+        val at = recap.clips.indexOfFirst { it.half == clip.half && it.eventAtMs == clip.eventAtMs }
+        if (at < 0) return null
+        val movedClip = MatchRecap.shifted(clip, shiftMs - MatchRecap.shiftOf(recap.halfShifts, clip.half))
+        val source = MatchRecap.onAir(recap.guessed, shifts)
+        val moved = source.moments
+        // A trial stops at a match minute, which is now known better too.
+        val joinAtMs = (recap.ending as? RecapEnding.JoinAt)
+            ?.let { it.atMs + source.secondHalfAtMs - MatchRecap.onAir(recap.guessed, recap.halfShifts).secondHalfAtMs }
+        val untilMs = joinAtMs ?: recap.untilMs
+        val after = recap.moments.withIndex()
+            .filter { (_, m) -> m.half > clip.half || (m.half == clip.half && m.atMs > clip.lastEventAtMs) }
+            .map { (i, _) -> moved[i] }
+        _matchRecap.value = recap.copy(
+            moments = moved,
+            clips = recap.clips.take(at) + movedClip +
+                MatchRecap.clips(after, untilMs, System.currentTimeMillis(), null),
+            untilMs = untilMs,
+            timelineEndMs = joinAtMs ?: recap.timelineEndMs,
+            ending = joinAtMs?.let { RecapEnding.JoinAt(it) } ?: recap.ending,
+            measured = true,
+            halfShifts = shifts
+        )
+        return movedClip
+    }
+
+    /**
+     * After the last clip, or when the viewer [skipped] the rest. A live match went on meanwhile:
+     * what happened since is added to the clips first, and the screen goes on with it.
+     */
+    fun finishMatchRecap(results: List<RecapClipResult>, skipped: Boolean) {
+        val recap = _matchRecap.value ?: return
+        if (recap.ending == RecapEnding.Card) return closeMatchRecap()
+        recapJob?.cancel()
+        recapJob = safeScope.launch {
+            var missedNow = false
+            if (!skipped && recap.ending == RecapEnding.Live) {
+                val fresh = withTimeoutOrNull(RECAP_REFRESH_WAIT_MS) {
+                    runCatching { footballApiClient.fetchMatchDetails(recap.fixture, QuotaUse.USER).recap }
+                        .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else RecapSource() }
+                } ?: RecapSource()
+                val moments = MatchRecap.onAir(fresh, recap.halfShifts).moments
+                val nowMs = System.currentTimeMillis()
+                val delayMs = prefsRepo.broadcastDelayMs(recap.playlistId, recap.channel.streamId)
+                val last = recap.clips.last()
+                val since = moments.filter { it.half > last.half || (it.half == last.half && it.atMs > last.lastEventAtMs) }
+                val more = MatchRecap.clips(since, nowMs, nowMs, delayMs)
+                if (_matchRecap.value?.id != recap.id) return@launch
+                if (more.isNotEmpty()) {
+                    _matchRecap.value = recap.copy(
+                        moments = moments, untilMs = nowMs, timelineEndMs = nowMs, clips = recap.clips + more,
+                        guessed = if (recap.guessed.moments.isEmpty()) recap.guessed else fresh
+                    )
+                    return@launch
+                }
+                missedNow = since.isNotEmpty()
+            }
+            if (_matchRecap.value?.id != recap.id) return@launch
+            landAfterRecap(recap)
+            if (missedNow) _statusBanner.value = TOO_RECENT_MOMENT_MESSAGE
+            else if (results.isNotEmpty()) _statusBanner.value = RecapReport.summary(results)
+        }
+    }
+
+    fun closeMatchRecap() {
+        recapJob?.cancel()
+        _matchRecap.value = null
+    }
+
+    private suspend fun landAfterRecap(recap: RecapPlayback) {
+        // The channel belongs to the provider the recap started with.
+        if (activePlaylist.value?.id != recap.playlistId) {
+            _matchRecap.value = null
+            _statusBanner.value = "הספק הוחלף, אז אי אפשר להמשיך למשחק."
+            return
+        }
+        _matchBackupChannels.value = emptyList()
+        _activeMatchFixture.value = recap.fixture
+        activeMatchAutoDetected = false
+        activeMatchChannelIds = setOf(recap.channel.streamId)
+        when (val ending = recap.ending) {
+            RecapEnding.Live -> playLiveChannel(recap.channel)
+            is RecapEnding.JoinAt -> {
+                startTemporaryAntiSpoiler()
+                playCatchupProgram(
+                    recap.channel,
+                    FixtureReplay.replayProgram(recap.playlistId, recap.channel, recap.fixture).copy(
+                        title = "${recap.fixture.homeNameHe} - ${recap.fixture.awayNameHe}",
+                        startTimeMs = ending.atMs
+                    )
+                )
+            }
+            RecapEnding.Card -> Unit
         }
     }
 

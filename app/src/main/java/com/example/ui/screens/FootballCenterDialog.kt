@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,6 +90,7 @@ import coil.compose.AsyncImage
 import com.example.data.iptv.MatchReminderManager
 import com.example.data.football.FootballDirectory
 import com.example.data.football.FootballFixture
+import com.example.data.football.MatchRecap
 import com.example.data.football.MatchStreamResolution
 import com.example.data.football.UpcomingDays
 import com.example.data.football.UpcomingFollowed
@@ -134,6 +137,8 @@ fun FootballCenterDialog(
     onSetPreferIsraeliStreams: (Boolean) -> Unit,
     onWatchFixture: (FootballFixture) -> Unit,
     onWatchFromKickoff: (FootballFixture) -> Unit = {},
+    /** "מה פספסתי?"; with a minute: a trial on a finished match, as if it were on now. */
+    onMatchRecap: (FootballFixture, Int?) -> Unit = { _, _ -> },
     onToggleFixtureReminder: (FootballFixture) -> Unit,
     onPlayChannel: (CachedChannelEntity, List<CachedChannelEntity>) -> Unit,
     onOpenSportsMultiView: () -> Unit,
@@ -148,6 +153,11 @@ fun FootballCenterDialog(
 ) {
     // 0 = All Fixtures, 1 = My Teams, 2 = Leagues & Teams Setup, 3 = Sports Channels
     var revealedScoreIds by remember { mutableStateOf(emptySet<String>()) }
+    var replayChoice by remember { mutableStateOf<FootballFixture?>(null) }
+    // TheSportsDB doesn't tell when the goals were: its matches replay from kickoff right away.
+    fun openReplay(fx: FootballFixture) {
+        if (MatchRecap.hasMoments(fx)) replayChoice = fx else onWatchFromKickoff(fx)
+    }
 
     val myTeamFixtures = remember(fixtures, followedTeams) {
         if (followedTeams.isEmpty()) emptyList()
@@ -219,6 +229,16 @@ fun FootballCenterDialog(
         if (focusFixtureId == null && tab == selectedTab) Modifier.focusRequester(initialFocus.requester) else Modifier
     fun fixtureFocus(id: String): Modifier =
         if (id == focusFixtureId) Modifier.focusRequester(initialFocus.requester) else Modifier
+
+    replayChoice?.let { fx ->
+        ReplayChoiceDialog(
+            fixture = fx,
+            onRecap = { replayChoice = null; onMatchRecap(fx, null) },
+            onRecapTrial = { replayChoice = null; onMatchRecap(fx, RECAP_TRIAL_MINUTE) },
+            onFromKickoff = { replayChoice = null; onWatchFromKickoff(fx) },
+            onDismiss = { replayChoice = null }
+        )
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -389,10 +409,16 @@ fun FootballCenterDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     DayOffsetChip("אתמול", dayOffset == -1) { selectDay(-1) }
                                     DayOffsetChip("היום", dayOffset == 0) { selectDay(0) }
                                     DayOffsetChip("מחר", dayOffset == 1) { selectDay(1) }
+                                    // Further back: matches the provider's archive still has.
+                                    DayOffsetChip("לפני יומיים", dayOffset == -2) { selectDay(-2) }
+                                    DayOffsetChip("לפני 3 ימים", dayOffset == -3) { selectDay(-3) }
                                 }
 
                                 if (sportsHub.sportsChannels.size >= 2) {
@@ -504,7 +530,7 @@ fun FootballCenterDialog(
                                             broadcasterLabel = fixtureBroadcasters[fx.eventId],
                                             onRevealScore = { revealedScoreIds = revealedScoreIds + fx.eventId },
                                             onWatch = { onWatchFixture(fx) },
-                                            onWatchFromStart = { onWatchFromKickoff(fx) },
+                                            onWatchFromStart = { openReplay(fx) },
                                             onToggleReminder = { onToggleFixtureReminder(fx) }
                                         )
                                     }
@@ -594,7 +620,7 @@ fun FootballCenterDialog(
                                         broadcasterLabel = fixtureBroadcasters[fx.eventId],
                                         onRevealScore = { revealedScoreIds = revealedScoreIds + fx.eventId },
                                         onWatch = { onWatchFixture(fx) },
-                                        onWatchFromStart = { onWatchFromKickoff(fx) },
+                                        onWatchFromStart = { openReplay(fx) },
                                         onToggleReminder = { onToggleFixtureReminder(fx) }
                                     )
                                 }
@@ -788,6 +814,8 @@ private fun FixtureMatchCard(
     val palette = remember(fixture.eventId, fixture.homeColor, fixture.awayColor) { paletteFor(fixture) }
     val shape = RoundedCornerShape(14.dp)
     val showScores = !fixture.isUpcoming && !hideScore
+    // A match that ended has no live broadcast: its row leads to the archive too.
+    val opensReplay = fixture.isFinished && fixture.kickoffMs > 0L
     val canRemind = fixture.isUpcoming && fixture.kickoffMs > System.currentTimeMillis()
     val homeFollowed = remember(fixture.eventId, followedTeams) {
         FootballDirectory.matchesFollowedTeam(fixture.copy(awayTeam = ""), followedTeams)
@@ -799,11 +827,18 @@ private fun FixtureMatchCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = onWatch)
+            .luminaInteractive(shape = shape, tvScale = 1.02f, onClick = if (opensReplay) onWatchFromStart else onWatch)
             .background(ObsidianSurfaceElevated)
             .testTag("fixture_watch_${fixture.eventId}")
             // Says what a tap does: the play cue that said it is not on every phone row.
-            .semantics { onClick(label = if (fixture.isLive) "צפה בשידור חי" else "מצא שידור למשחק", action = null) }
+            .semantics {
+                val label = when {
+                    fixture.isLive -> "צפה בשידור חי"
+                    opensReplay -> "מה פספסתי, או צפייה מההתחלה"
+                    else -> "מצא שידור למשחק"
+                }
+                onClick(label = label, action = null)
+            }
             .padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -881,7 +916,7 @@ private fun FixtureMatchCard(
         if (canReplay) {
             RowAction(
                 icon = Icons.Filled.Replay,
-                description = "צפה מההתחלה בלי תוצאה",
+                description = "מה פספסתי, או צפייה מההתחלה",
                 tint = PlatinumText,
                 onClick = onWatchFromStart
             )
@@ -907,7 +942,12 @@ private fun FixtureMatchCard(
         ) {
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
-                contentDescription = if (fixture.isLive) "צפה בשידור חי" else "מצא שידור למשחק",
+                contentDescription = when {
+                    fixture.isLive -> "צפה בשידור חי"
+                    // The replay button beside it already says it.
+                    opensReplay -> null
+                    else -> "מצא שידור למשחק"
+                },
                 tint = if (fixture.isLive) ObsidianCanvas else PlatinumText,
                 modifier = Modifier.size(20.dp)
             )
@@ -1199,7 +1239,9 @@ private fun SelectableFollowChip(
 fun MatchStreamPickerDialog(
     resolution: MatchStreamResolution,
     onSelectChannel: (CachedChannelEntity) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Choosing where a past match is in the archive, not what to watch live. */
+    fromArchive: Boolean = false
 ) {
     // TV: the remote starts on the best candidate, or on "close" when there is none.
     val firstUid = resolution.candidates.firstOrNull()?.channel?.uid
@@ -1249,7 +1291,9 @@ fun MatchStreamPickerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (resolution.exactBroadcasterLabelHe.isNotBlank()) {
+                            text = if (fromArchive) {
+                                "לא זיהיתי איפה המשחק שודר. בחר את הערוץ, והוא ינוגן מהארכיון"
+                            } else if (resolution.exactBroadcasterLabelHe.isNotBlank()) {
                                 "זוהה בלוח השידורים: ${Bidi.isolate(resolution.exactBroadcasterLabelHe)} • שאר המקורות כגיבוי"
                             } else {
                                 "בחר ערוץ לשידור • שאר הערוצים ייטענו כגיבוי בנגן"

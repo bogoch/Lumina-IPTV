@@ -1,0 +1,16 @@
+name = "lumina-clock"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# The gateway holds the Claude key and the spending caps. It answers other Workers only.
+[[services]]
+binding = "CLAUDE"
+service = "claude-gateway"
+entrypoint = "Claude"
+
+[vars]
+FIREBASE_PROJECT = "gen-lang-client-0837912675"
+
+# Secret, set once with `wrangler secret put ALLOWED_EMAIL`: the only account that may call this.
