@@ -42,8 +42,16 @@ object MatchStreamMatcher {
     private val ilWordRegex = Regex("""(?<![a-z])il(?![a-z])""")
 
 
+    private val israeliSportChannels =
+        listOf("ספורט 5", "sport 5", "5plus", "5 plus", "5live", "5 live", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "kan 11", "כאן 11")
+
     private val leagueChannelHints: Map<String, List<String>> = mapOf(
-        "isr.1" to listOf("ספורט 5", "sport 5", "5plus", "5 plus", "5live", "5 live", "ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "kan 11", "כאן 11"),
+        "isr.1" to israeliSportChannels,
+        "isr.2" to israeliSportChannels,
+        "isr.cup" to israeliSportChannels,
+        "isr.toto" to israeliSportChannels,
+        "isr.super" to israeliSportChannels,
+        "uefa.nations" to israeliSportChannels,
         "uefa.champions" to listOf("ספורט 5", "sport 5", "5plus", "5 plus", "5live", "5 live", "5stars", "5 stars", "5gold", "tnt sport", "bt sport", "bein", "cbs", "paramount", "dazn", "canal+"),
         "uefa.europa" to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "tnt sport", "bein", "dazn"),
         FootballDirectory.CONFERENCE_LEAGUE_SLUG to listOf("ספורט 1", "sport 1", "ספורט 2", "sport 2", "ספורט 3", "sport 3", "ספורט 4", "sport 4", "tnt sport", "bein"),
@@ -69,7 +77,7 @@ object MatchStreamMatcher {
         if (channels.isEmpty()) return MatchStreamResolution(fixture, null, emptyList())
 
         val teams = FixtureTeamTerms.of(fixture)
-        val leagueHints = leagueChannelHints[fixture.leagueSlug].orEmpty()
+        val leagueHints = leagueChannelHints[FootballDirectory.canonicalLeagueSlug(fixture.leagueSlug)].orEmpty()
 
         val scored = mutableListOf<RankedStreamCandidate>()
 

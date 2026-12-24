@@ -22,6 +22,9 @@ enum class QuotaUse {
     /** Never call the API: answer from what is already cached. */
     CACHE_ONLY,
 
+    /** Looking days ahead: only a cup's season may be fetched, one request for all the days. */
+    SEASON_ONLY,
+
     /** The viewer opened the football hub or the stats screen. */
     USER
 }
@@ -39,7 +42,8 @@ data class HighlightlyUsage(
  * Highlightly calls with caching, so a day of use fits the free plan:
  * fixtures for a day are one request, kept 3 minutes while a match is live and longer otherwise;
  * match details (score, events, statistics) are one request, kept 3 minutes while live and for
- * good once finished; lineups are fetched once.
+ * good once finished; lineups are fetched once. A cup's season is one request, twice a day at most,
+ * and a day without cup matches costs nothing more.
  */
 class HighlightlyClient(
     private val okHttpClient: OkHttpClient,
@@ -52,6 +56,7 @@ class HighlightlyClient(
         const val LIVE_TTL_MS = 3 * 60_000L
         const val TODAY_TTL_MS = 30 * 60_000L
         const val OTHER_DAY_TTL_MS = 6 * 60 * 60_000L
+        const val SEASON_TTL_MS = 12 * 60 * 60_000L
         const val UPCOMING_DETAIL_TTL_MS = 10 * 60_000L
 
         private const val LIVE_WINDOW_MS = 3 * 60 * 60_000L
@@ -66,9 +71,12 @@ class HighlightlyClient(
     private val mutex = Mutex()
 
     private data class DayEntry(val fetchedAtMs: Long, val fixtures: List<FootballFixture>)
+    /** [fixtures] is null when the season didn't fit in one answer, so it can't tell which days are free. */
+    private data class SeasonEntry(val fetchedAtMs: Long, val fixtures: List<FootballFixture>?)
     private data class DetailEntry(val fetchedAtMs: Long, val details: FootballMatchDetails)
 
     private val dayCache = HashMap<String, DayEntry>()
+    private val seasonCache = HashMap<String, SeasonEntry>()
     private val detailCache = HashMap<String, DetailEntry>()
     private val lineupCache = HashMap<String, Pair<Highlightly.TeamLineup, Highlightly.TeamLineup>>()
 
@@ -102,12 +110,23 @@ class HighlightlyClient(
         if (!hasKey) return null
         return mutex.withLock {
             val cacheKey = "$leagueSlug|$day"
-            val entry = dayCache[cacheKey]
             val now = clock()
+            if (leagueSlug in Highlightly.seasonInOneRequest) {
+                val season = seasonOf(leagueSlug, leagueHe, leagueId, day, use) ?: return@withLock dayCache[cacheKey]?.fixtures
+                val fromSeason = season.fixtures?.let { all -> DayEntry(season.fetchedAtMs, all.filter { localDay(it.kickoffMs) == day }) }
+                // At equal times the day's entry came from this list, and may hold a newer score (see details).
+                val held = dayCache[cacheKey]
+                if (fromSeason != null && (held == null || fromSeason.fetchedAtMs > held.fetchedAtMs)) dayCache[cacheKey] = fromSeason
+                // The list knows the day as long as none of its matches began since.
+                if (fromSeason != null && fromSeason.fixtures.none { !it.isFinished && it.kickoffMs <= now }) {
+                    return@withLock dayCache[cacheKey]?.fixtures
+                }
+            }
+            val entry = dayCache[cacheKey]
             val age = entry?.let { now - it.fetchedAtMs } ?: Long.MAX_VALUE
             val live = entry?.fixtures?.any { isLiveIsh(it, now) } == true
             val shouldFetch = when (use) {
-                QuotaUse.CACHE_ONLY -> false
+                QuotaUse.CACHE_ONLY, QuotaUse.SEASON_ONLY -> false
                 QuotaUse.USER -> {
                     val ttl = when {
                         live -> LIVE_TTL_MS
@@ -130,6 +149,29 @@ class HighlightlyClient(
             dayCache[cacheKey] = DayEntry(now, parsed)
             parsed
         }
+    }
+
+    /** All the matches of a cup in the season of [day]. Null when it was never fetched. */
+    private suspend fun seasonOf(leagueSlug: String, leagueHe: String, leagueId: String, day: String, use: QuotaUse): SeasonEntry? {
+        val year = Highlightly.seasonOf(day)
+        val cacheKey = "$leagueSlug|$year"
+        val entry = seasonCache[cacheKey]
+        val now = clock()
+        if (entry != null && now - entry.fetchedAtMs < SEASON_TTL_MS) return entry
+        if (use == QuotaUse.CACHE_ONLY || !canSpend()) return entry
+        val url = "$baseUrl/matches".toHttpUrl().newBuilder()
+            .addQueryParameter("leagueId", leagueId)
+            .addQueryParameter("season", year.toString())
+            .addQueryParameter("limit", Highlightly.PAGE_SIZE.toString())
+            .build()
+            .toString()
+        val body = get(url) ?: return entry
+        val fresh = runCatching {
+            val all = Highlightly.parseMatchList(body, leagueSlug, leagueHe, leagueId, includeCalledOff = true)
+            SeasonEntry(now, all.takeIf { Highlightly.isWholeList(body) })
+        }.getOrNull() ?: return entry
+        seasonCache[cacheKey] = fresh
+        return fresh
     }
 
     /** When the cached fixtures of [leagueSlug] on [day] were fetched from Highlightly. Null when none are cached. */

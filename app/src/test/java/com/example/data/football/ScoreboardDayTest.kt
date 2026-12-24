@@ -186,4 +186,54 @@ class ScoreboardDayTest {
         Thread.sleep(20)
         assertEquals(emptyList<FootballFixture>(), client.fetchScoreboardDay(setOf("isr.1"), 0, QuotaUse.USER).fresh)
     }
+
+    @Test
+    fun cupsAreAskedOnlyFromHighlightly_andInTheBackgroundFromNobody() = runBlocking {
+        val hosts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        fun cups(key: String) = client(key) { hosts += it; """{"data":[],"pagination":{"totalCount":0}}""" }
+        val background = cups("k").fetchScoreboardDay(setOf("isr.cup", "isr.toto", "isr.super"))
+        assertEquals(emptySet<String>(), hosts.toSet())
+        // Goal polling drops an answer that failed.
+        assertEquals(false, background.failed)
+        assertEquals(false, cups("").fetchScoreboardDay(setOf("isr.cup"), 0, QuotaUse.USER).failed)
+        assertEquals(emptySet<String>(), hosts.toSet())
+        assertEquals(false, cups("k").fetchScoreboardDay(setOf("isr.cup"), 0, QuotaUse.USER).failed)
+        assertEquals(setOf("soccer.highlightly.net"), hosts.toSet())
+        assertEquals(true, client("k") { "not json" }.fetchScoreboardDay(setOf("isr.cup"), 0, QuotaUse.USER).failed)
+    }
+
+    private fun askedFor(month: Int): Pair<Set<String>, List<FootballFixture>> {
+        val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val client = FootballApiClient(
+            OkHttpClient.Builder().addInterceptor { chain ->
+                val league = chain.request().url.pathSegments.let { it[it.size - 2] }
+                asked += league
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body("""{"events":[${espn(league, "STATUS_SCHEDULED", "pre")}]}""".toResponseBody("application/json".toMediaType())).build()
+            }.build(),
+            clock = { java.util.Calendar.getInstance().apply { clear(); set(2026, month - 1, 15, 12, 0) }.timeInMillis }
+        )
+        val day = runBlocking { client.fetchScoreboardDay(setOf("uefa.europa", "eng.1")) }
+        return asked.toSet() to day.fixtures
+    }
+
+    @Test
+    fun qualifiersComeWithTheirCompetition_inTheSummerOnly() {
+        assertEquals(setOf("uefa.europa", "eng.1"), askedFor(12).first)
+        val (asked, fixtures) = askedFor(7)
+        assertEquals(setOf("uefa.europa", "uefa.europa_qual", "eng.1"), asked)
+        val qualifier = fixtures.first { it.leagueSlug == "uefa.europa_qual" }
+        assertEquals("הליגה האירופית", qualifier.leagueNameHe)
+        assertEquals("uefa.europa", FootballDirectory.canonicalLeagueSlug(qualifier.leagueSlug))
+    }
+
+    @Test
+    fun ofTheNationsLeagueOnlyIsraelIsListed() = runBlocking {
+        fun match(id: String, home: String, away: String) =
+            espn(id, "STATUS_SCHEDULED", "pre").replace("\"H$id\"", "\"$home\"").replace("\"A$id\"", "\"$away\"")
+        val body = """{"events":[${match("1", "Austria", "Israel")},${match("2", "France", "Italy")}]}"""
+        val day = client { body }.fetchScoreboardDay(setOf("uefa.nations"))
+        assertEquals(listOf("1"), day.fixtures.map { it.eventId })
+        assertEquals("אוסטריה" to "ישראל", day.fixtures.single().let { it.homeNameHe to it.awayNameHe })
+    }
 }

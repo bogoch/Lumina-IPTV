@@ -19,7 +19,8 @@ object TheSportsDb {
 
     /** Our league slug to TheSportsDB league id. */
     val leagueIds: Map<String, String> = mapOf(
-        "isr.1" to "4644"
+        "isr.1" to "4644",
+        "isr.2" to "4966"
     )
 
     private const val MATCH_LENGTH_MS = 115L * 60_000L

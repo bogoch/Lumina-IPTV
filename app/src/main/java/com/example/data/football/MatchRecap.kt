@@ -98,8 +98,21 @@ object MatchRecap {
      */
     private const val USUAL_KICKOFF_LATE_MS = 50_000L
     private const val USUAL_SECOND_HALF_MS = 65 * MINUTE
-    private val GUESSED_LEAD_MS = mapOf(1 to 70_000L, 2 to 110_000L)
-    private val GUESSED_TAIL_MS = mapOf(1 to 180_000L, 2 to 240_000L)
+    /** The two halves of extra time, measured on 49 matches. They vary by minutes, like the second half. */
+    private const val USUAL_EXTRA_TIME_MS = 120 * MINUTE
+    private const val USUAL_EXTRA_TIME_2_MS = 139 * MINUTE + MINUTE / 2
+    private fun guessedLeadMs(half: Int) = if (half == 1) 70_000L else 110_000L
+    private fun guessedTailMs(half: Int) = if (half == 1) 180_000L else 240_000L
+
+    /** The match clock when each half begins, and the one it is meant to end at. 3 and 4 are extra time. */
+    private val HALF_MINUTES = mapOf(1 to 0..45, 2 to 45..90, 3 to 90..105, 4 to 105..120)
+
+    /** When [half] began, as [fromMinutes] reckoned it. */
+    private fun reckonedStart(guessed: RecapSource, half: Int): Long = when (half) {
+        1 -> guessed.kickoffAtMs
+        2 -> guessed.secondHalfAtMs
+        else -> guessed.kickoffAtMs - USUAL_KICKOFF_LATE_MS + if (half == 3) USUAL_EXTRA_TIME_MS else USUAL_EXTRA_TIME_2_MS
+    }
 
     /** Archives are written with a lag; a clip that ends later than this before now may be missing. */
     private const val ARCHIVE_LAG_MS = 60_000L
@@ -156,27 +169,27 @@ object MatchRecap {
 
     /**
      * For a source that tells only the match minute ("23", "45+2"), like the Israeli league's.
-     * Extra time is left out: there is no telling when it began.
+     * A goal of extra time is at "100"; "90+6" is still the second half.
      */
     fun fromMinutes(minutes: List<String>, kickoffMs: Long): RecapSource {
         if (kickoffMs <= 0L) return RecapSource()
-        val starts = mapOf(1 to kickoffMs + USUAL_KICKOFF_LATE_MS, 2 to kickoffMs + USUAL_SECOND_HALF_MS)
+        val source = RecapSource(emptyList(), kickoffMs + USUAL_KICKOFF_LATE_MS, kickoffMs + USUAL_SECOND_HALF_MS)
         val moments = minutes.mapNotNull { raw ->
             val clean = raw.replace("'", "").replace(" ", "")
             val parts = clean.split('+').map { it.toIntOrNull() ?: return@mapNotNull null }
             val base = parts.first()
-            if (base !in 1..90 || parts.size > 2) return@mapNotNull null
-            val half = if (base <= 45) 1 else 2
+            if (base < 1 || parts.size > 2) return@mapNotNull null
+            val half = HALF_MINUTES.entries.firstOrNull { base <= it.value.last }?.key ?: return@mapNotNull null
             // Goals of "the 23rd minute" fall between 22:00 and 23:00.
-            val intoHalfMs = (parts.sum() - (half - 1) * 45) * MINUTE - MINUTE / 2
-            RecapMoment(clean, starts.getValue(half) + intoHalfMs, half, RecapTiming.GUESSED)
+            val intoHalfMs = (parts.sum() - HALF_MINUTES.getValue(half).first) * MINUTE - MINUTE / 2
+            RecapMoment(clean, reckonedStart(source, half) + intoHalfMs, half, RecapTiming.GUESSED)
         }
         // By half first: 45+6 comes before 46, whatever the reckoned times say.
-        return RecapSource(moments.sortedWith(compareBy({ it.half }, { it.atMs })), starts.getValue(1), starts.getValue(2))
+        return source.copy(moments = moments.sortedWith(compareBy({ it.half }, { it.atMs })))
     }
 
-    /** How far to move what [fromMinutes] reckoned for [half]. A late kickoff makes the second half late too. */
-    fun shiftOf(shifts: Map<Int, Long>, half: Int): Long = shifts[half] ?: shifts[1] ?: 0L
+    /** How far to move what [fromMinutes] reckoned for [half]. A half that began late makes the next ones late too. */
+    fun shiftOf(shifts: Map<Int, Long>, half: Int): Long = (half downTo 1).firstNotNullOfOrNull { shifts[it] } ?: 0L
 
     /** [source] with each half of [shifts] moved to when it was on the channel. */
     fun onAir(source: RecapSource, shifts: Map<Int, Long>): RecapSource = source.copy(
@@ -204,15 +217,15 @@ object MatchRecap {
      * [guessed] is the source as [fromMinutes] gave it.
      */
     fun shiftFromClock(guessed: RecapSource, half: Int, clock: MatchClock, atMs: Long): Long? {
-        val halfBeginsAt = (half - 1) * 45
+        val minutes = HALF_MINUTES[half] ?: return null
+        val halfBeginsAt = minutes.first
         // The Israeli channels stop the clock at 45:00 and 90:00 and run a small one for the added time.
-        val isStopped = clock.seconds == 0 && clock.minutes in setOf(45, 90)
-        if (isStopped && (clock.addedSeconds == 0 || clock.minutes != halfBeginsAt + 45)) return null
+        val isStopped = clock.seconds == 0 && HALF_MINUTES.values.any { it.last == clock.minutes }
+        if (isStopped && (clock.addedSeconds == 0 || clock.minutes != minutes.last)) return null
         val addedSeconds = if (isStopped) clock.addedSeconds else 0
-        if (clock.minutes !in halfBeginsAt..(halfBeginsAt + 60)) return null
+        if (clock.minutes !in halfBeginsAt..(minutes.last + 15)) return null
         val began = atMs - ((clock.minutes - halfBeginsAt) * 60L + clock.seconds + addedSeconds) * 1_000L
-        val reckoned = if (half == 1) guessed.kickoffAtMs else guessed.secondHalfAtMs
-        return (began - reckoned).takeIf { it in SHIFT_RANGE_MS }
+        return (began - reckonedStart(guessed, half)).takeIf { it in SHIFT_RANGE_MS }
     }
 
     /** When match minute [minute] of the second half was really played; 0 when the source doesn't tell. */
@@ -251,7 +264,7 @@ object MatchRecap {
     private fun clipOf(first: RecapMoment, lastAtMs: Long, delayMs: Long?): RecapClip = when {
         first.timing == RecapTiming.ON_AIR -> clip(first, lastAtMs, 0L, ON_AIR_LEAD_MS, ON_AIR_TAIL_MS)
         first.timing == RecapTiming.GUESSED ->
-            clip(first, lastAtMs, 0L, GUESSED_LEAD_MS.getValue(first.half), GUESSED_TAIL_MS.getValue(first.half))
+            clip(first, lastAtMs, 0L, guessedLeadMs(first.half), guessedTailMs(first.half))
         delayMs == null -> clip(first, lastAtMs, 0L, UNMEASURED_LEAD_MS, UNMEASURED_TAIL_MS)
         else -> clip(first, lastAtMs, delayMs, LEAD_MS, TAIL_MS)
     }
