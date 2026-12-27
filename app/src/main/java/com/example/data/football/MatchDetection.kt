@@ -33,6 +33,9 @@ object MatchDetection {
     /** [text] as [TeamNames.normalize] gives it. Clubs share their names with basketball teams. */
     fun isOtherSport(text: String): Boolean = otherSportMarkers.any { TeamNames.containsTerm(text, it) }
 
+    fun isReplay(text: String): Boolean =
+        replayMarkers.any { TeamNames.containsTerm(text, it) } && !TeamNames.containsTerm(text, "ישיר")
+
     private fun programText(p: CachedEpgEntity) = TeamNames.normalize("${p.title} ${p.description}")
 
     /**
@@ -73,7 +76,7 @@ object MatchDetection {
                 if (!timesFit(fx, prog, nowMs)) continue
                 val text = programText(prog)
                 if (isOtherSport(text)) continue
-                val isReplay = replayMarkers.any { TeamNames.containsTerm(text, it) } && !TeamNames.containsTerm(text, "ישיר")
+                val isReplay = isReplay(text)
                 if (isReplay && !fx.isLive) continue
                 val home = homeTerms.any { TeamNames.containsTerm(text, it) }
                 val away = awayTerms.any { TeamNames.containsTerm(text, it) }

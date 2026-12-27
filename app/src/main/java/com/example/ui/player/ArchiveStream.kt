@@ -105,6 +105,8 @@ internal class ArchiveStream(private val player: Player, private val archive: Ar
     private var heldFromMs = 0L
     /** The provider announced that parts can be asked for, and then refused one. */
     private var refusesParts = false
+    /** A jump back left what is held after all, and only opening the recording anew is quick. */
+    private var isLost = false
 
     /** Opens [url] at [positionMs]. False when it could not. When the provider is slow it may begin a little earlier. */
     suspend fun open(url: String, positionMs: Long): Boolean {
@@ -116,6 +118,7 @@ internal class ArchiveStream(private val player: Player, private val archive: Ar
             if (attempt > 0) delay(RETRY_PAUSE_MS)
             archive.onNewStream(trustProvider = attempt == 0 && !refusesParts)
             heldFromMs = 0L
+            isLost = false
             player.setMediaItem(MediaItem.fromUri(url))
             player.prepare()
             if (awaitReady()) {
@@ -130,16 +133,16 @@ internal class ArchiveStream(private val player: Player, private val archive: Ar
     /** Whether going to [positionMs] shows a picture right away. */
     fun isAtHand(positionMs: Long): Boolean {
         note()
-        return archive.canJump || positionMs in heldFromMs..(player.bufferedPosition - EDGE_MS)
+        return archive.canJump || !isLost && positionMs in heldFromMs..(player.bufferedPosition - EDGE_MS)
     }
 
     /** Goes to [positionMs]. False when that place is behind what is held, or the stream broke off. */
     suspend fun moveTo(positionMs: Long): Boolean {
         if (isAtHand(positionMs)) {
             jump(positionMs)
-            return awaitReady()
+            return hasLanded() && awaitReady()
         }
-        if (positionMs < player.currentPosition) return false
+        if (isLost || positionMs < player.currentPosition) return false
         // Forward in steps through what arrives. One jump past it would ask the provider again.
         val isThere = withTimeoutOrNull(WALK_TIMEOUT_MS) {
             while (player.currentPosition < positionMs && isAlive()) {
@@ -165,6 +168,23 @@ internal class ArchiveStream(private val player: Player, private val archive: Ar
         note()
     }
 
+    /**
+     * Call after [jump]. False when the place was not held any more: on a device with little memory
+     * the player gives up what was watched to load on, and would now read from the beginning.
+     */
+    suspend fun hasLanded(): Boolean {
+        if (archive.canJump) return true
+        val until = SystemClock.elapsedRealtime() + LANDING_MS
+        while (isAlive() && player.playbackState != Player.STATE_READY) {
+            if (SystemClock.elapsedRealtime() >= until) {
+                isLost = true
+                return false
+            }
+            delay(50L)
+        }
+        return true
+    }
+
     private fun isAlive() = player.playerError == null && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE
 
     private suspend fun awaitReady(): Boolean {
@@ -187,6 +207,7 @@ internal class ArchiveStream(private val player: Player, private val archive: Ar
         private const val RETRY_PAUSE_MS = 1_500L
         /** A jump shorter than this costs more waiting than it saves. */
         private const val MIN_SKIP_MS = 3_000L
+        private const val LANDING_MS = 1_500L
         private const val STEP_MS = 5_000L
         /** After this, better a longer build-up than more waiting. */
         private const val WALK_TIMEOUT_MS = 15_000L

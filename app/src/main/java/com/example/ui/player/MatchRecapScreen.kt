@@ -217,6 +217,7 @@ fun MatchRecapScreen(
 
     /** Where the viewer is jumping to, on the channel's clock, while that has to be fetched. */
     var jumpToMs by remember { mutableStateOf<Long?>(null) }
+    var landing by remember { mutableStateOf<Job?>(null) }
 
     // isLoading at once: a second press must not act on the clip that is on its way out.
     fun advance() {
@@ -234,6 +235,15 @@ fun MatchRecapScreen(
         if (index > 0) index-- else attempt++
     }
 
+    /** Not in memory: gathers the presses, then fetches that part of the archive. */
+    fun fetchFrom(atMs: Long) {
+        landing?.cancel()
+        player.pause()
+        jumpToMs = atMs
+        isLoading = true
+        attempt++
+    }
+
     fun seekBy(deltaMs: Long) {
         val pending = jumpToMs
         if (isDone || (isLoading && pending == null)) return
@@ -244,14 +254,16 @@ fun MatchRecapScreen(
         if (pending == null && position >= 0L && stream.isAtHand(position)) {
             stream.jump(position)
             showNote(if (deltaMs < 0) "10 שניות אחורה" else "10 שניות קדימה")
+            val clip = current
+            landing?.cancel()
+            landing = scope.launch {
+                if (!stream.hasLanded() && !isLoading && !isDone && current == clip) fetchFrom(target)
+            }
             return
         }
-        // Not in memory: gathers the presses, then fetches that part of the archive.
-        player.pause()
-        jumpToMs = target
-        isLoading = true
-        attempt++
+        fetchFrom(target)
     }
+
 
     var isPaused by remember { mutableStateOf(false) }
     DisposableEffect(player) {

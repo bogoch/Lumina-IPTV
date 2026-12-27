@@ -37,8 +37,17 @@ data class RecapPlayback(
     /** For a source with match minutes only: how far each half was found to be from the reckoned time. */
     val halfShifts: Map<Int, Long> = emptyMap(),
     /** What [moments] were before [halfShifts], in the same order; empty when their times are real. */
-    val guessed: RecapSource = RecapSource()
-)
+    val guessed: RecapSource = RecapSource(),
+    /** What the viewer already saw live, see [keyOf]: gets no clip. */
+    val watched: Set<Pair<Int, String>> = emptySet()
+) {
+    fun notWatched(from: List<RecapMoment>): List<RecapMoment> = from.filter { keyOf(it) !in watched }
+
+    companion object {
+        /** The same moment in every answer of the source, whatever time it is reckoned to be. */
+        fun keyOf(moment: RecapMoment): Pair<Int, String> = moment.half to moment.minute
+    }
+}
 
 /** What reading the match clock in a frame led to. */
 sealed interface RecapClockResult {

@@ -24,24 +24,24 @@ class RecapOffersTest {
     fun onlyWhatHappenedWhileAwayIsMissed() {
         val offers = offers("5")
         assertEquals(listOf("10"), offers.missed("m", goals(10)).minutes())
-        offers.onChannel("5", at(20))
+        offers.onChannels(setOf("5"), at(20))
         // Watched from the 20th to the 40th minute, then something else until the 60th.
-        offers.onChannel("7", at(40))
-        offers.onChannel("5", at(60))
+        offers.onChannels(setOf("7"), at(40))
+        offers.onChannels(setOf("5"), at(60))
         assertEquals(listOf("10", "50"), offers.missed("m", goals(10, 30, 50, 70)).minutes())
     }
 
     @Test
     fun aGoalSeenOnAnotherCopyOfTheChannelWasSeen() {
         val offers = offers("5", "5 HD")
-        offers.onChannel("5", at(20))
-        offers.onChannel("5 HD", at(40))
+        offers.onChannels(setOf("5"), at(20))
+        offers.onChannels(setOf("5 HD"), at(40))
         assertEquals(listOf("10"), offers.missed("m", goals(10, 30, 50)).minutes())
         // A backup copy, before the match was even found.
         val backup = RecapOffers()
-        backup.onChannel("5", at(20))
+        backup.onChannels(setOf("5"), at(20))
         backup.onSameMatch("5", "backup")
-        backup.onChannel("backup", at(40))
+        backup.onChannels(setOf("backup"), at(40))
         backup.onMatch("m", "backup")
         assertEquals(listOf("10"), backup.missed("m", goals(10, 30, 50)).minutes())
     }
@@ -49,19 +49,40 @@ class RecapOffersTest {
     @Test
     fun watchingFromTheStartMissesNothing_andAGoalAsOneJoinsIsStillSeen() {
         val offers = offers("5")
-        offers.onChannel("5", kickoff - minute)
+        offers.onChannels(setOf("5"), kickoff - minute)
         assertTrue(offers.missed("m", goals(1, 45, 90)).isEmpty())
         val late = offers("5")
-        late.onChannel("5", at(30) + 15_000L)
+        late.onChannels(setOf("5"), at(30) + 15_000L)
         assertTrue(late.missed("m", goals(30)).isEmpty())
         assertEquals(1, late.missed("m", goals(29)).size)
+    }
+
+    @Test
+    fun aGoalSeenInSplitScreenWasSeen_andLeavingTheAppIsLeaving() {
+        val offers = offers("5")
+        offers.onChannels(setOf("5", "7"), at(20))
+        offers.onChannels(setOf("5"), at(40))
+        offers.onChannels(emptySet(), at(50))
+        offers.onChannels(setOf("5"), at(70))
+        assertEquals(listOf("10", "60"), offers.missed("m", goals(10, 30, 45, 60, 80)).minutes())
+        assertEquals(setOf("5", "7"), offers.visited)
+    }
+
+    @Test
+    fun aMeasuredDelayTellsWhenAGoalWasOnTheChannel() {
+        val offers = offers("5")
+        offers.onChannels(setOf("5"), at(31) - 20_000L)
+        offers.onChannels(emptySet(), at(40) + 10_000L)
+        // Scored 40 s before joining, shown 20 s after; and scored before leaving, shown after.
+        assertEquals(listOf("40"), offers.missed("m", goals(30, 40), delayMs = 60_000L).minutes())
+        assertEquals(listOf("30"), offers.missed("m", goals(30, 40)).minutes())
     }
 
     @Test
     fun aReckonedTimeCloseToJoiningIsNotOffered() {
         fun guessed(m: Int, half: Int) = listOf(RecapMoment("$m", at(m), half, RecapTiming.GUESSED))
         val offers = offers("5")
-        offers.onChannel("5", at(80))
+        offers.onChannels(setOf("5"), at(80))
         assertTrue(offers.missed("m", guessed(79, 1)).isEmpty())
         assertEquals(1, offers.missed("m", guessed(78, 1)).size)
         assertTrue(offers.missed("m", guessed(77, 2)).isEmpty())
@@ -74,10 +95,12 @@ class RecapOffersTest {
         assertEquals(setOf("isr.cup"), ask("גביע המדינה: הפועל ת\"א - מכבי ת\"א, ישיר"))
         assertEquals(5, ask("הפועל ת\"א - מכבי ת\"א").size)
         assertTrue(ask("אולפן ליגת העל").isEmpty())
+        assertTrue(ask("ברצלונה - יובנטוס").isEmpty())
+        assertTrue(ask("הפועל ת\"א - מכבי ת\"א, שידור חוזר").isEmpty())
         assertTrue(ask("NBA: לייקרס - סלטיקס").isEmpty())
         assertTrue(ask("יורוליג: מכבי ת\"א - פנאתינייקוס").isEmpty())
         val offers = RecapOffers()
-        assertEquals(6, (1..20).count { offers.mayAsk("$it", at(1)) })
+        assertEquals(12, (1..20).count { offers.mayAsk("$it", at(1)) })
         assertTrue("a new day", offers.mayAsk("1", at(1) + 24 * 60 * minute))
         assertFalse("just asked", offers.mayAsk("1", at(5) + 24 * 60 * minute))
     }
