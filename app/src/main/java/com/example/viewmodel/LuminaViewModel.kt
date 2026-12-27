@@ -4301,30 +4301,41 @@ class LuminaViewModel(
         if (activePlaylist.value?.playlistType != PlaylistType.XTREAM) return true
         val channel = channelById(streamId) ?: return false
         val chosenId = _activeMatchFixture.value?.eventId?.takeIf { !activeMatchAutoDetected && streamId in activeMatchChannelIds }
-        // Loading every league spends requests: only for a channel that may show a match.
-        if (chosenId == null && !SportsMatchDetector.isSportsChannel(channel) &&
-            rankFixturesForCurrentPlayback(footballDays.today.value.filter { it.isLive }).isEmpty()
-        ) return false
-        val fixtures = loadMatchCenterFixtures()
         val programs = currentPlaybackPrograms()
         val nowMs = System.currentTimeMillis()
-        val match = withContext(Dispatchers.Default) {
+        suspend fun matchIn(fixtures: List<FootballFixture>) = withContext(Dispatchers.Default) {
             RecapOffers.matchOnChannel(fixtures, programs, req.title, chosenId, nowMs)
+        }
+        // A list read long ago may still call a match live, or not yet.
+        val known = (footballDays.today.value + _matchCenterFixtures.value + listOfNotNull(_activeMatchFixture.value))
+            .filter { it.isLive && nowMs - it.kickoffMs < 4 * 60 * 60_000L }.distinctBy { it.eventId }
+        val match = matchIn(known) ?: run {
+            // Not among what is already here. Asks only when the guide shows a match, and first the free source.
+            val israeli = withContext(Dispatchers.Default) { RecapOffers.competitionsToAsk(programs, nowMs) }
+            if (israeli.isEmpty() || !SportsMatchDetector.isSportsChannel(channel)) return false
+            val supported = FootballDirectory.supportedLeagues.map { it.slug }.toSet()
+            matchIn(footballApiClient.fetchToday(supported, QuotaUse.CACHE_ONLY).fixtures)
+                ?: israeli.takeIf { recapOffers.mayAsk(streamId, nowMs) }?.let { matchIn(footballApiClient.fetchToday(it, QuotaUse.USER).fixtures) }
         } ?: return false
+        recapOffers.onMatch(match.eventId, streamId)
         if (recapOffers.isSettled(match.eventId) || !MatchRecap.hasMoments(match)) return true
         val hasArchive = withContext(Dispatchers.Default) {
             liveChannels.value.any { it.tvArchive && FixtureReplay.archiveReaches(it, match.kickoffMs, nowMs) }
         }
         if (!hasArchive) return true
         val moments = footballApiClient.fetchMatchDetails(match, QuotaUse.USER).recap.moments
-        val missed = recapOffers.missed(streamId, moments)
+        val missed = recapOffers.missed(match.eventId, moments)
         val delayMs = prefsRepo.broadcastDelayMs(req.playlistId, streamId)
         // Nothing yet, or so fresh that the archive doesn't have it.
         if (MatchRecap.clips(missed, nowMs, nowMs, delayMs).isEmpty()) return false
         if (_activePlayback.value !== req) return true
-        recapOffers.settle(match.eventId)
         _recapOffer.value = RecapOffer(match, streamId)
         return true
+    }
+
+    /** Only now it counts as offered: zapping on before the card came up doesn't lose it. */
+    fun onRecapOfferShown() {
+        _recapOffer.value?.let { recapOffers.settle(it.fixture.eventId) }
     }
 
     fun acceptRecapOffer() {
@@ -4565,6 +4576,7 @@ class LuminaViewModel(
         _activePlayback.value?.itemKey?.let { from ->
             matchBreak.onBackupSource(from, BreakTarget(channel.playlistId, channel.streamId, channel.name, channel.epgChannelId, channel.logoUrl))
             _halfTimeOffer.update { if (it?.streamId == from) it.copy(streamId = channel.streamId) else it }
+            recapOffers.onSameMatch(from, channel.streamId)
             _recapOffer.update { if (it?.streamId == from) it.copy(streamId = channel.streamId) else it }
         }
         previousChannel.keepDuring { playLiveChannel(channel, preserveContext = true) }

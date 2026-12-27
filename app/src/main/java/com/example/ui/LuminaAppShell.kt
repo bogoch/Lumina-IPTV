@@ -1006,6 +1006,7 @@ fun LuminaAuthenticatedRoot(
                     onAcceptHalfTimeOffer = luminaViewModel::acceptHalfTimeOffer,
                     onDismissHalfTimeOffer = luminaViewModel::dismissHalfTimeOffer,
                     recapOffer = recapOffer,
+                    onRecapOfferShown = luminaViewModel::onRecapOfferShown,
                     onAcceptRecapOffer = luminaViewModel::acceptRecapOffer,
                     onDismissRecapOffer = luminaViewModel::dismissRecapOffer,
                     holdOffers = reminderCardShowing,

@@ -289,6 +289,7 @@ fun LuminaPlayerScreen(
     onAcceptHalfTimeOffer: () -> Unit = {},
     onDismissHalfTimeOffer: () -> Unit = {},
     recapOffer: RecapOffer? = null,
+    onRecapOfferShown: () -> Unit = {},
     onAcceptRecapOffer: () -> Unit = {},
     onDismissRecapOffer: () -> Unit = {},
     /** Another card (a reminder) is on screen: the half-time offer waits. */
@@ -1073,6 +1074,7 @@ fun LuminaPlayerScreen(
     LaunchedEffect(showRecapOffer, showHalfTimeOffer, offerKey) {
         if (showOffer) {
             delay(STRAY_OK_MS)
+            if (showRecapOffer) onRecapOfferShown()
             offerTakesOk = true
             delay(20_000L - STRAY_OK_MS)
             if (showRecapOffer) onDismissRecapOffer() else onDismissHalfTimeOffer()

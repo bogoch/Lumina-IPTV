@@ -48,12 +48,16 @@ data class RecapClip(
     /** One moment only: a press on it tells the channel's delay. With two, which one was meant is unknown. */
     val canMeasure: Boolean get() = lastEventAtMs - eventAtMs <= 5_000L
 
-    /** Where the viewing starts inside the loaded stream, when the stream can be seeked. */
+    /** Where the viewing starts inside the loaded stream. */
     val skipMs: Long get() = startMs - archiveStartMs
 
     /** [moved] played from the stream that was loaded for this clip, or null when it is not all in it. */
     fun withRoomFor(moved: RecapClip): RecapClip? = moved.copy(archiveStartMs = archiveStartMs)
         .takeIf { moved.startMs >= archiveStartMs && it.endPositionMs <= archiveMinutes * MatchRecap.MINUTE }
+
+    /** The same clip watched from [atMs] on, loaded from the whole minute before it. */
+    fun watchedFrom(atMs: Long, untilMs: Long = endMs): RecapClip =
+        copy(archiveStartMs = Math.floorDiv(atMs, MatchRecap.MINUTE) * MatchRecap.MINUTE, startMs = atMs, endMs = untilMs)
 
     val endPositionMs: Long get() = endMs - archiveStartMs
     /** With room to go on after the clip's end, when the goal was not in it. */

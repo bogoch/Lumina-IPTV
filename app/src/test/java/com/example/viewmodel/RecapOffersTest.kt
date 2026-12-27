@@ -3,6 +3,7 @@ package com.example.viewmodel
 import com.example.data.football.FootballFixture
 import com.example.data.football.MatchStatusState
 import com.example.data.football.RecapMoment
+import com.example.data.football.RecapTiming
 import com.example.data.local.CachedEpgEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,26 +18,68 @@ class RecapOffersTest {
     private fun goals(vararg m: Int) = m.map { RecapMoment("$it", at(it)) }
     private fun List<RecapMoment>.minutes() = map { it.minute }
 
+    private fun offers(vararg channels: String) = RecapOffers().apply { channels.forEach { onMatch("m", it) } }
+
     @Test
     fun onlyWhatHappenedWhileAwayIsMissed() {
-        val offers = RecapOffers()
-        assertEquals(listOf("10"), offers.missed("5", goals(10)).minutes())
+        val offers = offers("5")
+        assertEquals(listOf("10"), offers.missed("m", goals(10)).minutes())
         offers.onChannel("5", at(20))
         // Watched from the 20th to the 40th minute, then something else until the 60th.
         offers.onChannel("7", at(40))
         offers.onChannel("5", at(60))
-        assertEquals(listOf("10", "50"), offers.missed("5", goals(10, 30, 50, 70)).minutes())
-        assertEquals(listOf("10", "30", "70"), offers.missed("7", goals(10, 30, 50, 70)).minutes())
+        assertEquals(listOf("10", "50"), offers.missed("m", goals(10, 30, 50, 70)).minutes())
+    }
+
+    @Test
+    fun aGoalSeenOnAnotherCopyOfTheChannelWasSeen() {
+        val offers = offers("5", "5 HD")
+        offers.onChannel("5", at(20))
+        offers.onChannel("5 HD", at(40))
+        assertEquals(listOf("10"), offers.missed("m", goals(10, 30, 50)).minutes())
+        // A backup copy, before the match was even found.
+        val backup = RecapOffers()
+        backup.onChannel("5", at(20))
+        backup.onSameMatch("5", "backup")
+        backup.onChannel("backup", at(40))
+        backup.onMatch("m", "backup")
+        assertEquals(listOf("10"), backup.missed("m", goals(10, 30, 50)).minutes())
     }
 
     @Test
     fun watchingFromTheStartMissesNothing_andAGoalAsOneJoinsIsStillSeen() {
-        val offers = RecapOffers()
+        val offers = offers("5")
         offers.onChannel("5", kickoff - minute)
-        assertTrue(offers.missed("5", goals(1, 45, 90)).isEmpty())
-        val late = RecapOffers()
+        assertTrue(offers.missed("m", goals(1, 45, 90)).isEmpty())
+        val late = offers("5")
         late.onChannel("5", at(30) + 15_000L)
-        assertTrue(late.missed("5", goals(30)).isEmpty())
+        assertTrue(late.missed("m", goals(30)).isEmpty())
+        assertEquals(1, late.missed("m", goals(29)).size)
+    }
+
+    @Test
+    fun aReckonedTimeCloseToJoiningIsNotOffered() {
+        fun guessed(m: Int, half: Int) = listOf(RecapMoment("$m", at(m), half, RecapTiming.GUESSED))
+        val offers = offers("5")
+        offers.onChannel("5", at(80))
+        assertTrue(offers.missed("m", guessed(79, 1)).isEmpty())
+        assertEquals(1, offers.missed("m", guessed(78, 1)).size)
+        assertTrue(offers.missed("m", guessed(77, 2)).isEmpty())
+        assertEquals(1, offers.missed("m", guessed(75, 2)).size)
+    }
+
+    @Test
+    fun requestsAreSpentOnlyOnWhatTheGuideShows_andAFewADay() {
+        fun ask(title: String) = RecapOffers.competitionsToAsk(listOf(program(title)), at(60))
+        assertEquals(setOf("isr.cup"), ask("גביע המדינה: הפועל ת\"א - מכבי ת\"א, ישיר"))
+        assertEquals(5, ask("הפועל ת\"א - מכבי ת\"א").size)
+        assertTrue(ask("אולפן ליגת העל").isEmpty())
+        assertTrue(ask("NBA: לייקרס - סלטיקס").isEmpty())
+        assertTrue(ask("יורוליג: מכבי ת\"א - פנאתינייקוס").isEmpty())
+        val offers = RecapOffers()
+        assertEquals(6, (1..20).count { offers.mayAsk("$it", at(1)) })
+        assertTrue("a new day", offers.mayAsk("1", at(1) + 24 * 60 * minute))
+        assertFalse("just asked", offers.mayAsk("1", at(5) + 24 * 60 * minute))
     }
 
     @Test
