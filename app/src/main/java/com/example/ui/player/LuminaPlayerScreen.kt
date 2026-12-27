@@ -204,6 +204,7 @@ import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.BreakUi
 import com.example.viewmodel.EpgNowNext
 import com.example.viewmodel.HalfTimeOffer
+import com.example.viewmodel.RecapOffer
 import com.example.viewmodel.LiveGoalAlert
 import com.example.viewmodel.PlaybackRequest
 import kotlinx.coroutines.delay
@@ -287,6 +288,9 @@ fun LuminaPlayerScreen(
     halfTimeOffer: HalfTimeOffer? = null,
     onAcceptHalfTimeOffer: () -> Unit = {},
     onDismissHalfTimeOffer: () -> Unit = {},
+    recapOffer: RecapOffer? = null,
+    onAcceptRecapOffer: () -> Unit = {},
+    onDismissRecapOffer: () -> Unit = {},
     /** Another card (a reminder) is on screen: the half-time offer waits. */
     holdOffers: Boolean = false,
     onSaveProgress: (PlaybackRequest, Long, Long) -> Unit,
@@ -1054,20 +1058,24 @@ fun LuminaPlayerScreen(
         }
     }
 
-    // Half-time offer: only over a clear picture. It waits behind anything else on screen, and
-    // its 20 seconds count only while it is seen.
-    val showHalfTimeOffer = halfTimeOffer != null && halfTimeOffer.streamId == request.itemKey && isTrueLive &&
+    // The offers: only over a clear picture. They wait behind anything else on screen, and their
+    // 20 seconds count only while they are seen. What was missed comes before the half-time break.
+    val canShowOffer = isTrueLive &&
         !isHudVisible && !isDrawerOpen && !isLocked && !isInPipMode && !isAudioOnlyMode && !showCastPicker &&
         !breakReturning && !cast.isActive && errorText == null && !isReconnecting && playerNotice == null &&
         zapPreview == null && (activeGoalAlert == null || antiSpoilerMode) && !holdOffers
+    val showRecapOffer = canShowOffer && recapOffer != null && recapOffer.streamId == request.itemKey
+    val showHalfTimeOffer = canShowOffer && !showRecapOffer && halfTimeOffer != null && halfTimeOffer.streamId == request.itemKey
+    val showOffer = showRecapOffer || showHalfTimeOffer
+    val offerKey = if (showRecapOffer) recapOffer?.fixture?.eventId else halfTimeOffer?.eventId
     // An OK pressed just as it appears was meant for the controls, and still opens them.
-    var offerTakesOk by remember(showHalfTimeOffer, halfTimeOffer?.eventId) { mutableStateOf(false) }
-    LaunchedEffect(showHalfTimeOffer, halfTimeOffer?.eventId) {
-        if (showHalfTimeOffer) {
+    var offerTakesOk by remember(showRecapOffer, showHalfTimeOffer, offerKey) { mutableStateOf(false) }
+    LaunchedEffect(showRecapOffer, showHalfTimeOffer, offerKey) {
+        if (showOffer) {
             delay(STRAY_OK_MS)
             offerTakesOk = true
             delay(20_000L - STRAY_OK_MS)
-            onDismissHalfTimeOffer()
+            if (showRecapOffer) onDismissRecapOffer() else onDismissHalfTimeOffer()
         }
     }
 
@@ -1189,7 +1197,7 @@ fun LuminaPlayerScreen(
     }
 
     BackHandler(onBack = ::handleBackAction)
-    BackHandler(enabled = showHalfTimeOffer, onBack = onDismissHalfTimeOffer)
+    BackHandler(enabled = showOffer) { if (showRecapOffer) onDismissRecapOffer() else onDismissHalfTimeOffer() }
 
     val okPress = remember { DpadPressState() }
     // The goal banner that was up when OK went down (null = the press is for the player).
@@ -1291,9 +1299,9 @@ fun LuminaPlayerScreen(
                             onPlayNextEpisode()
                             return@onPreviewKeyEvent true
                         }
-                        // The half-time offer is up: OK accepts it, also when held.
+                        // An offer is up: OK accepts it, also when held.
                         OkRoute.ACCEPT_OFFER -> {
-                            onAcceptHalfTimeOffer()
+                            if (showRecapOffer) onAcceptRecapOffer() else onAcceptHalfTimeOffer()
                             return@onPreviewKeyEvent true
                         }
                         OkRoute.WATCH_GOAL -> {
@@ -1583,7 +1591,7 @@ fun LuminaPlayerScreen(
         // A new programme started on this channel: a quiet line for 4 seconds, only over a clean picture.
         val isPictureClean = !showControls && !isDrawerOpen && !showCastPicker && !isAudioOnlyMode && !isInPipMode &&
             zapPreview == null && errorText == null && !isReconnecting && playerNotice == null &&
-            !breakReturning && !showHalfTimeOffer && (activeGoalAlert == null || antiSpoilerMode)
+            !breakReturning && !showOffer && (activeGoalAlert == null || antiSpoilerMode)
         val programmeStarts = remember { ProgrammeStartTracker() }
         var startedProgramme by remember(request.itemKey) { mutableStateOf<String?>(null) }
         LaunchedEffect(request.itemKey, nowNext.current) {
@@ -1946,7 +1954,7 @@ fun LuminaPlayerScreen(
         val chipVisible = breakActive && !breakReturning && !isHudVisible && !isDrawerOpen && !isLocked &&
             !isInPipMode && !isAudioOnlyMode && channelDigitBuffer.isEmpty() &&
             // On a phone the top banners take the whole width.
-            (isTv || (!showHalfTimeOffer && !isReconnecting && playerNotice == null &&
+            (isTv || (!showOffer && !isReconnecting && playerNotice == null &&
                 activeGoalAlert == null && zapPreview == null))
         AnimatedVisibility(
             visible = chipVisible,
@@ -1957,6 +1965,20 @@ fun LuminaPlayerScreen(
                 .safeDrawingPadding()
                 .padding(top = if (isTv) 24.dp else 12.dp, end = if (isTv) 36.dp else 12.dp)
         ) { BreakChip(breakUi) }
+
+        val lastRecapOffer = remember { mutableStateOf<RecapOffer?>(null) }
+        if (recapOffer != null) lastRecapOffer.value = recapOffer
+        AnimatedVisibility(
+            visible = showRecapOffer,
+            enter = fadeIn(tween(200, easing = EaseOutStrong)) + slideInVertically(tween(200, easing = EaseOutStrong)) { -it / 3 },
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 24.dp, start = 16.dp, end = 16.dp)
+        ) {
+            lastRecapOffer.value?.let { RecapOfferCard(it, onAcceptRecapOffer, onDismissRecapOffer) }
+        }
 
         // Kept while it fades out, after the offer itself is already gone.
         val lastOffer = remember { mutableStateOf<HalfTimeOffer?>(null) }

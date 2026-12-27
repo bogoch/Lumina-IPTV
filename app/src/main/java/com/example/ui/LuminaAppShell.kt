@@ -301,6 +301,7 @@ fun LuminaAuthenticatedRoot(
     val breakActive by remember { derivedStateOf { breakUi.value != null } }
     val breakReturning by remember { derivedStateOf { breakUi.value?.returning == true } }
     val halfTimeOffer by luminaViewModel.halfTimeOffer.collectAsStateWithLifecycle()
+    val recapOffer by luminaViewModel.recapOffer.collectAsStateWithLifecycle()
     var reminderCardShowing by remember { mutableStateOf(false) }
     var isPlayerSilenced by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1004,6 +1005,9 @@ fun LuminaAuthenticatedRoot(
                     halfTimeOffer = halfTimeOffer,
                     onAcceptHalfTimeOffer = luminaViewModel::acceptHalfTimeOffer,
                     onDismissHalfTimeOffer = luminaViewModel::dismissHalfTimeOffer,
+                    recapOffer = recapOffer,
+                    onAcceptRecapOffer = luminaViewModel::acceptRecapOffer,
+                    onDismissRecapOffer = luminaViewModel::dismissRecapOffer,
                     holdOffers = reminderCardShowing,
                     onSaveProgress = luminaViewModel::savePlaybackProgress,
                     onClose = luminaViewModel::closePlayer

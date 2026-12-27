@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.football.awayNameHe
+import com.example.data.football.homeNameHe
 import com.example.ui.components.Bidi
 import com.example.ui.components.LocalIsTvMode
 import com.example.ui.components.luminaInteractive
@@ -81,6 +83,7 @@ import com.example.ui.theme.SlateMutedText
 import com.example.viewmodel.BreakTarget
 import com.example.viewmodel.BreakUi
 import com.example.viewmodel.HalfTimeOffer
+import com.example.viewmodel.RecapOffer
 import com.example.viewmodel.MatchBreak
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -544,21 +547,54 @@ private fun KeyHint(keyName: String, does: String, keyFill: Color = ObsidianSurf
     }
 }
 
-/**
- * "מחצית. להחזיר אותך לתחילת המחצית השנייה?" Quiet: it takes no focus, and the player maps OK and
- * Back to it while its own controls are hidden. Names only, never the score.
- */
+/** "מחצית. להחזיר אותך לתחילת המחצית השנייה?" */
 @Composable
 internal fun HalfTimeOfferCard(
     offer: HalfTimeOffer,
     onAccept: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
+) = MatchOfferCard(
+    label = "מחצית • ${Bidi.pair(offer.homeName, offer.awayName)}",
+    question = "להחזיר אותך לתחילת המחצית השנייה?",
+    accept = "כן, תחזיר אותי",
+    tag = "half_time",
+    onAccept = onAccept, onDismiss = onDismiss, modifier = modifier
+)
+
+/** "נכנסת באמצע. לראות מה פספסת?" */
+@Composable
+internal fun RecapOfferCard(
+    offer: RecapOffer,
+    onAccept: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) = MatchOfferCard(
+    label = "נכנסת באמצע • ${Bidi.pair(offer.fixture.homeNameHe, offer.fixture.awayNameHe)}",
+    question = "לראות מה פספסת?",
+    accept = "כן, תראה לי",
+    tag = "recap",
+    onAccept = onAccept, onDismiss = onDismiss, modifier = modifier
+)
+
+/**
+ * Quiet: it takes no focus, and the player maps OK and Back to it while its own controls are
+ * hidden. Names only, never the score.
+ */
+@Composable
+private fun MatchOfferCard(
+    label: String,
+    question: String,
+    accept: String,
+    tag: String,
+    onAccept: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier
 ) {
     val isTv = LocalIsTvMode.current
     Row(
         modifier = modifier
-            .testTag("half_time_offer")
+            .testTag("${tag}_offer")
             .widthIn(max = if (isTv) 520.dp else 440.dp)
             .fillMaxWidth()
             .breakCardSurface(
@@ -579,14 +615,14 @@ internal fun HalfTimeOfferCard(
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                text = "מחצית • ${Bidi.pair(offer.homeName, offer.awayName)}",
+                text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = PitchGreen,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "להחזיר אותך לתחילת המחצית השנייה?",
+                text = question,
                 style = MaterialTheme.typography.titleLarge,
                 color = PlatinumText,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
@@ -597,10 +633,10 @@ internal fun HalfTimeOfferCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isTv) {
-                    KeyHint("OK", "כן, תחזיר אותי", keyFill = PitchGreen, keyInk = ObsidianCanvas)
+                    KeyHint("OK", accept, keyFill = PitchGreen, keyInk = ObsidianCanvas)
                     KeyHint("חזור", "לא תודה")
                 } else {
-                    BreakButton("כן, תחזיר אותי", PitchGreen, ObsidianCanvas, Modifier.testTag("half_time_accept"), onAccept)
+                    BreakButton(accept, PitchGreen, ObsidianCanvas, Modifier.testTag("${tag}_accept"), onAccept)
                     BreakButton("לא תודה", ObsidianSurfaceHighest, PlatinumText, onClick = onDismiss)
                 }
             }
