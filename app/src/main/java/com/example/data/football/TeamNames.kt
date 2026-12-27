@@ -26,8 +26,7 @@ object TeamNames {
         return entry
     }
 
-    val entries: List<Entry> = listOf(
-        // Israel
+    val israeliClubs: List<Entry> = listOf(
         club(listOf("maccabi tel aviv", "maccabi tel-aviv"), "מכבי תל אביב", "מכבי ת\"א", "מ. ת\"א"),
         club(listOf("maccabi haifa"), "מכבי חיפה", "מ. חיפה"),
         club(listOf("hapoel beer sheva", "hapoel be'er sheva", "hapoel be'er", "hapoel beer", "beer sheva", "be'er sheva"), "הפועל באר שבע", "הפועל ב\"ש", "ה. ב\"ש", "באר שבע"),
@@ -71,6 +70,9 @@ object TeamNames {
         club(listOf("maccabi kiryat gat"), "מכבי קריית גת"),
         club(listOf("maccabi kiryat malachi"), "מכבי קריית מלאכי"),
         club(listOf("maccabi yavne"), "מכבי יבנה"),
+    )
+
+    val entries: List<Entry> = israeliClubs + listOf(
         // England
         club(listOf("arsenal"), "ארסנל"),
         club(listOf("liverpool"), "ליברפול"),

@@ -301,9 +301,20 @@ fun LuminaAuthenticatedRoot(
     val breakActive by remember { derivedStateOf { breakUi.value != null } }
     val breakReturning by remember { derivedStateOf { breakUi.value?.returning == true } }
     val halfTimeOffer by luminaViewModel.halfTimeOffer.collectAsStateWithLifecycle()
+    val recapOffer by luminaViewModel.recapOffer.collectAsStateWithLifecycle()
     var reminderCardShowing by remember { mutableStateOf(false) }
     var isPlayerSilenced by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            luminaViewModel.setAppOnScreen(true)
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                luminaViewModel.setAppOnScreen(false)
+            }
+        }
+    }
     LaunchedEffect(breakActive, lifecycleOwner) {
         if (!breakActive) return@LaunchedEffect
         // Runs while the app is on screen, picture-in-picture included; stops behind the launcher.
@@ -1004,6 +1015,10 @@ fun LuminaAuthenticatedRoot(
                     halfTimeOffer = halfTimeOffer,
                     onAcceptHalfTimeOffer = luminaViewModel::acceptHalfTimeOffer,
                     onDismissHalfTimeOffer = luminaViewModel::dismissHalfTimeOffer,
+                    recapOffer = recapOffer,
+                    onRecapOfferShown = luminaViewModel::onRecapOfferShown,
+                    onAcceptRecapOffer = luminaViewModel::acceptRecapOffer,
+                    onDismissRecapOffer = luminaViewModel::dismissRecapOffer,
                     holdOffers = reminderCardShowing,
                     onSaveProgress = luminaViewModel::savePlaybackProgress,
                     onClose = luminaViewModel::closePlayer

@@ -879,7 +879,8 @@ class AppScreensScreenshotTest {
     private fun overPitch(
         name: String,
         ui: com.example.viewmodel.BreakUi? = null,
-        offer: com.example.viewmodel.HalfTimeOffer? = null
+        offer: com.example.viewmodel.HalfTimeOffer? = null,
+        recapOffer: com.example.viewmodel.RecapOffer? = null
     ) = capture(name) {
         val tv = name.contains("_tv")
         CompositionLocalProvider(LocalIsTvMode provides tv) {
@@ -899,6 +900,7 @@ class AppScreensScreenshotTest {
             }) {
                 val top = Modifier.align(Alignment.TopCenter).padding(top = 24.dp, start = 16.dp, end = 16.dp)
                 when {
+                    recapOffer != null -> com.example.ui.player.RecapOfferCard(recapOffer, {}, {}, top)
                     offer != null -> com.example.ui.player.HalfTimeOfferCard(offer, {}, {}, top)
                     ui?.returning == true -> com.example.ui.player.BreakReturnCard(
                         state, { "הליגה האירופית: הפועל באר שבע - יובנטוס" }, {}, {}, top
@@ -941,6 +943,14 @@ class AppScreensScreenshotTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
     fun break_half_time_tv() = overPitch("break_half_time_tv", offer = halfTimeOffer)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun recap_offer_tv() =
+        overPitch("recap_offer_tv", recapOffer = com.example.viewmodel.RecapOffer(com.example.screenshots.SampleFootball.main, "6"))
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun recap_offer_phone() =
+        overPitch("recap_offer_phone", recapOffer = com.example.viewmodel.RecapOffer(com.example.screenshots.SampleFootball.main, "6"))
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun break_controls_phone() = capture("break_controls_phone") { BreakPlayer(false, awayChip) }

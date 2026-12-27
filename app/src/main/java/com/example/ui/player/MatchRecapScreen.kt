@@ -83,7 +83,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -124,13 +123,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val LOAD_TIMEOUT_MS = 25_000L
 private const val STALL_TIMEOUT_MS = 20_000L
-private const val LOAD_TRIES = 2
-/** Before asking again: the provider may still count the last connection. */
-private const val RETRY_PAUSE_MS = 1_500L
-/** A jump shorter than this costs more waiting than it saves. */
-private const val MIN_SKIP_MS = 3_000L
+/** Several presses in a row are one jump. */
+private const val SEEK_SETTLE_MS = 400L
+/** Forward further than this, asking for a later part of the archive is quicker than reading on. */
+private const val READ_ON_MS = 60_000L
 private const val CONTROLS_VISIBLE_MS = 5_000L
 private const val SEEK_STEP_MS = 10_000L
 private val okKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
@@ -184,12 +181,14 @@ fun MatchRecapScreen(
     var endPositionMs by remember { mutableStateOf(0L) }
     var results by remember { mutableStateOf(emptyMap<Int, RecapClipResult>()) }
 
+    val archive = remember(context) { ArchiveExtractors() }
     val player = remember(context) {
         ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(XtreamClient.playbackOkHttpClient)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(XtreamClient.playbackOkHttpClient), archive))
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setTargetBufferBytes(PlayerMemory.targetBufferBytes(isTv, MemoryBudget.forDevice(context), isMultiView = false))
+                    .setBackBuffer(ArchiveStream.HELD_BEHIND_MS.toInt(), true)
                     .build()
             )
             .apply {
@@ -200,6 +199,7 @@ fun MatchRecapScreen(
             }
             .build()
     }
+    val stream = remember(player) { ArchiveStream(player, archive) }
     DisposableEffect(player) { onDispose { player.release() } }
     PauseWhenBackgrounded(players = remember(player) { listOf(player) }, isLive = false)
     ReportSilenced(players = remember(player) { listOf(player) }, onSilenced = onSilenced)
@@ -215,9 +215,14 @@ fun MatchRecapScreen(
         noteJob = scope.launch { note = text; delay(NOTE_MS); note = null }
     }
 
+    /** Where the viewer is jumping to, on the channel's clock, while that has to be fetched. */
+    var jumpToMs by remember { mutableStateOf<Long?>(null) }
+    var landing by remember { mutableStateOf<Job?>(null) }
+
     // isLoading at once: a second press must not act on the clip that is on its way out.
     fun advance() {
         widened = false
+        jumpToMs = null
         isLoading = true
         if (index + 1 < latestClips.size) index++ else isDone = true
     }
@@ -225,33 +230,40 @@ fun MatchRecapScreen(
     fun previous() {
         if (isDone) return
         widened = false
+        jumpToMs = null
         isLoading = true
         if (index > 0) index-- else attempt++
     }
 
-    fun seekBy(deltaMs: Long) {
-        if (isLoading || isDone) return
-        if (!player.isCurrentMediaItemSeekable) {
-            // This provider only sends the archive from a whole minute on.
-            if (deltaMs < 0) {
-                isLoading = true
-                attempt++
-                showNote("הספק לא מאפשר להריץ, אז הקטע מתחיל מחדש.")
-            } else showNote("הספק לא מאפשר להריץ קדימה בתוך הקטע.")
-            return
-        }
-        val target = player.currentPosition + deltaMs
-        if (target >= endPositionMs) return advance()
-        if (target < 0L && !widened) {
-            // Before what was loaded: the same moment again, from a minute before it.
-            widened = true
-            isLoading = true
-            attempt++
-            return
-        }
-        player.seekTo(target.coerceAtLeast(0L))
-        showNote(if (deltaMs < 0) "10 שניות אחורה" else "10 שניות קדימה")
+    /** Not in memory: gathers the presses, then fetches that part of the archive. */
+    fun fetchFrom(atMs: Long) {
+        landing?.cancel()
+        player.pause()
+        jumpToMs = atMs
+        isLoading = true
+        attempt++
     }
+
+    fun seekBy(deltaMs: Long) {
+        val pending = jumpToMs
+        if (isDone || (isLoading && pending == null)) return
+        val from = pending ?: (current.archiveStartMs + player.currentPosition)
+        val target = from + deltaMs
+        if (target >= current.archiveStartMs + endPositionMs) return advance()
+        val position = target - current.archiveStartMs
+        if (pending == null && position >= 0L && stream.isAtHand(position)) {
+            stream.jump(position)
+            showNote(if (deltaMs < 0) "10 שניות אחורה" else "10 שניות קדימה")
+            val clip = current
+            landing?.cancel()
+            landing = scope.launch {
+                if (!stream.hasLanded() && !isLoading && !isDone && current == clip) fetchFrom(target)
+            }
+            return
+        }
+        fetchFrom(target)
+    }
+
 
     var isPaused by remember { mutableStateOf(false) }
     DisposableEffect(player) {
@@ -265,47 +277,56 @@ fun MatchRecapScreen(
     // isDone too: "next" on the last clip must also stop a load that is still running.
     LaunchedEffect(index, attempt, isDone) {
         if (isDone) return@LaunchedEffect
+        val jumpTo = jumpToMs
         var clipShown: RecapClip
-        val clip = latestClips.getOrNull(index)?.let {
-            if (widened) MatchRecap.widened(it, System.currentTimeMillis()) else it
-        } ?: run { isDone = true; return@LaunchedEffect }
-        current = clip
-        clipShown = clip
-        endPositionMs = clip.endPositionMs
-        isLonger = false
-        isLoading = true
+        var loaded: Boolean
         val askedAt = SystemClock.elapsedRealtime()
-        var loaded = player.loadClip(latestUrl(clip), clip)
-        if (loaded && clip.timing == RecapTiming.GUESSED && !widened && canReadClock) {
-            val moved = withTimeoutOrNull(CLOCK_TIMEOUT_MS) {
-                player.findClock(clip, { videoView.value }, latestReadClock) { canReadClock = false }
+        if (jumpTo != null) {
+            delay(SEEK_SETTLE_MS)
+            clipShown = current
+            val position = jumpTo - clipShown.archiveStartMs
+            val ahead = position - player.currentPosition
+            loaded = position >= 0L && ahead in 0L..READ_ON_MS && stream.moveTo(position)
+            if (!loaded) {
+                clipShown = clipShown.watchedFrom(jumpTo, clipShown.archiveStartMs + endPositionMs)
+                // Before it opens: another press meanwhile counts from what the player holds.
+                current = clipShown
+                endPositionMs = clipShown.endPositionMs
+                loaded = stream.open(latestUrl(clipShown), clipShown.skipMs)
             }
-            if (moved != null) {
-                val within = clip.withRoomFor(moved)
-                if (within != null && player.isCurrentMediaItemSeekable) {
-                    clipShown = within
-                    player.seekTo(within.skipMs)
-                    loaded = player.awaitReady()
-                } else {
-                    clipShown = moved
-                    loaded = player.loadClip(latestUrl(moved), moved)
+            jumpToMs = null
+        } else {
+            val clip = latestClips.getOrNull(index)?.let {
+                if (widened) MatchRecap.widened(it, System.currentTimeMillis()) else it
+            } ?: run { isDone = true; return@LaunchedEffect }
+            current = clip
+            clipShown = clip
+            endPositionMs = clip.endPositionMs
+            isLonger = false
+            isLoading = true
+            loaded = stream.open(latestUrl(clip), clip.skipMs)
+            if (loaded && clip.timing == RecapTiming.GUESSED && !widened && canReadClock) {
+                val moved = withTimeoutOrNull(CLOCK_TIMEOUT_MS) {
+                    stream.findClock(player, clip, { videoView.value }, latestReadClock) { canReadClock = false }
                 }
-            } else if (player.isCurrentMediaItemSeekable) {
-                player.seekTo(clip.skipMs)
-                loaded = player.awaitReady()
+                clipShown = moved?.let { clip.withRoomFor(it) ?: it } ?: clip
+                loaded = (clipShown.archiveStartMs == clip.archiveStartMs && stream.moveTo(clipShown.skipMs)) || run {
+                    // Behind what is still held, or outside this recording.
+                    clipShown = clipShown.watchedFrom(clipShown.startMs)
+                    stream.open(latestUrl(clipShown), clipShown.skipMs)
+                }
+                current = clipShown
+                endPositionMs = clipShown.endPositionMs
             }
-            current = clipShown
-            endPositionMs = clipShown.endPositionMs
+            results = results + (index to RecapClipResult(clip.minute, (SystemClock.elapsedRealtime() - askedAt).takeIf { loaded }))
         }
         // Not behind the launcher: coming back shows the clip from its start.
         lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
-        val result = RecapClipResult(clip.minute, (SystemClock.elapsedRealtime() - askedAt).takeIf { loaded })
-        results = results + (index to result)
         if (loaded) {
             isLoading = false
             player.play()
-            if (clipShown.timing == RecapTiming.GUESSED && clipShown.canMeasure) showNote("הזמן משוער. כשרואים את הרגע, לחץ \"זה קרה עכשיו\".")
-            player.awaitClipEnd { endPositionMs }
+            if (jumpTo == null && clipShown.timing == RecapTiming.GUESSED && clipShown.canMeasure) showNote("הזמן משוער. כשרואים את הרגע, לחץ \"זה קרה עכשיו\".")
+            player.awaitClipEnd(stream::note) { endPositionMs }
         }
         advance()
     }
@@ -382,6 +403,7 @@ fun MatchRecapScreen(
                         endPositionMs = maxOf(endPositionMs, player.currentPosition) + MatchRecap.GO_ON_MS
                         showNote("ממשיך לחפש עוד שתי דקות. לחיצה נוספת תתחיל מדקה לפני.")
                     } else {
+                        jumpToMs = null
                         widened = true
                         isLoading = true
                         attempt++
@@ -400,45 +422,20 @@ fun MatchRecapScreen(
     }
 }
 
-/** Opens [url] and waits until it can play from where [clip] begins. False when it could not. */
-private suspend fun Player.loadClip(url: String, clip: RecapClip): Boolean {
-    playWhenReady = false
-    if (url.isBlank()) return false
-    repeat(LOAD_TRIES) { attempt ->
-        stop()
-        clearMediaItems()
-        if (attempt > 0) delay(RETRY_PAUSE_MS)
-        setMediaItem(MediaItem.fromUri(url))
-        prepare()
-        if (awaitReady()) {
-            // An archive that can't be seeked starts at the whole minute: a longer build-up, no gap.
-            // The same when jumping failed the first time (a provider that refuses part requests).
-            if (attempt > 0 || clip.skipMs < MIN_SKIP_MS || !isCurrentMediaItemSeekable) return true
-            seekTo(clip.skipMs)
-            if (awaitReady()) return true
-        }
-    }
-    stop()
-    return false
-}
-
 /**
  * Looks for a frame of the loaded [clip] with a readable match clock, and returns the clip moved to
  * its real time. Null when there was none; the position is then wherever the search ended.
  */
-private suspend fun Player.findClock(
+private suspend fun ArchiveStream.findClock(
+    player: Player,
     clip: RecapClip,
     videoView: () -> SurfaceView?,
     readClock: suspend (RecapClip, Long, ByteArray) -> RecapClockResult,
     onGiveUp: () -> Unit
 ): RecapClip? {
     repeat(CLOCK_TRIES) { attempt ->
-        if (attempt > 0) {
-            if (!isCurrentMediaItemSeekable) return null
-            seekTo(currentPosition + CLOCK_STEP_MS)
-            if (!awaitReady()) return null
-        }
-        val position = currentPosition
+        if (attempt > 0 && !moveTo(player.currentPosition + CLOCK_STEP_MS)) return null
+        val position = player.currentPosition
         val frame = videoView()?.let { VideoFrame.jpeg(it) } ?: return null
         when (val result = readClock(clip, position, frame)) {
             is RecapClockResult.Moved -> return result.clip
@@ -449,23 +446,12 @@ private suspend fun Player.findClock(
     return null
 }
 
-private suspend fun Player.awaitReady(): Boolean = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-    while (true) {
-        if (playerError != null) return@withTimeoutOrNull false
-        when (playbackState) {
-            Player.STATE_READY -> return@withTimeoutOrNull true
-            Player.STATE_ENDED -> return@withTimeoutOrNull false
-        }
-        delay(50L)
-    }
-    @Suppress("UNREACHABLE_CODE") false
-} ?: false
-
 /** Returns when the clip was watched to its end, or broke off. A pause waits. */
-private suspend fun Player.awaitClipEnd(endPositionMs: () -> Long) {
+private suspend fun Player.awaitClipEnd(onTick: () -> Unit, endPositionMs: () -> Long) {
     var stalledSince = 0L
     while (true) {
         if (playerError != null || playbackState == Player.STATE_ENDED || currentPosition >= endPositionMs()) return
+        onTick()
         val now = SystemClock.elapsedRealtime()
         when {
             playbackState != Player.STATE_BUFFERING || !playWhenReady -> stalledSince = 0L

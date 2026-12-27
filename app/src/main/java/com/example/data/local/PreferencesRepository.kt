@@ -652,6 +652,10 @@ class PreferencesRepository(private val context: Context) {
     suspend fun recordBroadcastDelay(playlistId: String, streamId: String, delayMs: Long) =
         BroadcastDelayMemory.record(context, playlistId, streamId, delayMs)
 
+    suspend fun settledRecapOffers(): Set<String> = RecapOfferMemory.settled(context)
+
+    suspend fun recordRecapOffer(eventId: String) = RecapOfferMemory.record(context, eventId, System.currentTimeMillis())
+
     /** Forgets what this device kept about a deleted provider; the last step of its clean-up. */
     suspend fun clearProvider(playlistId: String) {
         AudioDelayMemory.forgetPlaylist(context, playlistId)

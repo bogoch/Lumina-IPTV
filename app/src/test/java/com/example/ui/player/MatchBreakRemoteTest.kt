@@ -58,6 +58,7 @@ class MatchBreakRemoteTest {
     private val offer = mutableStateOf<HalfTimeOffer?>(null)
     private val previous = mutableStateOf<CachedChannelEntity?>(null)
     private val goal = mutableStateOf<LiveGoalAlert?>(null)
+    private val recapOffer = mutableStateOf<com.example.viewmodel.RecapOffer?>(null)
     private val log = mutableListOf<String>()
 
     private fun returning() = BreakUi(BreakTarget("p", "5", "ספורט 5"), null, true, 7, 10, false)
@@ -79,7 +80,10 @@ class MatchBreakRemoteTest {
             breakUi = ui, previousChannel = previous.value, onSwitchPreviousChannel = { log += "previous" }, onStartBreak = { log += "start $it" }, halfTimeOffer = offer.value,
             activeGoalAlert = goal.value, onDismissGoalAlert = { goal.value = null }, onWatchGoal = { log += "goal" },
             onAcceptHalfTimeOffer = { log += "accept"; offer.value = null },
-            onDismissHalfTimeOffer = { log += "dismiss"; offer.value = null }
+            onDismissHalfTimeOffer = { log += "dismiss"; offer.value = null },
+            recapOffer = recapOffer.value,
+            onAcceptRecapOffer = { log += "recap"; recapOffer.value = null },
+            onDismissRecapOffer = { log += "no recap"; recapOffer.value = null }
         )
         if (ui.value?.returning == true) {
             BreakReturnCard(ui, { null }, onReturnNow = { log += "return"; ui.value = null }, onStay = { log += "stay"; ui.value = null })
@@ -150,6 +154,35 @@ class MatchBreakRemoteTest {
         press(listOf(Key.DirectionCenter))
         assertEquals(listOf("accept"), log)
         rule.onAllNodesWithTag("player_break_pill").assertCountEquals(0)
+    }
+
+    @Test
+    fun whatWasMissedIsOfferedFirst_andTheHalfTimeOfferAfterIt() {
+        show { Player() }
+        hideControls()
+        offer.change(HalfTimeOffer("m", "5", "א", "ב"))
+        recapOffer.change(com.example.viewmodel.RecapOffer(SampleFootball.main, "5"))
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.onAllNodesWithTag("half_time_offer").assertCountEquals(0)
+        rule.onAllNodesWithTag("recap_offer").assertCountEquals(1)
+        press(listOf(Key.DirectionCenter))
+        assertEquals(listOf("recap"), log)
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.onAllNodesWithTag("half_time_offer").assertCountEquals(1)
+        press(listOf(Key.DirectionCenter))
+        assertEquals(listOf("recap", "accept"), log)
+    }
+
+    @Test
+    fun theRecapOfferLeavesByItselfAndIsNotShownOnAnotherChannel() {
+        show { Player() }
+        hideControls()
+        recapOffer.change(com.example.viewmodel.RecapOffer(SampleFootball.main, "7"))
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.onAllNodesWithTag("recap_offer").assertCountEquals(0)
+        recapOffer.change(com.example.viewmodel.RecapOffer(SampleFootball.main, "5"))
+        rule.mainClock.advanceTimeBy(21_000)
+        assertEquals(listOf("no recap"), log)
     }
 
     private fun holdOk() {
